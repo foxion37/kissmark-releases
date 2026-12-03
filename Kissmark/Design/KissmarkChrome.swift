@@ -400,7 +400,7 @@ struct KissmarkToolbarCluster: View {
         }
     }
 
-    /// Narrow overflow for New · Lock · Archive · Close — one rotating `>` button.
+    /// Narrow overflow for New · 수정/저장 · Archive · Close — one rotating `>` button.
     private var overflowControl: some View {
         KissmarkIconButton(
             title: "더보기",
@@ -503,7 +503,7 @@ struct KissmarkFilenameField: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .accessibilityIdentifier("document-title-field")
-                    .help(Text("잠금을 풀어 이름을 바꾸세요"))
+                    .help(Text("수정을 눌러 이름을 바꾸세요"))
             }
         }
         .frame(

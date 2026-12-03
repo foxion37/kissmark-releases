@@ -1,3 +1,41 @@
+# Kissmark 2.3.27 (43)
+
+## 한국어
+
+저장할 때 손대지 않은 줄이 바뀌던 문제를 고치고, 변경 표시와 검토 흐름을 정리했습니다.
+
+### 변경 사항
+
+- 저장할 때 손대지 않은 줄의 바이트를 그대로 보존합니다(#42). 줄 끝의 `\`가 `\\`로 두 배가 되거나, 번호 목록의 이어지는 줄에 들여쓰기가 생기거나, 굵은 줄 뒤 목록 앞에 빈 줄이 끼던 현상이 사라집니다. 실제로 편집한 부분만 다시 직렬화됩니다.
+- `변경 표시`를 추가했습니다(⇧⌘D, 툴바의 ± 버튼, 보기 메뉴). 마지막으로 `수정`을 시작한 시점 이후 추가된 단어는 네온 그린 배경, 삭제된 단어는 핫 핑크 취소선으로 보여 줍니다. 테마와 관계없이 같은 색이며 문서 내용에는 영향이 없습니다.
+- 타이틀바가 시스템 외 테마의 액션 바 색을 따릅니다(설정 창 포함).
+- `최근`과 `고정됨`은 삭제되었거나 옮겨진 파일을 숨깁니다(기록은 유지). 설정 › 일반에서 최근 문서 개수(0~30, 기본 8)를 정할 수 있습니다.
+- 사이드바 문서 행에 마우스를 올리면 경로가 툴팁으로 보입니다.
+- 고정/해제 상태가 툴바와 행에서 어긋나던 문제를 고쳤습니다.
+- 검토: 카드에 설명을 추가하고, 종류 이름을 `검토 후 변경`으로 바꾸었으며, 에이전트가 지정한 문단과 바뀐 문단을 함께 보여 줍니다. `남은 N개 포함 검토 완료`로 일괄 체크하면 직접 체크한 항목과 구분해 기록하고(MCP `review_status`에 `checked_by` 추가), 모두 체크하면 안내가 나옵니다.
+- `Finder에서 열기` 버튼(`경로 복사` 다음, 2.3.26에서 도입)이 이제 정본 소스에 포함됩니다. 초안은 파일이 없어 비활성입니다.
+
+### 설치와 지원 범위
+
+[설치 안내](INSTALL.md)를 따라 앱만 교체하세요. 메모리 DB는 처음 실행할 때 v5로 자동 이전되며 데이터는 유지됩니다. 이 빌드는 ad-hoc 서명이고 공증(notarization)되지 않았습니다. Claude Desktop을 사용하면 앱에 포함된 새 `Contents/Resources/kissmark.mcpb`를 다시 설치하세요.
+
+## English
+
+Saving no longer rewrites lines you did not touch, and Show Changes and Review are reworked.
+
+- Saving preserves the bytes of untouched lines (#42): trailing `\` is no longer doubled, continuation lines in numbered lists are no longer indented, and no blank line is inserted between a bold line and a following list. Only blocks you actually edited are re-serialized.
+- New Show Changes (⇧⌘D, the toolbar ± button, View menu): words added since Edit last started are shown with a neon green background and removed words as hot-pink strikethrough. The colors are the same in every theme and the document content is untouched.
+- The title bar follows the action-bar color of non-system themes, including the Settings window.
+- Recents and Pinned hide deleted or moved files (history is kept). Settings › General sets how many recent documents to show (0–30, default 8).
+- Hovering a Document row in the sidebar shows its path as a tooltip.
+- Fixed pin/unpin state disagreeing between the toolbar and rows.
+- Review: cards now explain themselves, the kind is renamed `Changed after review`, and agent-flagged and changed paragraphs are merged. `Mark review done, including N remaining` records bulk checks separately from your own (MCP `review_status` gains `checked_by`), and a notice appears when everything is checked.
+- The `Reveal in Finder` button (after `Copy Path`, introduced in 2.3.26) is now part of the canonical source; it is disabled for a draft because a draft has no file.
+
+Follow [INSTALL.md](INSTALL.md) to replace only the app. The memory database migrates to v5 automatically on first launch and keeps your data. This build is ad-hoc signed and not notarized. Reinstall the bundled `Contents/Resources/kissmark.mcpb` in Claude Desktop because Desktop keeps its own copied extension.
+
+---
+
 # Kissmark 2.3.26 (42)
 
 ## 한국어

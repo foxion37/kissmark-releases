@@ -30,15 +30,18 @@ nonisolated enum FolderImportOutcome: Equatable {
     }
 
     static func folderURL(from url: URL) -> URL {
-        let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            || url.hasDirectoryPath
-        return isDirectory ? url : url.deletingLastPathComponent()
+        isDirectory(url) ? url : url.deletingLastPathComponent()
     }
 
     static func documentURL(from url: URL) -> URL? {
-        let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            || url.hasDirectoryPath
-        return isDirectory ? nil : url
+        isDirectory(url) ? nil : url
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        if url.hasDirectoryPath { return true }
+        let didStart = url.startAccessingSecurityScopedResource()
+        defer { if didStart { url.stopAccessingSecurityScopedResource() } }
+        return (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
     }
 }
 

@@ -1,5 +1,16 @@
 import SwiftUI
 
+enum KissmarkPath {
+    /// The user's real home. `NSHomeDirectory()` is the app container inside the sandbox.
+    static let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+
+    /// `path` with a leading `home` shown as `~`.
+    static func abbreviatingHome(_ path: String, home: String = KissmarkPath.home) -> String {
+        if path == home { return "~" }
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+}
+
 struct FolderBrowserTree: View {
     let folders: [FolderTreeNode]
     let documents: [FolderTreeNode]
@@ -7,8 +18,13 @@ struct FolderBrowserTree: View {
     let isExpanded: (URL) -> Bool
     let toggleFolder: (URL) -> Void
     let selectDocument: (URL) -> Void
+    var pinned: [RecentDocument] = []
+    var selectPinned: (RecentDocument) -> Void = { _ in }
     var recents: [RecentDocument] = []
     var selectRecent: (RecentDocument) -> Void = { _ in }
+    var isPinnedURL: (URL) -> Bool = { _ in false }
+    var togglePinRecent: (RecentDocument) -> Void = { _ in }
+    var togglePinURL: (URL) -> Void = { _ in }
     @Environment(\.chromePalette) private var chromePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// One selection wash shared by every Document row, so it glides between them.
@@ -38,10 +54,44 @@ struct FolderBrowserTree: View {
         return rows
     }
 
+    /// Hover hint path: absolute, home abbreviated with `~`.
+    private static func displayPath(_ path: String) -> String {
+        KissmarkPath.abbreviatingHome(path)
+    }
+
     var body: some View {
         let rows = folderRows
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if !pinned.isEmpty {
+                    Text("고정됨")
+                        .font(KissmarkType.caption)
+                        .foregroundStyle(chromePalette?.chromeMuted ?? .secondary)
+                        .padding(.horizontal, KissmarkMetrics.treeRowInlineInset)
+                        .padding(.bottom, KissmarkMetrics.disclosureIconGap)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("folder-browser-pinned-header")
+
+                    ForEach(pinned, id: \.path) { item in
+                        FolderBrowserDocumentRow(
+                            name: item.title,
+                            depth: 0,
+                            isSelected: isSelected(item),
+                            selectionNamespace: selectionNamespace,
+                            select: { selectPinned(item) },
+                            help: Self.displayPath(item.path),
+                            washID: FolderBrowserSelectionWash.pinnedID,
+                            identifier: "folder-browser-pinned",
+                            icon: item.opener == "agent" ? .bot : .fileText,
+                            isPinned: true,
+                            onTogglePin: { togglePinRecent(item) }
+                        )
+                    }
+
+                    Divider()
+                        .padding(.vertical, KissmarkMetrics.sidebarSectionGap)
+                }
+
                 if !recents.isEmpty {
                     Text("최근")
                         .font(KissmarkType.caption)
@@ -58,10 +108,12 @@ struct FolderBrowserTree: View {
                             isSelected: isSelected(recent),
                             selectionNamespace: selectionNamespace,
                             select: { selectRecent(recent) },
-                            help: recent.path,
+                            help: Self.displayPath(recent.path),
                             washID: FolderBrowserSelectionWash.recentID,
                             identifier: "folder-browser-recent",
-                            icon: recent.opener == "agent" ? .bot : .fileText
+                            icon: recent.opener == "agent" ? .bot : .fileText,
+                            isPinned: false,
+                            onTogglePin: { togglePinRecent(recent) }
                         )
                     }
 
@@ -84,7 +136,10 @@ struct FolderBrowserTree: View {
                                 depth: row.depth,
                                 isSelected: selectedDocumentURL == row.node.url,
                                 selectionNamespace: selectionNamespace,
-                                select: { selectDocument(row.node.url) }
+                                select: { selectDocument(row.node.url) },
+                                help: Self.displayPath(row.node.url.path),
+                                isPinned: isPinnedURL(row.node.url),
+                                onTogglePin: { togglePinURL(row.node.url) }
                             )
                         }
                     }
@@ -102,10 +157,14 @@ struct FolderBrowserTree: View {
                         depth: 0,
                         isSelected: selectedDocumentURL == node.url,
                         selectionNamespace: selectionNamespace,
-                        select: { selectDocument(node.url) }
+                        select: { selectDocument(node.url) },
+                        help: Self.displayPath(node.url.path),
+                        isPinned: isPinnedURL(node.url),
+                        onTogglePin: { togglePinURL(node.url) }
                     )
                 }
             }
+            .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: pinned.map(\.path))
             .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: rows.map(\.id))
             .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: selectedDocumentURL)
             .padding(.horizontal, KissmarkMetrics.sidebarInset)
@@ -127,7 +186,8 @@ private struct FolderTreeRow: Identifiable {
 
 private enum FolderBrowserSelectionWash {
     static let id = "folder-browser-selection-wash"
-    /// A Document shown in both 최근 and the tree draws two washes; separate ids keep them apart.
+    /// A Document shown in 고정됨, 최근, or the tree draws separate washes so namespaces stay apart.
+    static let pinnedID = "folder-browser-pinned-selection-wash"
     static let recentID = "folder-browser-recent-selection-wash"
 }
 
@@ -218,9 +278,20 @@ private struct FolderBrowserDocumentRow: View {
     var washID = FolderBrowserSelectionWash.id
     var identifier = "folder-browser-document"
     var icon: KissmarkLucide = .fileText
+    var isPinned = false
+    var onTogglePin: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chromePalette) private var chromePalette
     @State private var isHovered = false
+    @State private var isPinHovered = false
+
+    private var showsPinButton: Bool {
+        onTogglePin != nil && (isPinned || isHovered)
+    }
+
+    private var pinTitle: LocalizedStringKey {
+        isPinned ? "고정 해제" : "문서 고정"
+    }
 
     var body: some View {
         Button(action: select) {
@@ -246,8 +317,8 @@ private struct FolderBrowserDocumentRow: View {
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, KissmarkMetrics.treeRowInlineInset)
-            .padding(.leading, CGFloat(depth) * KissmarkMetrics.treeIndent)
+            .padding(.leading, KissmarkMetrics.treeRowInlineInset + CGFloat(depth) * KissmarkMetrics.treeIndent)
+            .padding(.trailing, showsPinButton ? KissmarkMetrics.treeRowActionTrailingReserve : KissmarkMetrics.treeRowInlineInset)
             .frame(maxWidth: .infinity, minHeight: KissmarkMetrics.treeRowHeight, alignment: .leading)
             .background {
                 RoundedRectangle(
@@ -272,7 +343,49 @@ private struct FolderBrowserDocumentRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if let onTogglePin, showsPinButton {
+                Button(action: onTogglePin) {
+                    KissmarkLucideImage(
+                        icon: .pin,
+                        pointSize: KissmarkMetrics.treeRowActionIconSize
+                    )
+                    .foregroundStyle(
+                        isPinned
+                            ? AnyShapeStyle(Color.accentColor)
+                            : AnyShapeStyle((chromePalette?.chromeMuted ?? .secondary).opacity(isPinHovered ? 1 : KissmarkMetrics.treeRowActionMutedOpacity))
+                    )
+                    .frame(
+                        width: KissmarkMetrics.treeRowActionSlotSize,
+                        height: KissmarkMetrics.treeRowActionSlotSize
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, KissmarkMetrics.treeRowInlineInset)
+                .onHover { isPinHovered = $0 }
+                #if os(macOS)
+                .kissmarkHoverHint(Text(pinTitle))
+                #else
+                .help(Text(pinTitle))
+                #endif
+                .accessibilityLabel(Text(pinTitle))
+                .accessibilityIdentifier("\(identifier)-pin-button")
+                .transition(.opacity)
+            }
+        }
         .onHover { isHovered = $0 }
+        .contextMenu {
+            if let onTogglePin {
+                Button(action: onTogglePin) {
+                    Label {
+                        Text(pinTitle)
+                    } icon: {
+                        KissmarkLucideImage(icon: .pin, pointSize: KissmarkMetrics.treeRowActionIconSize)
+                    }
+                }
+            }
+        }
         .accessibilityLabel(Text(name))
         .accessibilityValue(Text(isSelected ? "selected" : ""))
         .help(help ?? "")

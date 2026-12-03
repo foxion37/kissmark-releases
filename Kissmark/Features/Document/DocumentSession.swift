@@ -44,6 +44,13 @@ final class DocumentSession: Identifiable, Hashable {
     /// Rendered editor or Markdown source. Read/Edit decides editability; this only picks
     /// the surface. Opening a Document always starts rendered.
     var viewMode: DocumentViewMode = .render
+    /// 변경 표시: highlight what changed in the current edit round. A newly opened
+    /// Document starts off.
+    var showsChanges = false
+    /// The baseline of 변경 표시: the text when 수정 last started this edit round (the
+    /// text at open until then; a draft's is empty). Autosave and 저장 keep it, so
+    /// after 저장 Read Mode still shows what that round changed.
+    private(set) var changeBaseline: String
     /// Fired after a Read-Mode text change that reached the disk (the surface's `final` Lock change
     /// lands after the lock flush). Owners use it to mirror; the session knows nothing about mirroring.
     @ObservationIgnored var onLockedWrite: (() -> Void)?
@@ -67,6 +74,7 @@ final class DocumentSession: Identifiable, Hashable {
         sourceURL = snapshot.url
         title = snapshot.url.deletingPathExtension().lastPathComponent
         originalText = snapshot.text
+        changeBaseline = snapshot.text
         text = snapshot.text
         version = snapshot.version
         mode = .read
@@ -76,15 +84,28 @@ final class DocumentSession: Identifiable, Hashable {
         sourceURL = nil
         self.title = title
         originalText = ""
+        changeBaseline = ""
         self.text = text
         version = nil
         mode = .edit
     }
 
-    /// Lock / unlock the Document surface. Locking flushes pending edits first.
+    /// A draft's first 저장 gave it a file; from here on it autosaves like any Document.
+    func adopt(_ snapshot: DocumentFileSnapshot) {
+        sourceURL = snapshot.url
+        title = snapshot.url.deletingPathExtension().lastPathComponent
+        originalText = snapshot.text
+        version = snapshot.version
+        saveError = nil
+    }
+
+    /// 수정 / 저장 the Document surface. Leaving Edit Mode flushes pending edits first.
     func setMode(_ newMode: DocumentMode, using store: DocumentFileStore? = nil) {
         if mode == .edit, newMode == .read {
             flushToDisk(using: store)
+        }
+        if mode == .read, newMode == .edit {
+            changeBaseline = text
         }
         mode = newMode
     }
@@ -116,7 +137,9 @@ final class DocumentSession: Identifiable, Hashable {
         } catch let error as DocumentFileStoreError {
             saveError = error
         } catch {
-            saveError = nil
+            // A raw write failure (sandbox denial, iCloud, full disk) must surface as
+            // 저장 실패 instead of leaving the Document silently dirty forever.
+            saveError = .writeFailed
         }
     }
 

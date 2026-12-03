@@ -8,7 +8,7 @@ BIN="$(swift build -c release --show-bin-path)/kissmark-mcp"
 [ -x "$BIN" ] || { echo "FAIL: binary not built"; exit 1; }
 
 STORE="$(mktemp -d)"
-trap 'rm -rf "$STORE" "$DOCS" "$STORE_EMPTY" "$STORE_V1"' EXIT
+trap 'rm -rf "$STORE" "$DOCS" "$STORE_EMPTY" "$STORE_V1" "$STORE_V5"' EXIT
 DOCS="$(mktemp -d)"
 STORE_EMPTY="$(mktemp -d)"
 mkdir -p "$DOCS/p1" "$DOCS/p2"
@@ -76,6 +76,27 @@ INSERT INTO documents VALUES ('$DOCS/p2/deploy-plan.md', 'deploy-plan', 17000010
 PRAGMA user_version = 1;
 SQL
 
+# Current-schema fixture (v5): `checked_by` column with an individual check, a bulk check by
+# 검토 완료, a pre-column check (NULL) and an unchecked point.
+STORE_V5="$(mktemp -d)"
+/usr/bin/sqlite3 "$STORE_V5/memory.sqlite" >/dev/null <<SQL
+PRAGMA journal_mode = WAL;
+CREATE TABLE review_points (
+  id INTEGER PRIMARY KEY, path TEXT NOT NULL,
+  source TEXT NOT NULL, kind TEXT NOT NULL, heading TEXT, quote TEXT NOT NULL, note TEXT,
+  created_at REAL NOT NULL, checked_at REAL, comment TEXT,
+  host TEXT, agent TEXT, session TEXT, checked_by TEXT);
+CREATE TABLE review_completions (
+  path TEXT PRIMARY KEY, completed_at REAL NOT NULL, snapshot TEXT NOT NULL);
+PRAGMA user_version = 5;
+INSERT INTO review_points (path, source, kind, quote, created_at, checked_at, checked_by) VALUES
+  ('$DOCS/p2/deploy-plan.md', 'agent', 'agent', 'By person.', 1700000001, 1700000010, 'user'),
+  ('$DOCS/p2/deploy-plan.md', 'rule', 'task', 'By completion.', 1700000002, 1700000050, 'completion'),
+  ('$DOCS/p2/deploy-plan.md', 'rule', 'task', 'Before the column.', 1700000003, 1700000020, NULL),
+  ('$DOCS/p2/deploy-plan.md', 'rule', 'task', 'Still open.', 1700000004, NULL, NULL);
+INSERT INTO review_completions VALUES ('$DOCS/p2/deploy-plan.md', 1700000050, 'snapshot');
+SQL
+
 fail=0
 check() { # check <name> <condition-result: 0 ok>
   if [ "$2" -eq 0 ]; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
@@ -88,7 +109,7 @@ call() { # call <requests-file> [extra env]
 }
 
 REQ="$(mktemp)"
-trap 'rm -rf "$STORE" "$DOCS" "$STORE_EMPTY" "$STORE_V1" "$REQ"' EXIT
+trap 'rm -rf "$STORE" "$DOCS" "$STORE_EMPTY" "$STORE_V1" "$STORE_V5" "$REQ"' EXIT
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"check-sh"}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
@@ -179,6 +200,16 @@ check "review_status reports agent" $(printf '%s' "$STATUS" | grep -q '"agent":"
 check "review_status reports source" $(printf '%s' "$STATUS" | grep -q '"source":"rule"' && printf '%s' "$STATUS" | grep -q '"source":"agent"' && echo 0 || echo 1)
 COMPLETED="$(printf '%s\n' "$OUT" | grep '"id":3' | sed 's/\\"/"/g')"
 check "review_status reports completed_at" $(printf '%s' "$COMPLETED" | grep -q '"completed_at":"2' && echo 0 || echo 1)
+
+# checked_by: "user" for an individual check, "completion" for a bulk check, null while unchecked;
+# a pre-column store (the v2 fixture) and a NULL check read as "user".
+check "review_status on an old store reports checks as user and unchecked as null" $(printf '%s' "$STATUS" | grep -q '"checked_by":"user"' && printf '%s' "$STATUS" | grep -q '"checked_by":null' && ! printf '%s' "$STATUS" | grep -q '"checked_by":"completion"' && echo 0 || echo 1)
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"review_status","arguments":{"path":"'"$DOCS"'/p2/deploy-plan.md"}}}' > "$REQ"
+OUT="$(KISSMARK_STORE_DIR="$STORE_V5" "$BIN" < "$REQ")"
+STATUS5="$(printf '%s\n' "$OUT" | grep '"id":2' | sed 's/\\"/"/g')"
+check "review_status separates user, completion, and unchecked points" $([ "$(printf '%s' "$STATUS5" | grep -o '"checked_by":[^,}]*' | paste -sd, -)" = '"checked_by":"user","checked_by":"completion","checked_by":"user","checked_by":null' ] && echo 0 || echo 1)
 
 # review_status on a round-1-only store and on an empty store: no points, completed_at null
 for CASE in "v1:$STORE_V1" "empty:$STORE_EMPTY"; do

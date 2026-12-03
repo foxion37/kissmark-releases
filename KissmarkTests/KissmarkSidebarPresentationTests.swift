@@ -19,7 +19,7 @@ struct KissmarkSidebarPresentationTests {
         #expect((0.9 ... 1.1).contains(KissmarkMetrics.toolbarPlusOpticalScale))
         #expect((0.9 ... 1.1).contains(KissmarkMetrics.toolbarArchiveOpticalScale))
         #expect((0.9 ... 1.1).contains(KissmarkMetrics.toolbarCloseOpticalScale))
-        #expect((0.9 ... 1.1).contains(KissmarkMetrics.toolbarLockOpticalScale))
+        #expect((0.9 ... 1.1).contains(KissmarkMetrics.toolbarModeOpticalScale))
         #expect(KissmarkMetrics.sidebarWidth(idiom: .mac).max == 360)
         #expect(KissmarkMetrics.sidebarWidth(idiom: .pad).min == 240)
     }

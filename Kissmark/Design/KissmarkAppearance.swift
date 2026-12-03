@@ -285,6 +285,7 @@ struct KissmarkSettingsView: View {
         .environment(\.locale, KissmarkLocalization.locale)
         .font(KissmarkType.font(.body))
         .background(KissmarkSettingsWindowConfigurator())
+        .kissmarkTitleBarBackground(palette)
         .onAppear {
             if !AppLaunchRoute.isUITestGate(),
                ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
@@ -363,14 +364,38 @@ struct KissmarkSettingsView: View {
     #endif
 }
 
+/// Applies a folder-picker result to a managed Folder slot (Inbox or Archive) and
+/// confirms the persisted bookmark resolves back cleanly.
+enum ManagedFolderConfiguration {
+    @discardableResult
+    static func apply(
+        _ result: Result<[URL], any Error>,
+        for kind: FolderBookmarkKind,
+        store: FolderBookmarks
+    ) -> Bool {
+        guard case .success(let urls) = result,
+              urls.count == 1,
+              let selected = try? SelectedFolder.make(fromPicked: urls[0]) else {
+            return false
+        }
+        store.save(selected, as: kind)
+        return (try? store.load(kind)) != nil
+    }
+}
+
 /// Settings › 일반. Folder paths, app/update state, and the 텍스트 정리 toggle.
 /// 글자 크기·정렬 live in the 디자인 tab; 화면 모드 lives in 테마.
 struct KissmarkGeneralSettingsView: View {
     @AppStorage(KissmarkTextLint.storageKey) private var isTextLintEnabled = true
+    @AppStorage(KissmarkRecentCount.storageKey) private var recentCount = KissmarkRecentCount.defaultValue
     @State private var language = KissmarkLanguage.preference(in: .standard, domain: Bundle.main.bundleIdentifier ?? "")
     @State private var inboxPath: String = ""
     @State private var archivePath: String = ""
-    @State private var folderToConfigure: FolderBookmarkKind?
+    #if !os(macOS)
+    @State private var isFolderPickerPresented = false
+    @State private var pendingFolderKind: FolderBookmarkKind?
+    #endif
+    @State private var folderErrorMessage: String?
     @Environment(KissmarkUpdateController.self) private var updateController
     @Environment(\.openURL) private var openURL
     private let store = FolderBookmarks()
@@ -413,21 +438,39 @@ struct KissmarkGeneralSettingsView: View {
             .kissmarkSettingsRowInsets()
 
             Section {
+                Stepper(value: $recentCount, in: KissmarkRecentCount.range) {
+                    LabeledContent("최근 문서 개수") {
+                        Text("\(recentCount)").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                .accessibilityIdentifier("settings-recent-count")
+            } header: {
+                KissmarkSettingsSectionHeader(title: "사이드바")
+            } footer: {
+                Text("사이드바의 최근 목록에 보일 문서 수입니다. 0이면 최근 목록을 숨깁니다.")
+            }
+            .kissmarkSettingsRowInsets()
+            Section {
                 pathRow(
                     title: "받은 편지함",
                     path: inboxPath,
                     empty: String.kissmarkLocalized("아직 없음"),
                     accessibilityID: "settings-inbox-path"
                 ) {
-                    folderToConfigure = .inbox
+                    presentFolderPicker(for: .inbox)
                 }
                 pathRow(
                     title: "보관 폴더",
                     path: archivePath,
-                    empty: String.kissmarkLocalized("아직 없음. Obsidian 폴더를 고르세요"),
+                    empty: String.kissmarkLocalized("아직 없음. 보관 폴더를 고르세요"),
                     accessibilityID: "settings-archive-path"
                 ) {
-                    folderToConfigure = .archive
+                    presentFolderPicker(for: .archive)
+                }
+                if let folderErrorMessage {
+                    Text(folderErrorMessage)
+                        .font(KissmarkType.caption)
+                        .foregroundStyle(.red)
                 }
                 #if os(iOS)
                 NavigationLink("미러") { MirrorSettingsView() }
@@ -480,24 +523,52 @@ struct KissmarkGeneralSettingsView: View {
         .kissmarkSettingsNavigationTitle("설정")
         .onAppear { reloadPaths() }
         .onChange(of: language) { _, selected in selected.store(in: .standard) }
+        #if !os(macOS)
         .fileImporter(
-            isPresented: Binding(
-                get: { folderToConfigure != nil },
-                set: { if !$0 { folderToConfigure = nil } }
-            ),
+            isPresented: $isFolderPickerPresented,
             allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
-        ) { result in
-            guard case .success(let urls) = result,
-                  urls.count == 1,
-                  let kind = folderToConfigure,
-                  let selected = try? SelectedFolder.make(fromPicked: urls[0]) else {
-                folderToConfigure = nil
-                return
+            allowsMultipleSelection: false,
+            onCompletion: { result in
+                guard let kind = pendingFolderKind else { return }
+                pendingFolderKind = nil
+                applyPickedFolder(result, for: kind)
+            },
+            onCancellation: {
+                pendingFolderKind = nil
             }
-            store.save(selected, as: kind)
-            folderToConfigure = nil
+        )
+        #endif
+    }
+
+    private func presentFolderPicker(for kind: FolderBookmarkKind) {
+        folderErrorMessage = nil
+        #if os(macOS)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        if let current = (try? store.load(kind))?.url {
+            panel.directoryURL = current
+        }
+        panel.begin { response in
+            Task { @MainActor in
+                guard response == .OK, let url = panel.url else { return }
+                applyPickedFolder(.success([url]), for: kind)
+            }
+        }
+        #else
+        pendingFolderKind = kind
+        isFolderPickerPresented = true
+        #endif
+    }
+
+    private func applyPickedFolder(_ result: Result<[URL], any Error>, for kind: FolderBookmarkKind) {
+        if ManagedFolderConfiguration.apply(result, for: kind, store: store) {
+            folderErrorMessage = nil
             reloadPaths()
+        } else {
+            folderErrorMessage = String.kissmarkLocalized("폴더를 저장하지 못했습니다. 다시 선택해 주세요.")
         }
     }
 

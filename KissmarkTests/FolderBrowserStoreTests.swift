@@ -65,6 +65,11 @@ struct FolderBrowserStoreTests {
         #expect(throws: FolderBrowserError.invalidDocumentName) {
             try FolderBrowserStore().createDocument(named: "../outside", in: root, within: root)
         }
+        // A taken name is numbered; the first file keeps its bytes.
+        let second = try FolderBrowserStore().createDocument(named: "Draft.md", text: "# Two", in: root, within: root)
+        #expect(second.url.lastPathComponent == "Draft 2.md")
+        #expect(second.text == "# Two")
+        #expect(try String(contentsOf: snapshot.url, encoding: .utf8).isEmpty)
     }
 
     private func makeFolder() throws -> URL {

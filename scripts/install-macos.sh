@@ -13,10 +13,10 @@ set -euo pipefail
 #   7. register only the installed path; retire the paths Raycast could still pick
 #
 # Limitation (honest): this is a local ad-hoc signed build and reuses the
-# reduced-entitlements procedure (sandbox + user-selected files + network
-# client). It deliberately does NOT carry the production iCloud/ubiquity
-# entitlements, so this build does not provide the built-in iCloud
-# Kissmark folder.
+# reduced-entitlements procedure (sandbox + user-selected files + app-scoped
+# bookmarks + network client). It deliberately does NOT carry the production
+# iCloud/ubiquity entitlements, so this build does not provide the built-in
+# iCloud Kissmark folder.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DERIVED="${KISSMARK_DERIVED:-$ROOT/DerivedData}"
@@ -25,8 +25,8 @@ STAGE="${DEST}.staged.$$"
 BACKUP="${DEST}.previous.$$"
 ENTITLEMENTS="${TMPDIR:-/tmp}/kissmark-local-entitlements.$$.plist"
 
-EXPECTED_MARKETING="${KISSMARK_EXPECTED_MARKETING:-2.3.26}"
-EXPECTED_BUILD="${KISSMARK_EXPECTED_BUILD:-42}"
+EXPECTED_MARKETING="${KISSMARK_EXPECTED_MARKETING:-2.3.27}"
+EXPECTED_BUILD="${KISSMARK_EXPECTED_BUILD:-43}"
 
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 INSTALLED_EXECUTABLE="$DEST/Contents/MacOS/Kissmark"
@@ -122,6 +122,8 @@ cat > "$ENTITLEMENTS" <<'EOF'
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>

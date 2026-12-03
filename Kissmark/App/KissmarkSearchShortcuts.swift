@@ -2,12 +2,15 @@
 import AppKit
 import SwiftUI
 
+/// Window shortcuts the Document web view would otherwise swallow: find/search, and
+/// the Folder browser's 새 문서 (⌘N) · 저장 (⌘S) · 수정 (⌘E).
 @MainActor
 final class KissmarkSearchShortcuts {
     static let shared = KissmarkSearchShortcuts()
     private final class Actions {
         weak var find: DocumentFindModel?
         weak var search: DocumentSearchPresentation?
+        weak var workspace: FolderBrowserWorkspace?
     }
     private let windows = NSMapTable<NSWindow, Actions>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private var monitor: Any?
@@ -34,59 +37,91 @@ final class KissmarkSearchShortcuts {
         if flags == .command {
             if key == "f" { actions?.find?.present(); return true }
             if key == "g" { actions?.find?.next(); return true }
+            // Without a Folder browser (Settings, an empty window) these keys stay with the system.
+            if let workspace = actions?.workspace {
+                let undoManager = window?.undoManager
+                switch key {
+                case "s": workspace.saveDocument(undoManager: undoManager); return true
+                // ⌘E passes through outside Read Mode (the editor's own ⌘E keeps working).
+                case "e" where workspace.session?.mode == .read:
+                    workspace.editDocument(undoManager: undoManager); return true
+                case "n": workspace.newDraft(undoManager: undoManager); return true
+                default: break
+                }
+            }
         } else if flags == [.command, .shift] {
             if key == "f" { actions?.search?.present(); return true }
             if key == "g" { actions?.find?.previous(); return true }
+            if key == "d", let workspace = actions?.workspace {
+                workspace.toggleDocumentChanges(undoManager: window?.undoManager); return true
+            }
         }
         return false
     }
 
-    func register(window: NSWindow, find: DocumentFindModel? = nil, search: DocumentSearchPresentation? = nil) {
+    func register(
+        window: NSWindow,
+        find: DocumentFindModel? = nil,
+        search: DocumentSearchPresentation? = nil,
+        workspace: FolderBrowserWorkspace? = nil
+    ) {
         let entry = windows.object(forKey: window) ?? Actions()
         if let find { entry.find = find }
         if let search { entry.search = search }
+        if let workspace { entry.workspace = workspace }
         windows.setObject(entry, forKey: window)
     }
-    func unregister(window: NSWindow, find: DocumentFindModel? = nil, search: DocumentSearchPresentation? = nil) {
+    func unregister(
+        window: NSWindow,
+        find: DocumentFindModel? = nil,
+        search: DocumentSearchPresentation? = nil,
+        workspace: FolderBrowserWorkspace? = nil
+    ) {
         guard let entry = windows.object(forKey: window) else { return }
         if let find, entry.find === find { entry.find = nil }
         if let search, entry.search === search { entry.search = nil }
-        if entry.find == nil && entry.search == nil { windows.removeObject(forKey: window) }
+        if let workspace, entry.workspace === workspace { entry.workspace = nil }
+        if entry.find == nil && entry.search == nil && entry.workspace == nil { windows.removeObject(forKey: window) }
     }
 }
 
 struct KissmarkSearchShortcutBridge: NSViewRepresentable {
     var find: DocumentFindModel? = nil
     var search: DocumentSearchPresentation? = nil
+    var workspace: FolderBrowserWorkspace? = nil
     func makeNSView(context: Context) -> BindingView {
         let view = BindingView()
-        view.configure(find: find, search: search)
+        view.configure(find: find, search: search, workspace: workspace)
         return view
     }
-    func updateNSView(_ view: BindingView, context: Context) { view.configure(find: find, search: search) }
+    func updateNSView(_ view: BindingView, context: Context) { view.configure(find: find, search: search, workspace: workspace) }
     static func dismantleNSView(_ view: BindingView, coordinator: ()) { view.detach() }
 
     final class BindingView: NSView {
         private weak var registeredWindow: NSWindow?
         private var find: DocumentFindModel?
         private var search: DocumentSearchPresentation?
+        private var workspace: FolderBrowserWorkspace?
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); attach() }
-        func configure(find: DocumentFindModel?, search: DocumentSearchPresentation?) {
-            guard self.find !== find || self.search !== search else { return }
+        func configure(find: DocumentFindModel?, search: DocumentSearchPresentation?, workspace: FolderBrowserWorkspace?) {
+            guard self.find !== find || self.search !== search || self.workspace !== workspace else { return }
             detach()
             self.find = find
             self.search = search
+            self.workspace = workspace
             attach()
         }
         private func attach() {
             guard registeredWindow !== window else { return }
             detach()
             guard let window else { return }
-            KissmarkSearchShortcuts.shared.register(window: window, find: find, search: search)
+            KissmarkSearchShortcuts.shared.register(window: window, find: find, search: search, workspace: workspace)
             registeredWindow = window
         }
         func detach() {
-            if let registeredWindow { KissmarkSearchShortcuts.shared.unregister(window: registeredWindow, find: find, search: search) }
+            if let registeredWindow {
+                KissmarkSearchShortcuts.shared.unregister(window: registeredWindow, find: find, search: search, workspace: workspace)
+            }
             registeredWindow = nil
         }
     }

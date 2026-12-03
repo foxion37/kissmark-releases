@@ -32,9 +32,13 @@ enum KissmarkDocumentToolbarItems {
     ) -> [KissmarkToolbarCluster.Item] {
         let session = workspace.session
         let hasDocument = session != nil
+        // A draft has no file yet: nothing to pin or copy a path of until its first 저장.
+        let hasFile = session?.sourceURL != nil
         let isEditing = session?.mode == .edit
         let isSourceView = session?.viewMode == .source
+        let showsChanges = session?.showsChanges == true
         let isFinding = session?.find.isPresented == true
+        let isPinned = workspace.isCurrentDocumentPinned
         var items: [KissmarkToolbarCluster.Item] = [
             .init(
                 id: "kissmark.folder.new",
@@ -58,6 +62,17 @@ enum KissmarkDocumentToolbarItems {
                 workspace.toggleDocumentViewMode(undoManager: undoManager)
             },
             .init(
+                id: "kissmark.document.changes",
+                title: "변경 표시",
+                icon: .lucide(.diff),
+                active: showsChanges,
+                disabled: !hasDocument,
+                accessibilityIdentifier: "document-changes-button",
+                accessibilityValue: showsChanges ? "on" : "off"
+            ) {
+                workspace.toggleDocumentChanges(undoManager: undoManager)
+            },
+            .init(
                 id: "kissmark.document.find",
                 title: "문서 내 검색",
                 icon: .lucide(.search),
@@ -70,15 +85,27 @@ enum KissmarkDocumentToolbarItems {
             },
             .init(
                 id: "kissmark.document.mode",
-                title: isEditing ? "잠금" : "잠금 해제",
-                icon: .lucide(isEditing ? .lockOpen : .lock),
+                title: isEditing ? "저장" : "수정",
+                icon: .lucide(isEditing ? .save : .pencil),
                 active: isEditing,
                 disabled: !hasDocument,
-                opticalScale: KissmarkMetrics.toolbarLockOpticalScale,
+                opticalScale: KissmarkMetrics.toolbarModeOpticalScale,
                 accessibilityIdentifier: "document-mode-button",
                 accessibilityValue: isEditing ? "edit" : "read"
             ) {
                 workspace.toggleDocumentMode(undoManager: undoManager)
+            },
+            .init(
+                id: "kissmark.document.pin",
+                title: isPinned ? "고정 해제" : "문서 고정",
+                icon: .lucide(.pin),
+                active: isPinned,
+                disabled: !hasFile,
+                opticalScale: KissmarkMetrics.toolbarPinOpticalScale,
+                accessibilityIdentifier: "document-pin-button",
+                accessibilityValue: isPinned ? "pinned" : "unpinned"
+            ) {
+                workspace.togglePinCurrentDocument()
             },
             .init(
                 id: "kissmark.document.archive",
@@ -94,13 +121,11 @@ enum KissmarkDocumentToolbarItems {
                 id: "kissmark.document.copyPath",
                 title: "경로 복사",
                 icon: .lucide(.copy),
-                disabled: !hasDocument,
+                disabled: !hasFile,
                 opticalScale: KissmarkMetrics.toolbarCopyOpticalScale,
                 accessibilityIdentifier: "document-copy-path-button"
             ) {
-                if let url = session?.sourceURL {
-                    DocumentPathClipboard.copy(url)
-                }
+                workspace.copyDocumentPath()
             },
             .init(
                 id: "kissmark.document.close",
@@ -114,17 +139,18 @@ enum KissmarkDocumentToolbarItems {
             },
         ]
         #if os(macOS)
-        // FolderControl의 폴더 열기(워크스페이스 전환)와 구별되는 Finder 공개.
+        // Reveals the file in Finder; distinct from FolderControl's 폴더 열기, which switches
+        // the workspace. A draft has no file yet, like 경로 복사.
         items.insert(
             .init(
                 id: "kissmark.document.openInFinder",
                 title: "Finder에서 열기",
                 icon: .lucide(.folderOpen),
-                disabled: !hasDocument,
+                disabled: !hasFile,
                 opticalScale: KissmarkMetrics.toolbarFolderOpticalScale,
                 accessibilityIdentifier: "document-open-in-finder-button"
             ) {
-                if let url = session?.sourceURL {
+                if let url = workspace.session?.sourceURL {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             },

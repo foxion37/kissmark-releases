@@ -11,6 +11,7 @@ struct DocumentSurfaceView: View {
     @Binding var text: String
     var mode: DocumentMode
     var viewMode: DocumentViewMode = .render
+    var changes = DocumentChanges(enabled: false, baseline: "")
     /// Document info for the surface's in-flow `#docinfo` header (`nil` = nothing pushed).
     var info: DocumentInfo?
     /// Called when the user toggles the info accordion in the surface.
@@ -52,6 +53,7 @@ struct DocumentSurfaceView: View {
                 text: $text,
                 mode: mode,
                 viewMode: viewMode,
+                changes: changes,
                 info: info,
                 review: review,
                 onReviewExpanded: onReviewExpanded,
@@ -141,6 +143,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
     @Binding var text: String
     var mode: DocumentMode
     var viewMode: DocumentViewMode
+    var changes: DocumentChanges
     var info: DocumentInfo?
     var review: DocumentReview?
     var onReviewExpanded: ((Bool) -> Void)?
@@ -198,6 +201,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         context.coordinator.onFindResult = onFindResult
         context.coordinator.update(find: findRequest)
         context.coordinator.update(text: text, mode: mode, viewMode: viewMode, style: style, info: info, review: review)
+        context.coordinator.bridge.update(changes: changes)
         applyPaperColor(to: webView)
     }
 
@@ -223,6 +227,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
             initialInfo: info,
             initialReview: review
         )
+        context.coordinator.bridge.update(changes: changes)
         return webView
     }
 
@@ -361,6 +366,17 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
             guard let data = try? JSONEncoder().encode(review),
                   let json = String(data: data, encoding: .utf8) else { return }
             evaluate("window.KissmarkEditor && window.KissmarkEditor.setReview(\(json));")
+        }
+
+        func setChanges(_ changes: DocumentChanges) {
+            evaluate("""
+            (function(){
+              var raw = atob('\(Self.base64(changes.baseline))');
+              var bytes = Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });
+              var baseline = new TextDecoder('utf-8').decode(bytes);
+              if (window.KissmarkEditor) { window.KissmarkEditor.setChanges({ enabled: \(changes.enabled ? "true" : "false"), baseline: baseline }); }
+            })();
+            """)
         }
 
         func reload() {

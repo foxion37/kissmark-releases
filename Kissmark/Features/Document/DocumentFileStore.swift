@@ -23,6 +23,8 @@ enum DocumentFileStoreError: Error, Equatable {
     case changedExternally
     case invalidName
     case destinationExists
+    /// A disk write or attribute read failed (sandbox denial, iCloud, full disk). Surfaces as 저장 실패.
+    case writeFailed
 }
 
 struct DocumentFileStore {

@@ -59,6 +59,24 @@ struct ReviewRulesTests {
         #expect(ReviewRules.points(in: text, snapshot: text).isEmpty)
     }
 
+    @Test func changedParagraphsOverlappingAnAgentQuoteAreSkipped() {
+        let snapshot = "첫 문단"
+        let text = "첫 문단\n\n겹치는 **문단**입니다. 뒤 문장.\n\n- [ ] 긴 인용에 든 작업\n\n겹치지 않는 문단"
+        // An agent quote inside a changed paragraph, markers aside, or one that spans a whole paragraph.
+        let covering = ["겹치는 문단입니다.", "앞 문장. 긴 인용에 든 작업 뒷 문장."]
+        #expect(ReviewRules.points(in: text, snapshot: snapshot, covering: covering).filter { $0.kind == "changed" }.map(\.quote) == ["겹치지 않는 문단"])
+        #expect(ReviewRules.points(in: text, snapshot: snapshot).filter { $0.kind == "changed" }.count == 3)
+    }
+
+    @Test func shortOverlapsDoNotHideChangedParagraphs() {
+        let snapshot = "첫 문단"
+        let text = "첫 문단\n\n새로 쓴 문단에도 없음이 들어 있습니다.\n\n없음"
+        // A one-word quote must not erase the paragraph that holds it, and a short paragraph must not vanish inside a long quote.
+        let covering = ["없음", "아주 길게 쓰인 에이전트 인용 문장 없음 그리고 더 이어지는 말"]
+        let quotes = ReviewRules.points(in: text, snapshot: snapshot, covering: covering).filter { $0.kind == "changed" }.map(\.quote)
+        #expect(quotes == ["새로 쓴 문단에도 없음이 들어 있습니다.", "없음"])
+    }
+
     @Test func orderCapAndQuoteTrim() {
         let long = String(repeating: "가", count: 300)
         let text = "## 할 일\n- [ ] 작업\n## 경고\n\(long)\n## 결정\n내용\n## 오류\n내용\n## 다음\n내용"

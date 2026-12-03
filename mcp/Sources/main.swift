@@ -148,7 +148,10 @@ let addReviewPointsTool: [String: Any] = [
 
 let reviewStatusTool: [String: Any] = [
     "name": "review_status",
-    "description": "Report the review state of a document: completion time and its review points in creation order. Read-only.",
+    "description": "Report the review state of a document: completion time and its review points in creation order. "
+        + "A point's checked_at is null while it is unchecked. checked_by is \"user\" when the person checked that point "
+        + "themselves (possibly with a comment) and \"completion\" when pressing Review complete checked it as one of the "
+        + "remaining points, which does not show they looked at it individually. Read-only.",
     "inputSchema": [
         "type": "object",
         "properties": [
@@ -436,8 +439,16 @@ func fetchReviewStatus(_ rawPath: String) throws -> [String: Any] {
             status["completed_at"] = iso(stmt, 0)
         }
     }
+    // `checked_by` exists from store v5; an older store reads every check as the person's own.
+    var hasCheckedBy = false
+    if let stmt = try? preparedStatement(db, "SELECT 1 FROM pragma_table_info('review_points') WHERE name = 'checked_by'", []) {
+        hasCheckedBy = sqlite3_step(stmt) == SQLITE_ROW
+        sqlite3_finalize(stmt)
+    }
+    let checkedBy = hasCheckedBy ? "COALESCE(checked_by, 'user')" : "'user'"
     if let stmt = try? preparedStatement(db, """
-        SELECT id, source, kind, heading, quote, note, checked_at, comment, agent
+        SELECT id, source, kind, heading, quote, note, checked_at, comment, agent,
+               CASE WHEN checked_at IS NULL THEN NULL ELSE \(checkedBy) END
         FROM review_points WHERE path = ? ORDER BY created_at, id
         """, [path]) {
         defer { sqlite3_finalize(stmt) }
@@ -452,7 +463,8 @@ func fetchReviewStatus(_ rawPath: String) throws -> [String: Any] {
                 "note": jsonValue(text(stmt, 5)),
                 "checked_at": sqlite3_column_type(stmt, 6) == SQLITE_NULL ? NSNull() : iso(stmt, 6),
                 "comment": jsonValue(text(stmt, 7)),
-                "agent": jsonValue(text(stmt, 8))
+                "agent": jsonValue(text(stmt, 8)),
+                "checked_by": jsonValue(text(stmt, 9))
             ])
         }
         status["points"] = points

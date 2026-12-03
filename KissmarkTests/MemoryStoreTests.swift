@@ -82,13 +82,15 @@ struct MemoryStoreTests {
         }
     }
 
-    @Test func schemaHasUserVersionThree() throws {
+    @Test func schemaHasUserVersionFive() throws {
         _ = makeStore()
-        #expect(try scalar("PRAGMA user_version") == ["3"])
+        #expect(try scalar("PRAGMA user_version") == ["5"])
         #expect(try scalar("SELECT count(*) FROM pragma_table_info('documents') WHERE name = 'bookmark'") == ["1"])
+        #expect(try scalar("SELECT count(*) FROM pragma_table_info('documents') WHERE name = 'pinned_at'") == ["1"])
+        #expect(try scalar("SELECT count(*) FROM pragma_table_info('review_points') WHERE name = 'checked_by'") == ["1"])
     }
 
-    @Test func v2StoreGainsBookmarkColumnWithDataKept() throws {
+    @Test func v2StoreGainsBookmarkAndPinnedAtColumnsWithDataKept() throws {
         let database = root.appendingPathComponent("memory.sqlite")
         var db: OpaquePointer?
         try SQLiteCheck.__check(sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil))
@@ -99,9 +101,121 @@ struct MemoryStoreTests {
         """, nil, nil, nil))
         sqlite3_close(db)
         _ = makeStore()
+        _ = makeStore()  // second open must not re-add columns
+        #expect(try scalar("PRAGMA user_version") == ["5"])
+        #expect(try scalar("SELECT path, open_count, bookmark IS NULL, pinned_at IS NULL FROM documents") == ["/old/노트.md", "3", "1", "1"])
+    }
+
+    @Test func v3StoreGainsPinnedAtColumnWithDataKept() throws {
+        let database = root.appendingPathComponent("memory.sqlite")
+        var db: OpaquePointer?
+        try SQLiteCheck.__check(sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil))
+        try SQLiteCheck.__check(sqlite3_exec(db, """
+        CREATE TABLE documents (path TEXT PRIMARY KEY, title TEXT NOT NULL, first_opened_at REAL NOT NULL, last_opened_at REAL NOT NULL, open_count INTEGER NOT NULL DEFAULT 0, bookmark BLOB);
+        PRAGMA user_version = 3;
+        INSERT INTO documents (path, title, first_opened_at, last_opened_at, open_count) VALUES ('/old/메모.md', '메모', 10, 20, 5);
+        """, nil, nil, nil))
+        sqlite3_close(db)
+        _ = makeStore()
+        #expect(try scalar("PRAGMA user_version") == ["5"])
+        #expect(try scalar("SELECT path, open_count, pinned_at IS NULL FROM documents") == ["/old/메모.md", "5", "1"])
+    }
+
+    @Test func v4StoreGainsCheckedByWithReviewDataKept() throws {
+        let database = root.appendingPathComponent("memory.sqlite")
+        var db: OpaquePointer?
+        try SQLiteCheck.__check(sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil))
+        try SQLiteCheck.__check(sqlite3_exec(db, """
+        CREATE TABLE documents (path TEXT PRIMARY KEY, title TEXT NOT NULL, first_opened_at REAL NOT NULL, last_opened_at REAL NOT NULL, open_count INTEGER NOT NULL DEFAULT 0, bookmark BLOB, pinned_at REAL);
+        CREATE TABLE review_points (id INTEGER PRIMARY KEY, path TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, heading TEXT, quote TEXT NOT NULL, note TEXT, created_at REAL NOT NULL, checked_at REAL, comment TEXT, host TEXT, agent TEXT, session TEXT);
+        PRAGMA user_version = 4;
+        INSERT INTO documents (path, title, first_opened_at, last_opened_at, open_count) VALUES ('/old/노트.md', '노트', 1, 2, 3);
+        INSERT INTO review_points (path, source, kind, quote, created_at, checked_at, comment) VALUES ('/old/노트.md', 'agent', 'agent', '확인함', 5, 6, '봤음');
+        INSERT INTO review_points (path, source, kind, quote, created_at) VALUES ('/old/노트.md', 'rule', 'task', '대기', 7);
+        """, nil, nil, nil))
+        sqlite3_close(db)
+        _ = makeStore()
         _ = makeStore()  // second open must not re-add the column
-        #expect(try scalar("PRAGMA user_version") == ["3"])
-        #expect(try scalar("SELECT path, open_count, bookmark IS NULL FROM documents") == ["/old/노트.md", "3", "1"])
+        #expect(try scalar("PRAGMA user_version") == ["5"])
+        // Old rows keep their data; an old check has no `checked_by` and reads as the person's own.
+        #expect(try query("SELECT quote, checked_at IS NOT NULL, comment, checked_by IS NULL FROM review_points ORDER BY id") == [
+            ["확인함", "1", "봤음", "1"],
+            ["대기", "0", nil, "1"],
+        ])
+    }
+
+    @Test func pinnedDocumentsPersistAcrossRecentsLimitAndReopens() throws {
+        let store = makeStore()
+        let pinnedURL = root.appendingPathComponent("상시문서.md")
+        try "고정".write(to: pinnedURL, atomically: true, encoding: .utf8)
+        store.setPinned(true, url: pinnedURL, at: Date(timeIntervalSince1970: 50))
+        #expect(store.isPinned(url: pinnedURL))
+
+        for index in 1...10 {
+            let url = root.appendingPathComponent("최근\(index).md")
+            try "본문".write(to: url, atomically: true, encoding: .utf8)
+            store.recordOpen(url: url, text: "본문", at: Date(timeIntervalSince1970: Double(100 + index)))
+        }
+        // Reopening a pinned document preserves its pinned state and pin timestamp.
+        store.recordOpen(url: pinnedURL, text: "고정 업데이트", at: Date(timeIntervalSince1970: 500))
+
+        let pinned = store.pinnedDocuments()
+        #expect(pinned.map(\.title) == ["상시문서"])
+        #expect(pinned.first?.pinnedAt == Date(timeIntervalSince1970: 50))
+        #expect(pinned.first?.bookmark != nil)
+
+        let unpinnedRecents = store.recentDocuments(limit: 8, excludingPinned: true)
+        #expect(unpinnedRecents.count == 8)
+        #expect(!unpinnedRecents.contains(where: { $0.title == "상시문서" }))
+
+        let renamedURL = root.appendingPathComponent("상시문서-변경.md")
+        try FileManager.default.moveItem(at: pinnedURL, to: renamedURL)
+        store.migratePinnedDocument(from: pinnedURL, to: renamedURL)
+        #expect(!store.isPinned(url: pinnedURL))
+        #expect(store.isPinned(url: renamedURL))
+        #expect(store.pinnedDocuments().map(\.title) == ["상시문서-변경"])
+
+        store.setPinned(false, url: renamedURL)
+        #expect(store.pinnedDocuments().isEmpty)
+    }
+
+    @Test func movedOrTrashedDocumentsAreNotExistingEvenThoughTheirBookmarkFollowsThem() throws {
+        let store = makeStore()
+        let url = root.appendingPathComponent("옮길문서.md")
+        try "본문".write(to: url, atomically: true, encoding: .utf8)
+        store.recordOpen(url: url, text: "본문")
+        store.setPinned(true, url: url)
+        #expect(store.recentDocuments(limit: 8, existingOnly: true).count == 1)
+        #expect(store.pinnedDocuments(existingOnly: true).count == 1)
+
+        let folder = root.appendingPathComponent("하위", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let movedURL = folder.appendingPathComponent("옮길문서.md")
+        try FileManager.default.moveItem(at: url, to: movedURL)
+
+        #expect(store.recentDocuments(limit: 8, existingOnly: true).isEmpty)
+        #expect(store.pinnedDocuments(existingOnly: true).isEmpty)
+        #expect(store.recentDocuments(limit: 8).count == 1, "the record stays")
+
+        // Opened again at the new path (an in-app rename does this), it is listed.
+        store.recordOpen(url: movedURL, text: "본문")
+        #expect(store.recentDocuments(limit: 8, existingOnly: true).map(\.title) == ["옮길문서"])
+    }
+
+    @Test func rowsWithoutABookmarkStayListedWhileTheirFileExists() throws {
+        let store = makeStore()
+        let present = root.appendingPathComponent("있는문서.md")
+        try "본문".write(to: present, atomically: true, encoding: .utf8)
+        store.setPinned(true, path: present.path, bookmark: nil, at: Date(timeIntervalSince1970: 1))
+        store.setPinned(true, path: root.appendingPathComponent("없는문서.md").path, bookmark: nil, at: Date(timeIntervalSince1970: 2))
+
+        var asked = 0
+        let held = {
+            asked += 1
+            return [SelectedFolder(url: self.root, bookmarkData: Data())]
+        }
+        #expect(store.pinnedDocuments(existingOnly: true, heldFolders: held).map(\.title) == ["있는문서"])
+        #expect(asked == 1, "held Folders are consulted once, and only for a row not found by path")
     }
 
     @Test func titleSearchMatchesDecomposedKoreanFilename() throws {
@@ -171,7 +285,7 @@ struct MemoryStoreTests {
         """, nil, nil, nil))
         sqlite3_close(db)
         _ = makeStore()
-        #expect(try scalar("PRAGMA user_version") == ["3"])
+        #expect(try scalar("PRAGMA user_version") == ["5"])
         #expect(try scalar("SELECT path, title, open_count FROM documents") == ["/old/노트.md", "노트", "3"])
     }
 
@@ -317,6 +431,79 @@ struct MemoryStoreTests {
         store.checkPoint(id: try #require(points.first).id, comment: nil)
         store.recordOpen(url: document, text: "기존 문단\n\n새로 추가된 문단")
         #expect(store.reviewPoints(for: document).filter { $0.kind == "changed" && $0.checkedAt == nil }.isEmpty)
+    }
+
+    @Test func agentPointsKeepChangedParagraphsButSuppressOtherRules() throws {
+        let document = root.appendingPathComponent("노트.md")
+        try "본문".write(to: document, atomically: true, encoding: .utf8)
+        let base = "기존 문단\n\n## 경고\n조심"
+        let store = makeStore()
+        store.recordOpen(url: document, text: "기존 문단")
+        store.completeReview(url: document, text: base)
+        try writeEntry(name: "1-a.json", path: document.path, kind: "open", points: [
+            TestPoint(heading: nil, quote: "에이전트가 찾은 문장", note: nil)
+        ])
+        store.recordOpen(url: document, text: base + "\n\n새로 추가된 문단")
+        let open = store.reviewPoints(for: document).filter { $0.checkedAt == nil }
+        // The warning rule point stays replaced; the paragraph changed since 검토 완료 is added.
+        #expect(open.map { [$0.source, $0.kind, $0.quote] } == [
+            ["agent", "agent", "에이전트가 찾은 문장"],
+            ["rule", "changed", "새로 추가된 문단"],
+        ])
+        // Reopening regenerates nothing twice.
+        store.recordOpen(url: document, text: base + "\n\n새로 추가된 문단")
+        #expect(store.reviewPoints(for: document).filter { $0.checkedAt == nil }.count == 2)
+    }
+
+    @Test func changedParagraphOverlappingAnAgentQuoteIsNotAddedTwice() throws {
+        let document = root.appendingPathComponent("노트.md")
+        try "본문".write(to: document, atomically: true, encoding: .utf8)
+        let store = makeStore()
+        store.recordOpen(url: document, text: "기존 문단")
+        store.completeReview(url: document, text: "기존 문단")
+        try writeEntry(name: "1-a.json", path: document.path, kind: "open", points: [
+            TestPoint(heading: nil, quote: "겹치는 문단입니다.", note: nil)
+        ])
+        store.recordOpen(url: document, text: "기존 문단\n\n겹치는 **문단**입니다. 뒤 문장.\n\n겹치지 않는 문단")
+        let open = store.reviewPoints(for: document).filter { $0.checkedAt == nil }
+        #expect(open.map { [$0.source, $0.quote] } == [["agent", "겹치는 문단입니다."], ["rule", "겹치지 않는 문단"]])
+    }
+
+    @Test func changedPointsFillOnlyTheSlotsAgentPointsLeaveUnderTheCap() throws {
+        let document = root.appendingPathComponent("노트.md")
+        try "본문".write(to: document, atomically: true, encoding: .utf8)
+        let store = makeStore()
+        store.recordOpen(url: document, text: "기존 문단")
+        store.completeReview(url: document, text: "기존 문단")
+        try writeEntry(name: "1-a.json", path: document.path, kind: "open", points: (1...18).map {
+            TestPoint(heading: nil, quote: "에이전트 문장 \($0)", note: nil)
+        })
+        let changed = (1...5).map { "바뀐 문단 \($0)" }.joined(separator: "\n\n")
+        store.recordOpen(url: document, text: "기존 문단\n\n" + changed)
+        let open = store.reviewPoints(for: document).filter { $0.checkedAt == nil }
+        #expect(open.count == 20)
+        #expect(open.filter { $0.source == "agent" }.count == 18)
+        #expect(open.filter { $0.kind == "changed" }.map(\.quote) == ["바뀐 문단 1", "바뀐 문단 2"])
+    }
+
+    @Test func completionChecksRemainingPointsAsBulkAndIndividualChecksStayTheirOwn() throws {
+        let document = root.appendingPathComponent("노트.md")
+        try "본문".write(to: document, atomically: true, encoding: .utf8)
+        let store = makeStore()
+        store.recordOpen(url: document, text: "## 경고\n조심\n## 결정\n선택")
+        let points = store.reviewPoints(for: document)
+        #expect(points.map(\.kind) == ["warning", "decision"])
+        store.checkPoint(id: points[0].id, comment: "봤음", at: Date(timeIntervalSince1970: 100))
+        store.completeReview(url: document, text: "## 경고\n조심\n## 결정\n선택", at: Date(timeIntervalSince1970: 1000))
+        #expect(try query("SELECT kind, checked_by FROM review_points ORDER BY id") == [["warning", "user"], ["decision", "completion"]])
+
+        // Commenting on a bulk-checked point makes it the person's own check without moving its time.
+        let bulkTime = try scalar("SELECT checked_at FROM review_points WHERE id = \(points[1].id)")
+        store.checkPoint(id: points[1].id, comment: "나중에 확인", at: Date(timeIntervalSince1970: 2000))
+        #expect(try scalar("SELECT checked_by, checked_at, comment FROM review_points WHERE id = \(points[1].id)") == ["user", bulkTime[0], "나중에 확인"])
+
+        store.uncheckPoint(id: points[1].id)
+        #expect(try scalar("SELECT checked_at IS NULL, checked_by IS NULL FROM review_points WHERE id = \(points[1].id)") == ["1", "1"])
     }
 
     @Test func checkPointStoresComment() throws {

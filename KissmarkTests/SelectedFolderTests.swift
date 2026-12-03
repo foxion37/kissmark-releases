@@ -117,6 +117,32 @@ struct SelectedFolderTests {
         #expect(!picked.bookmarkData.isEmpty)
     }
 
+    @Test("ManagedFolderConfiguration saves and verifies inbox and archive folders")
+    func managedFolderConfigurationPersistsInboxAndArchive() throws {
+        let inbox = try makeFolder()
+        let archive = try makeFolder()
+        let source = try makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: inbox)
+            try? FileManager.default.removeItem(at: archive)
+            try? FileManager.default.removeItem(at: source)
+        }
+        let defaults = try makeDefaults()
+        let store = FolderBookmarks(defaults: defaults)
+
+        #expect(ManagedFolderConfiguration.apply(.success([inbox]), for: .inbox, store: store))
+        #expect(ManagedFolderConfiguration.apply(.success([archive]), for: .archive, store: store))
+        #expect(!ManagedFolderConfiguration.apply(.success([]), for: .archive, store: store))
+        #expect(try store.load(.inbox)?.url.standardizedFileURL == inbox.standardizedFileURL)
+        #expect(try store.load(.archive)?.url.standardizedFileURL == archive.standardizedFileURL)
+
+        let note = source.appendingPathComponent("Memo.md")
+        try "# Memo".write(to: note, atomically: true, encoding: .utf8)
+        let savedArchive = try #require(try store.load(.archive))
+        let copied = try savedArchive.withAccess { try ArchiveStore.copy(note, into: $0) }
+        #expect(FileManager.default.fileExists(atPath: copied.path))
+    }
+
     private func makeFolder() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("KM_SF_\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

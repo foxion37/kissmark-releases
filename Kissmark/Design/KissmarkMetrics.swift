@@ -86,7 +86,8 @@ enum KissmarkMetrics {
     static let toolbarPlusOpticalScale: CGFloat = 1.1
     static let toolbarArchiveOpticalScale: CGFloat = 0.9
     static let toolbarCloseOpticalScale: CGFloat = 1.1
-    static let toolbarLockOpticalScale: CGFloat = 0.9
+    static let toolbarModeOpticalScale: CGFloat = 0.9
+    static let toolbarPinOpticalScale: CGFloat = 0.95
     static let toolbarSettingsOpticalScale: CGFloat = 0.9
     static let toolbarCopyOpticalScale: CGFloat = 0.9
     static let toolbarFolderOpticalScale: CGFloat = 0.9
@@ -112,6 +113,10 @@ enum KissmarkMetrics {
     static let disclosureSlotSize: CGFloat = 16
     static let disclosureGlyphSize: CGFloat = 12
     static let treeIconSize: CGFloat = 16
+    static let treeRowActionIconSize: CGFloat = 13
+    static let treeRowActionSlotSize: CGFloat = 22
+    static let treeRowActionTrailingReserve = KissmarkSpacing.space24
+    static let treeRowActionMutedOpacity: Double = 0.55
     static let disclosureIconGap = KissmarkSpacing.space4
     static let iconLabelGap = KissmarkSpacing.space8
     static let treeSelectionRadius: CGFloat = 6
@@ -171,7 +176,9 @@ enum KissmarkMetrics {
 
     /// Collapse New·Lock·Archive·Close into plain `>` early enough that AppKit
     /// never needs its own glass `>>` overflow (filename stays on screen).
-    static let toolbarOverflowWidth: CGFloat = 760
+    /// 760pt was calibrated before 변경 표시 and Finder에서 열기 joined the
+    /// cluster; each adds one button plus one gap.
+    static let toolbarOverflowWidth: CGFloat = 760 + 2 * (toolbarButtonSize + toolbarItemGap)
 
     /// Phone stacks Folder then Document; overflow earlier than iPad/Mac.
     static var phoneToolbarOverflowWidth: CGFloat { 520 }

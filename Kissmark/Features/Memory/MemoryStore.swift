@@ -14,7 +14,7 @@ struct ReviewPoint: Equatable {
     let comment: String?
 }
 
-/// A Document from the recents list (ADR 0028 round 3).
+/// A Document from the recents or pinned list (ADR 0028 round 3).
 struct RecentDocument: Equatable {
     let path: String
     let title: String
@@ -22,6 +22,25 @@ struct RecentDocument: Equatable {
     /// Opener of the latest open: `agent` or `user`.
     let opener: String
     let bookmark: Data?
+    let pinnedAt: Date?
+
+    var isPinned: Bool { pinnedAt != nil }
+
+    init(
+        path: String,
+        title: String,
+        lastOpenedAt: Date,
+        opener: String,
+        bookmark: Data?,
+        pinnedAt: Date? = nil
+    ) {
+        self.path = path
+        self.title = title
+        self.lastOpenedAt = lastOpenedAt
+        self.opener = opener
+        self.bookmark = bookmark
+        self.pinnedAt = pinnedAt
+    }
 }
 
 /// SQLite record of every Document the app shows (ADR 0028).
@@ -57,7 +76,8 @@ final class MemoryStore {
           first_opened_at REAL NOT NULL,
           last_opened_at REAL NOT NULL,
           open_count INTEGER NOT NULL DEFAULT 0,
-          bookmark BLOB
+          bookmark BLOB,
+          pinned_at REAL
         );
         CREATE TABLE IF NOT EXISTS opens (
           id INTEGER PRIMARY KEY,
@@ -85,7 +105,8 @@ final class MemoryStore {
           comment TEXT,
           host TEXT,
           agent TEXT,
-          session TEXT
+          session TEXT,
+          checked_by TEXT
         );
         CREATE INDEX IF NOT EXISTS review_points_path ON review_points(path, checked_at);
         CREATE TABLE IF NOT EXISTS review_completions (
@@ -93,10 +114,16 @@ final class MemoryStore {
           completed_at REAL NOT NULL,
           snapshot TEXT NOT NULL
         );
-        PRAGMA user_version = 3;
+        PRAGMA user_version = 5;
         """)
         let hasBookmark = ((try? query("SELECT 1 FROM pragma_table_info('documents') WHERE name = 'bookmark'")) ?? []).isEmpty == false
         if !hasBookmark { exec("ALTER TABLE documents ADD COLUMN bookmark BLOB") }
+        let hasPinnedAt = ((try? query("SELECT 1 FROM pragma_table_info('documents') WHERE name = 'pinned_at'")) ?? []).isEmpty == false
+        if !hasPinnedAt { exec("ALTER TABLE documents ADD COLUMN pinned_at REAL") }
+        // `checked_by`: 'user' for an individual check, 'completion' for a point 검토 완료 checked in
+        // bulk; NULL on a checked row is a check from before the column existed (read as 'user').
+        let hasCheckedBy = ((try? query("SELECT 1 FROM pragma_table_info('review_points') WHERE name = 'checked_by'")) ?? []).isEmpty == false
+        if !hasCheckedBy { exec("ALTER TABLE review_points ADD COLUMN checked_by TEXT") }
     }
 
     deinit {
@@ -112,11 +139,7 @@ final class MemoryStore {
             let path = normalize(url)
             let title = url.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
             let drained = drainQueue(path: path)
-            #if os(macOS)
-            let bookmark = try? url.bookmarkData(options: .withSecurityScope)
-            #else
-            let bookmark = try? url.bookmarkData()
-            #endif
+            let bookmark = Self.makeBookmark(for: url)
             try run {
                 try upsertDocument(path: path, title: title, at: at, bookmark: bookmark)
                 try insertOpen(path: path, at: at, provenance: drained.provenance)
@@ -155,7 +178,7 @@ final class MemoryStore {
                 bind(upsert, 3, text)
                 try step(upsert)
 
-                let check = try prepare("UPDATE review_points SET checked_at = ? WHERE path = ? AND checked_at IS NULL")
+                let check = try prepare("UPDATE review_points SET checked_at = ?, checked_by = 'completion' WHERE path = ? AND checked_at IS NULL")
                 defer { sqlite3_finalize(check) }
                 sqlite3_bind_double(check, 1, at.timeIntervalSince1970)
                 bind(check, 2, path)
@@ -170,7 +193,8 @@ final class MemoryStore {
         guard let db else { return }
         do {
             try run {
-                let statement = try prepare("UPDATE review_points SET checked_at = ?, comment = ? WHERE id = ?")
+                // A re-check (adding a comment) keeps the first check time and makes it the person's own check.
+                let statement = try prepare("UPDATE review_points SET checked_at = COALESCE(checked_at, ?), checked_by = 'user', comment = ? WHERE id = ?")
                 defer { sqlite3_finalize(statement) }
                 sqlite3_bind_double(statement, 1, at.timeIntervalSince1970)
                 bind(statement, 2, comment)
@@ -304,7 +328,7 @@ final class MemoryStore {
         guard db != nil else { return }
         do {
             try run {
-                let statement = try prepare("UPDATE review_points SET checked_at = NULL, comment = NULL WHERE id = ?")
+                let statement = try prepare("UPDATE review_points SET checked_at = NULL, checked_by = NULL, comment = NULL WHERE id = ?")
                 defer { sqlite3_finalize(statement) }
                 sqlite3_bind_int64(statement, 1, id)
                 try step(statement)
@@ -322,34 +346,232 @@ final class MemoryStore {
         return rows?.first?.first.flatMap { $0 }.flatMap { Double($0) }.map { Date(timeIntervalSince1970: $0) }
     }
 
-    func recentDocuments(limit: Int) -> [RecentDocument] {
+    /// `existingOnly` drops records whose file is gone from disk; the record stays in memory (ADR 0028).
+    /// `heldFolders` is asked at most once, only when a row is not visible by path (sandbox).
+    func pinnedDocuments(existingOnly: Bool = false, heldFolders: () -> [SelectedFolder] = { [] }) -> [RecentDocument] {
         guard db != nil else { return [] }
         let sql = """
         SELECT path, title, last_opened_at,
           COALESCE((SELECT opener FROM opens WHERE opens.path = documents.path ORDER BY opened_at DESC, id DESC LIMIT 1), 'user'),
-          bookmark
-        FROM documents ORDER BY last_opened_at DESC LIMIT ?
+          bookmark, pinned_at
+        FROM documents
+        WHERE pinned_at IS NOT NULL
+        ORDER BY pinned_at DESC
         """
         do {
             let statement = try prepare(sql)
             defer { sqlite3_finalize(statement) }
-            sqlite3_bind_int64(statement, 1, Int64(limit))
-            var result: [RecentDocument] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
-                let text = { (index: Int32) in sqlite3_column_text(statement, index).map { String(cString: $0) } ?? "" }
-                let bytes = sqlite3_column_bytes(statement, 4)
-                result.append(RecentDocument(
-                    path: text(0), title: text(1),
-                    lastOpenedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 2)),
-                    opener: text(3),
-                    bookmark: bytes > 0 ? sqlite3_column_blob(statement, 4).map { Data(bytes: $0, count: Int(bytes)) } : nil
-                ))
-            }
-            return result
+            return readRecentDocuments(from: statement, limit: nil, existingOnly: existingOnly, heldFolders: heldFolders)
+        } catch {
+            logger.error("memory: pinnedDocuments failed: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
+    }
+
+    /// Up to `limit` rows; with `existingOnly` the missing files are skipped before the limit applies.
+    func recentDocuments(
+        limit: Int,
+        excludingPinned: Bool = false,
+        existingOnly: Bool = false,
+        heldFolders: () -> [SelectedFolder] = { [] }
+    ) -> [RecentDocument] {
+        guard db != nil, limit > 0 else { return [] }
+        let filter = excludingPinned ? "WHERE pinned_at IS NULL" : ""
+        let sql = """
+        SELECT path, title, last_opened_at,
+          COALESCE((SELECT opener FROM opens WHERE opens.path = documents.path ORDER BY opened_at DESC, id DESC LIMIT 1), 'user'),
+          bookmark, pinned_at
+        FROM documents
+        \(filter)
+        ORDER BY last_opened_at DESC LIMIT ?
+        """
+        do {
+            let statement = try prepare(sql)
+            defer { sqlite3_finalize(statement) }
+            // Swift stops at `limit` after the existence check, so SQL scans a bounded multiple of it.
+            // ponytail: more than `scanFactor` x `limit` missing rows at the top hide older existing ones; page the scan if that ever shows.
+            sqlite3_bind_int64(statement, 1, Int64(existingOnly ? limit * Self.scanFactor : limit))
+            return readRecentDocuments(from: statement, limit: limit, existingOnly: existingOnly, heldFolders: heldFolders)
         } catch {
             logger.error("memory: recentDocuments failed: \(error.localizedDescription, privacy: .public)")
             return []
         }
+    }
+
+    func isPinned(url: URL) -> Bool {
+        isPinned(path: normalize(url))
+    }
+
+    func isPinned(path: String) -> Bool {
+        guard db != nil else { return false }
+        let rows = try? query("SELECT 1 FROM documents WHERE path = ? AND pinned_at IS NOT NULL") {
+            self.bind($0, 1, path)
+        }
+        return rows?.isEmpty == false
+    }
+
+    func setPinned(_ pinned: Bool, url: URL, at: Date = .now) {
+        let path = normalize(url)
+        let bookmark = pinned ? Self.makeBookmark(for: url) : nil
+        setPinned(pinned, path: path, bookmark: bookmark, at: at)
+    }
+
+    /// Pins or unpins by stored path. The path is normalized like `recordOpen`; unpinning also
+    /// clears a row stored under the raw spelling so an older record can never stay pinned.
+    func setPinned(_ pinned: Bool, path: String, bookmark: Data? = nil, at: Date = .now) {
+        guard db != nil else { return }
+        let normalizedPath = normalize(URL(fileURLWithPath: path))
+        do {
+            try run {
+                if pinned {
+                    let title = URL(fileURLWithPath: normalizedPath)
+                        .deletingPathExtension()
+                        .lastPathComponent
+                        .precomposedStringWithCanonicalMapping
+                    let seconds = at.timeIntervalSince1970
+                    let statement = try prepare("""
+                    INSERT INTO documents (path, title, first_opened_at, last_opened_at, open_count, bookmark, pinned_at)
+                    VALUES (?, ?, ?, ?, 0, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET
+                      title = excluded.title,
+                      bookmark = COALESCE(excluded.bookmark, bookmark),
+                      pinned_at = COALESCE(pinned_at, excluded.pinned_at)
+                    """)
+                    defer { sqlite3_finalize(statement) }
+                    bind(statement, 1, normalizedPath)
+                    bind(statement, 2, title)
+                    sqlite3_bind_double(statement, 3, seconds)
+                    sqlite3_bind_double(statement, 4, seconds)
+                    bindBlob(statement, 5, bookmark)
+                    sqlite3_bind_double(statement, 6, seconds)
+                    try step(statement)
+                } else {
+                    let statement = try prepare("UPDATE documents SET pinned_at = NULL WHERE path = ? OR path = ?")
+                    defer { sqlite3_finalize(statement) }
+                    bind(statement, 1, normalizedPath)
+                    bind(statement, 2, path)
+                    try step(statement)
+                }
+            }
+        } catch {
+            logger.error("memory: setPinned failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func updateBookmark(_ bookmark: Data, forPath path: String) {
+        guard db != nil else { return }
+        let normalizedPath = path.precomposedStringWithCanonicalMapping
+        do {
+            try run {
+                let statement = try prepare("UPDATE documents SET bookmark = ? WHERE path = ?")
+                defer { sqlite3_finalize(statement) }
+                bindBlob(statement, 1, bookmark)
+                bind(statement, 2, normalizedPath)
+                try step(statement)
+            }
+        } catch {
+            logger.error("memory: updateBookmark failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Carries a pin forward when the open Document is renamed inside Kissmark.
+    func migratePinnedDocument(from oldURL: URL, to newURL: URL) {
+        guard db != nil else { return }
+        let oldPath = normalize(oldURL)
+        let newPath = normalize(newURL)
+        guard oldPath != newPath else { return }
+        let rows = try? query("SELECT pinned_at FROM documents WHERE path = ? AND pinned_at IS NOT NULL") {
+            self.bind($0, 1, oldPath)
+        }
+        guard let rawPinnedAt = rows?.first?.first.flatMap({ $0 }).flatMap(Double.init) else { return }
+        let pinnedDate = Date(timeIntervalSince1970: rawPinnedAt)
+        setPinned(true, path: newPath, bookmark: Self.makeBookmark(for: newURL), at: pinnedDate)
+        setPinned(false, path: oldPath)
+    }
+
+    private static let scanFactor = 8
+
+    private func readRecentDocuments(
+        from statement: OpaquePointer?, limit: Int?, existingOnly: Bool, heldFolders: () -> [SelectedFolder]
+    ) -> [RecentDocument] {
+        var result: [RecentDocument] = []
+        var held: [SelectedFolder]?
+        func heldOnce() -> [SelectedFolder] {
+            if let held { return held }
+            let loaded = heldFolders()
+            held = loaded
+            return loaded
+        }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let limit, result.count >= limit { break }
+            let text = { (index: Int32) in sqlite3_column_text(statement, index).map { String(cString: $0) } ?? "" }
+            let bytes = sqlite3_column_bytes(statement, 4)
+            let pinnedAt = sqlite3_column_type(statement, 5) == SQLITE_NULL
+                ? nil
+                : Date(timeIntervalSince1970: sqlite3_column_double(statement, 5))
+            let document = RecentDocument(
+                path: text(0),
+                title: text(1),
+                lastOpenedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 2)),
+                opener: text(3),
+                bookmark: bytes > 0 ? sqlite3_column_blob(statement, 4).map { Data(bytes: $0, count: Int(bytes)) } : nil,
+                pinnedAt: pinnedAt
+            )
+            if existingOnly, !Self.fileExists(document, heldFolders: heldOnce) { continue }
+            result.append(document)
+        }
+        return result
+    }
+
+    /// On disk, an evicted iCloud placeholder, inside a held Folder's grant, or reachable through its
+    /// bookmark. A bookmark that resolves to another path means the file was moved or trashed: not there.
+    private static func fileExists(_ document: RecentDocument, heldFolders: () -> [SelectedFolder]) -> Bool {
+        let url = URL(fileURLWithPath: document.path)
+        if onDisk(url) { return true }
+        if heldFolders().contains(where: { $0.contains(url) && $0.withAccess { _ in onDisk(url) } }) { return true }
+        var isStale = false
+        guard let data = document.bookmark,
+              let resolved = try? URL(resolvingBookmarkData: data, options: existenceResolutionOptions, relativeTo: nil, bookmarkDataIsStale: &isStale),
+              normalizedPath(resolved) == normalizedPath(url)
+        else { return false }
+        let scoped = resolved.startAccessingSecurityScopedResource()
+        defer { if scoped { resolved.stopAccessingSecurityScopedResource() } }
+        return onDisk(resolved)
+    }
+
+    private static func onDisk(_ url: URL) -> Bool {
+        let manager = FileManager.default
+        let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
+        return manager.fileExists(atPath: url.path) || manager.fileExists(atPath: placeholder.path)
+    }
+
+    /// Never prompts and never mounts a volume: this runs on every refresh.
+    private static var existenceResolutionOptions: URL.BookmarkResolutionOptions {
+        #if os(macOS)
+        [.withSecurityScope, .withoutUI, .withoutMounting]
+        #else
+        [.withoutUI, .withoutMounting]
+        #endif
+    }
+
+    private func bindBlob(_ statement: OpaquePointer?, _ index: Int32, _ data: Data?) {
+        if let data {
+            _ = data.withUnsafeBytes {
+                sqlite3_bind_blob(statement, index, $0.baseAddress, Int32($0.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            }
+        } else {
+            sqlite3_bind_null(statement, index)
+        }
+    }
+
+    private static func makeBookmark(for url: URL) -> Data? {
+        let didStart = url.startAccessingSecurityScopedResource()
+        defer { if didStart { url.stopAccessingSecurityScopedResource() } }
+        #if os(macOS)
+        return try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        #else
+        return try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        #endif
     }
 
     /// Previously opened Documents whose title or stored body contains `query` (literal,
@@ -462,20 +684,19 @@ final class MemoryStore {
         try step(statement)
     }
 
-    /// Deletes the path's unchecked rule points; regenerates them from `text`
-    /// unless unchecked agent points exist. Checked (kind, heading, quote)
-    /// triples are never regenerated.
+    /// Deletes the path's unchecked rule points and regenerates them from `text`. While unchecked
+    /// agent points exist only `changed` points are regenerated: those whose paragraph no agent
+    /// quote covers, in the slots the agent points leave under the cap. Checked (kind, heading,
+    /// quote) triples are never regenerated.
     private func refreshRulePoints(path: String, text: String, at: Date) throws {
         let delete = try prepare("DELETE FROM review_points WHERE path = ? AND source = 'rule' AND checked_at IS NULL")
         defer { sqlite3_finalize(delete) }
         bind(delete, 1, path)
         try step(delete)
 
-        let agentRows = try query("SELECT 1 FROM review_points WHERE path = ? AND source = 'agent' AND checked_at IS NULL") {
+        let agentQuotes = try query("SELECT quote FROM review_points WHERE path = ? AND source = 'agent' AND checked_at IS NULL") {
             self.bind($0, 1, path)
-        }
-        guard agentRows.isEmpty else { return }
-
+        }.compactMap { $0[0] }
         let snapshot = try query("SELECT snapshot FROM review_completions WHERE path = ?") {
             self.bind($0, 1, path)
         }.first?.first.flatMap { $0 }
@@ -484,7 +705,11 @@ final class MemoryStore {
         }.compactMap { row in
             row[0].map { ReviewRules.Point(kind: $0, heading: row[1], quote: row[2] ?? "") }
         }
-        for point in ReviewRules.points(in: text, snapshot: snapshot, checked: checked) {
+        var points = ReviewRules.points(in: text, snapshot: snapshot, checked: checked, covering: agentQuotes)
+        if !agentQuotes.isEmpty {
+            points = Array(points.filter { $0.kind == "changed" }.prefix(max(0, ReviewRules.cap - agentQuotes.count)))
+        }
+        for point in points {
             try insertPoint(
                 path: path, source: "rule", kind: point.kind,
                 heading: point.heading, quote: point.quote, note: nil,
@@ -518,7 +743,9 @@ final class MemoryStore {
 
     // MARK: - SQLite plumbing
 
-    private func normalize(_ url: URL) -> String {
+    private func normalize(_ url: URL) -> String { Self.normalizedPath(url) }
+
+    private static func normalizedPath(_ url: URL) -> String {
         // NFC: symlink resolution can return decomposed Hangul; the helper normalizes the same way.
         url.standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
     }

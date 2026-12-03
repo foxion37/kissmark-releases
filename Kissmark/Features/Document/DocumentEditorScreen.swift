@@ -23,6 +23,7 @@ struct DocumentEditorScreen: View {
             text: $session.text,
             mode: session.mode,
             viewMode: session.viewMode,
+            changes: DocumentChanges(enabled: session.showsChanges, baseline: session.changeBaseline),
             info: info,
             onInfoExpanded: { isInfoExpanded = $0 },
             review: review.map { var card = $0; card.expanded = isReviewExpanded; return card },
@@ -75,7 +76,18 @@ struct DocumentEditorScreen: View {
     /// Re-sent through the surface bridge whenever any field changes; the bridge
     /// queues it until the editor is ready and re-applies it after a crash reload.
     private var info: DocumentInfo? {
-        guard session.sourceURL != nil else { return nil }
+        guard session.sourceURL != nil else {
+            // A draft: no path or dates yet, and the card says it is not on disk.
+            let state = DocumentInfoBar.SaveState.unsaved
+            return DocumentInfo(
+                path: String.kissmarkLocalized("새 문서"),
+                saveState: state.wireValue,
+                saveLabel: state.text,
+                modified: dateText(nil),
+                created: dateText(nil),
+                expanded: isInfoExpanded
+            )
+        }
         let state = DocumentInfoBar.saveState(
             isDirty: session.isDirty,
             mode: session.mode,
@@ -98,7 +110,7 @@ struct DocumentEditorScreen: View {
         if let folderRoot, let relative = MirrorCoordinator.relativePath(of: url, in: folderRoot) {
             return relative
         }
-        return (url.path as NSString).abbreviatingWithTildeInPath
+        return KissmarkPath.abbreviatingHome(url.path)
     }
 
     /// Same formatter as 문서 정보's 수정일; also used for the 검토 완료 label.
@@ -116,7 +128,7 @@ struct DocumentEditorScreen: View {
         switch session.renameError {
         case .destinationExists:
             String.kissmarkLocalized("같은 이름의 문서가 이미 있습니다.")
-        case .invalidName, .changedExternally, .none:
+        case .invalidName, .changedExternally, .writeFailed, .none:
             String.kissmarkLocalized("문서 이름을 다시 확인하세요.")
         }
     }

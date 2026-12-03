@@ -19,6 +19,9 @@ struct SurfaceBridgeTests {
         func setReview(_ review: DocumentReview) {
             log.append("review:\(review.points.count),\(review.expanded)")
         }
+        func setChanges(_ changes: DocumentChanges) {
+            log.append("changes:\(changes.enabled),\(changes.baseline)")
+        }
     }
 
     private func makeBridge() -> (SurfaceBridge, Recorder, () -> [String], () -> [String?]) {
@@ -36,9 +39,10 @@ struct SurfaceBridgeTests {
     private func review(_ count: Int, expanded: Bool = true) -> DocumentReview {
         DocumentReview(
             points: (0..<count).map {
-                .init(id: Int64($0), source: "rule", kind: "task", heading: nil, quote: "q", note: nil, checked: false, comment: nil)
+                .init(id: Int64($0), source: "rule", kind: "task", heading: nil, quote: "q", note: nil, checked: false, checkedAt: nil, comment: nil)
             },
             completedLabel: nil,
+            completedAt: nil,
             expanded: expanded
         )
     }
@@ -64,6 +68,28 @@ struct SurfaceBridgeTests {
         bridge.didStartLoading()
         bridge.receive(.ready(markdown: "# A", mode: .read))
         #expect(recorder.log.last == "review:2,false", "a reload re-pushes the review")
+    }
+
+    @Test("Changes are queued before ready, pushed once, and re-pushed after a reload")
+    func changesQueuePushOnceAndSurviveReload() {
+        let (bridge, recorder, _, _) = makeBridge()
+        bridge.didStartLoading()
+        bridge.update(text: "# A", mode: .read, viewMode: .render, style: [:])
+        bridge.update(changes: DocumentChanges(enabled: true, baseline: "# Old"))
+        #expect(!recorder.log.contains { $0.hasPrefix("changes:") })
+
+        bridge.receive(.ready(markdown: "# A", mode: .read))
+        #expect(recorder.log.filter { $0.hasPrefix("changes:") } == ["changes:true,# Old"])
+
+        bridge.update(changes: DocumentChanges(enabled: true, baseline: "# Old"))
+        #expect(recorder.log.filter { $0.hasPrefix("changes:") }.count == 1, "equal changes push nothing")
+
+        bridge.update(changes: DocumentChanges(enabled: false, baseline: "# Old"))
+        #expect(recorder.log.last == "changes:false,# Old")
+
+        bridge.didStartLoading()
+        bridge.receive(.ready(markdown: "# A", mode: .read))
+        #expect(recorder.log.last == "changes:false,# Old", "a crash reload re-sends the changes")
     }
 
     @Test("Nothing is pushed before ready; ready seeds the last-pushed state")
