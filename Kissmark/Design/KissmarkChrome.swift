@@ -45,6 +45,8 @@ struct KissmarkFolderControl: View {
         isSingleFileWorkspace ? "폴더 열기" : "폴더 선택"
     }
 
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chromePalette) private var chromePalette
     /// 폴더 아이콘과 스위치 꺽쇠는 라벨과 같은 잉크 색으로 그린다. 흐린
     /// muted 색은 유리 채움 위에서 잘 보이지 않는다.
@@ -78,6 +80,7 @@ struct KissmarkFolderControl: View {
             }
         }
         .buttonStyle(KissmarkPressButtonStyle(pressedScale: KissmarkMotion.pressedWideScale))
+        .onHover { isHovered = $0 }
         .kissmarkTapTarget()
         #if os(macOS)
         .kissmarkHoverHint(Text(actionTitle))
@@ -122,12 +125,18 @@ struct KissmarkFolderControl: View {
         .contentShape(Rectangle())
         .kissmarkGlass(in: Capsule())
         .overlay {
+            Capsule().fill(inkColor.opacity(isHovered ? KissmarkMetrics.iconButtonHoverOpacity : 0))
+        }
+        .overlay {
             Capsule()
             .strokeBorder(
-                Color.secondary.opacity(KissmarkMetrics.iconButtonOutlineOpacity),
+                Color.secondary.opacity(isHovered
+                    ? KissmarkMetrics.iconButtonHoverOutlineOpacity
+                    : KissmarkMetrics.iconButtonOutlineOpacity),
                 lineWidth: KissmarkMetrics.iconButtonOutlineWidth
             )
         }
+        .animation(KissmarkMotion.fade(reduceMotion: reduceMotion), value: isHovered)
     }
 }
 
@@ -195,7 +204,9 @@ struct KissmarkIconButton: View {
                 Circle()
                     .strokeBorder(
                         disabled ? AnyShapeStyle(.tertiary) :
-                            AnyShapeStyle(active ? Color.accentColor : outlineColor.opacity(KissmarkMetrics.iconButtonOutlineOpacity)),
+                            AnyShapeStyle(active ? Color.accentColor : outlineColor.opacity(isHovered
+                                ? KissmarkMetrics.iconButtonHoverOutlineOpacity
+                                : KissmarkMetrics.iconButtonOutlineOpacity)),
                         lineWidth: KissmarkMetrics.iconButtonOutlineWidth
                     )
                 Circle()
@@ -252,6 +263,37 @@ private struct KissmarkPressButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .scaleEffect(isDipped ? pressedScale : 1)
+                .animation(KissmarkMotion.snappy(reduceMotion: reduceMotion), value: isDipped)
+        }
+    }
+}
+
+/// Overflow popover row: a rounded wash fades in under the hovered row (the tree
+/// rows' radius) and the row dips like the FolderControl while pressed.
+private struct KissmarkMenuRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration)
+    }
+
+    private struct Row: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var isHovered = false
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        private var isDipped: Bool { configuration.isPressed && isEnabled && !reduceMotion }
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isEnabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .background {
+                    RoundedRectangle(cornerRadius: KissmarkMetrics.treeSelectionRadius, style: .continuous)
+                        .fill(Color.primary.opacity(KissmarkMetrics.iconButtonHoverOpacity))
+                        .opacity(isHovered && isEnabled ? 1 : 0)
+                }
+                .scaleEffect(isDipped ? KissmarkMotion.pressedWideScale : 1)
+                .onHover { isHovered = $0 }
+                .animation(KissmarkMotion.fade(reduceMotion: reduceMotion), value: isHovered)
                 .animation(KissmarkMotion.snappy(reduceMotion: reduceMotion), value: isDipped)
         }
     }
@@ -451,7 +493,7 @@ struct KissmarkToolbarCluster: View {
                         .padding(.vertical, 6)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KissmarkMenuRowButtonStyle())
                     .disabled(item.disabled)
                     .accessibilityValue(Text(item.active ? "on" : "off"))
                 }

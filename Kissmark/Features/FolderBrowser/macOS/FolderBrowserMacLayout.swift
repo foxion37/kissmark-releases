@@ -32,32 +32,42 @@ struct FolderBrowserMacLayout<Sidebar: View, Detail: View>: View {
                 // in open background.
                 Divider().kissmarkChromeDivider(chromePalette)
 
-                FolderBrowserMacHeader(
-                    workspace: workspace,
-                    search: search,
-                    sidebarWidth: sidebarWidth,
-                    windowWidth: proxy.size.width,
-                    isSidebarVisible: sidebar.isVisible,
-                    isTitleFocused: isTitleFocused,
-                    undoManager: undoManager,
-                    chooseFolder: chooseFolder,
-                    openParentFolder: openParentFolder,
-                    toggleSidebar: {
-                        withAnimation(KissmarkMotion.spring(reduceMotion: reduceMotion)) {
-                            sidebar.toggle()
-                        }
-                    },
-                    newDocument: newDocument,
-                    settings: settings
-                )
-                // The split view stays mounted while collapsed so the WKWebView
-                // identity never changes; only the sidebar column animates to 0.
-                FolderBrowserSplitView(
-                    sidebarWidth: $storedSidebarWidth,
-                    isSidebarVisible: sidebar.isVisible,
-                    sidebar: sidebarContent,
-                    detail: detailContent
-                )
+                VStack(spacing: 0) {
+                    FolderBrowserMacHeader(
+                        workspace: workspace,
+                        search: search,
+                        sidebarWidth: sidebarWidth,
+                        windowWidth: proxy.size.width,
+                        isSidebarVisible: sidebar.isVisible,
+                        isTitleFocused: isTitleFocused,
+                        undoManager: undoManager,
+                        chooseFolder: chooseFolder,
+                        openParentFolder: openParentFolder,
+                        toggleSidebar: {
+                            withAnimation(KissmarkMotion.spring(reduceMotion: reduceMotion)) {
+                                sidebar.toggle()
+                            }
+                        },
+                        newDocument: newDocument,
+                        settings: settings
+                    )
+                    // The split view stays mounted while collapsed so the WKWebView
+                    // identity never changes; only the sidebar column animates to 0.
+                    FolderBrowserSplitView(
+                        sidebarWidth: sidebarWidth,
+                        isSidebarVisible: sidebar.isVisible,
+                        sidebar: sidebarContent,
+                        detail: detailContent
+                    )
+                }
+                // One handle over the header's and the split's 1pt separators, so
+                // the hover highlight runs the full height in one piece.
+                .overlay(alignment: .leading) {
+                    if sidebar.isVisible {
+                        SidebarResizeHandle(sidebarWidth: $storedSidebarWidth)
+                            .offset(x: sidebarWidth)
+                    }
+                }
             }
             .background(chromePalette?.chromeBackground ?? Color(nsColor: .windowBackgroundColor))
             .kissmarkTitleBarBackground(chromePalette)
@@ -83,42 +93,49 @@ struct FolderBrowserMacLayout<Sidebar: View, Detail: View>: View {
 /// or the system window background under 시스템); the 1pt separator is the only
 /// division, and only the selected row keeps a fill.
 private struct FolderBrowserSplitView<Sidebar: View, Detail: View>: View {
-    @Binding var sidebarWidth: Double
+    let sidebarWidth: CGFloat
     let isSidebarVisible: Bool
-    @State private var dragStartWidth: Double?
-    @State private var isDividerHovered = false
-    /// Whether this view owns one `resizeLeftRight` entry on the cursor stack, so
-    /// every push is matched by exactly one pop.
-    @State private var isResizeCursorPushed = false
     @Environment(\.chromePalette) private var chromePalette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let detail: () -> Detail
-
-    private var isDividerActive: Bool { isDividerHovered || dragStartWidth != nil }
 
     var body: some View {
         HStack(spacing: 0) {
             Color.clear
-                .frame(width: isSidebarVisible ? clampedSidebarWidth : 0)
-                .overlay { sidebar().frame(width: clampedSidebarWidth, alignment: .leading) }
+                .frame(width: isSidebarVisible ? sidebarWidth : 0)
+                .overlay { sidebar().frame(width: sidebarWidth, alignment: .leading) }
                 .clipped()
 
+            // Stays 1pt in layout (the launch-width math and the action bar's
+            // separator depend on it); `SidebarResizeHandle` sits over it.
             if isSidebarVisible {
-                resizeDivider
+                Divider().kissmarkChromeDivider(chromePalette)
             }
 
             detail()
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
 
-    /// Stays 1pt in layout (the launch-width math and the action bar's separator
-    /// depend on it). The hit region is centered across the divider, leaving
-    /// the sidebar's scroll knob reachable while sharing hover, cursor, and drag.
-    private var resizeDivider: some View {
-        Divider()
-            .kissmarkChromeDivider(chromePalette)
+/// Hover highlight, cursor and drag for the sidebar separator, 1pt wide and as
+/// tall as the header plus the split view. The hit region is centered across the
+/// separator, leaving the sidebar's scroll knob reachable.
+private struct SidebarResizeHandle: View {
+    @Binding var sidebarWidth: Double
+    @State private var dragStartWidth: Double?
+    @State private var isDividerHovered = false
+    /// Whether this view owns one `resizeLeftRight` entry on the cursor stack, so
+    /// every push is matched by exactly one pop.
+    @State private var isResizeCursorPushed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isDividerActive: Bool { isDividerHovered || dragStartWidth != nil }
+
+    var body: some View {
+        Color.clear
+            .frame(width: KissmarkMetrics.sidebarDividerWidth)
+            .frame(maxHeight: .infinity)
             .overlay {
                 Rectangle()
                     .fill(.tint)
@@ -138,7 +155,6 @@ private struct FolderBrowserSplitView<Sidebar: View, Detail: View>: View {
                     }
                     .gesture(resizeGesture)
             }
-            .zIndex(1)
             .onDisappear {
                 // Hiding the sidebar while hovering removes the view without a
                 // hover-exit, so release the cursor here.
@@ -146,10 +162,6 @@ private struct FolderBrowserSplitView<Sidebar: View, Detail: View>: View {
                 dragStartWidth = nil
                 updateResizeCursor()
             }
-    }
-
-    private var clampedSidebarWidth: CGFloat {
-        KissmarkMetrics.clampedSidebarWidth(CGFloat(sidebarWidth), idiom: .mac)
     }
 
     /// Pushes the resize cursor while hovered or dragging; a drag that outruns the
