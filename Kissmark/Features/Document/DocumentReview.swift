@@ -10,11 +10,14 @@ struct DocumentReview: Equatable, Codable {
         let quote: String
         let note: String?
         let checked: Bool
+        /// Seconds since 1970; the card compares it with `completedAt`.
+        let checkedAt: Double?
         let comment: String?
     }
 
     var points: [Point]
     let completedLabel: String?
+    let completedAt: Double?
     var expanded: Bool
 
     static let expansionStorageKey = "kissmark.review.expanded"
@@ -32,7 +35,8 @@ extension DocumentReview.Point {
     init(_ point: ReviewPoint) {
         self.init(
             id: point.id, source: point.source, kind: point.kind, heading: point.heading,
-            quote: point.quote, note: point.note, checked: point.checkedAt != nil, comment: point.comment
+            quote: point.quote, note: point.note, checked: point.checkedAt != nil,
+            checkedAt: point.checkedAt?.timeIntervalSince1970, comment: point.comment
         )
     }
 }

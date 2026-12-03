@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import AppKit
+#endif
 import Testing
 @testable import Kissmark
 
@@ -81,21 +84,117 @@ struct FolderBrowserWorkspaceTests {
         workspace.stop()
     }
 
-    @Test("Workspace creates a Document and opens it in Edit Mode")
-    func createDocumentOpensEditableSession() throws {
+    @Test("새 문서 is a draft with no file until its first 저장, which names it from the title")
+    func newDraftGetsItsFileOnFirstSave() throws {
         let root = try makeFolder()
         defer { try? FileManager.default.removeItem(at: root) }
-
-        let workspace = FolderBrowserWorkspace(
-            folder: SelectedFolder(url: root, bookmarkData: Data())
-        )
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
         workspace.start()
+        defer { workspace.stop() }
 
-        #expect(workspace.createDocument(named: "Draft"))
-        #expect(workspace.selectedDocumentURL?.lastPathComponent == "Draft.md")
-        #expect(workspace.session?.mode == .edit)
-        #expect(workspace.rootDocuments.map(\.name) == ["Draft"])
+        workspace.newDraft()
+        let session = try #require(workspace.session)
+        #expect(session.sourceURL == nil)
+        #expect(session.mode == .edit)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+
+        workspace.titleDraft = "Plan"
+        session.text = "# Plan"
+        workspace.saveDocument()
+
+        let saved = root.appendingPathComponent("Plan.md")
+        #expect(try String(contentsOf: saved, encoding: .utf8) == "# Plan")
+        #expect(workspace.session === session)
+        #expect(session.sourceURL?.lastPathComponent == "Plan.md")
+        #expect(session.mode == .read)
+        #expect(!session.isDirty)
+        #expect(workspace.rootDocuments.map(\.name) == ["Plan"])
+    }
+
+    @Test("A draft saved under a taken name gets a number and never overwrites")
+    func draftSaveNumbersATakenName() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let existing = root.appendingPathComponent("Plan.md")
+        try "# Old".write(to: existing, atomically: true, encoding: .utf8)
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        defer { workspace.stop() }
+
+        workspace.newDraft()
+        workspace.titleDraft = "Plan"
+        workspace.session?.text = "# New"
+        workspace.saveDocument()
+
+        #expect(try String(contentsOf: existing, encoding: .utf8) == "# Old")
+        #expect(try String(contentsOf: root.appendingPathComponent("Plan 2.md"), encoding: .utf8) == "# New")
+    }
+
+    @Test("Leaving a draft with text asks first: 저장 안 함 drops it, 저장 keeps it and continues")
+    func leavingADraftAsksFirst() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let other = root.appendingPathComponent("A.md")
+        try "# A".write(to: other, atomically: true, encoding: .utf8)
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        defer { workspace.stop() }
+
+        workspace.newDraft()
+        workspace.selectDocument(other)                      // empty draft: no prompt
+        #expect(workspace.pendingConfirmation == nil)
+        #expect(workspace.session?.title == "A")
+
+        workspace.newDraft()
+        workspace.session?.text = "dropped"
+        workspace.selectDocument(other)
+        #expect(workspace.pendingConfirmation == .saveDraft)
+        #expect(workspace.session?.sourceURL == nil)
+        workspace.discardDraftAndContinue()
+        #expect(workspace.session?.title == "A")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["A.md"])
+
+        workspace.newDraft()
+        workspace.session?.text = "kept"
+        workspace.requestClose()
+        #expect(workspace.pendingConfirmation == .saveDraft)
+        workspace.dismissDraftPrompt()                       // SwiftUI may hide the dialog first
+        workspace.saveDraftAndContinue()
+        #expect(workspace.session == nil)
+        let untitled = root.appendingPathComponent(String(localized: "제목 없음") + ".md")
+        #expect(try String(contentsOf: untitled, encoding: .utf8) == "kept")
+    }
+
+    @Test("Teardown writes a draft with text instead of losing it")
+    func teardownSavesADraft() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        workspace.newDraft()
+        workspace.titleDraft = "Unsent"
+        workspace.session?.text = "typed before quitting"
+
         workspace.stop()
+
+        #expect(try String(contentsOf: root.appendingPathComponent("Unsent.md"), encoding: .utf8)
+            == "typed before quitting")
+    }
+
+    @Test("Teardown keeps a draft whose name the disk rejects, under the default title")
+    func teardownSavesADraftWithARejectedName() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        workspace.newDraft()
+        workspace.titleDraft = "2026/12 메모"
+        workspace.session?.text = "kept anyway"
+
+        workspace.stop()
+
+        let fallback = root.appendingPathComponent(String(localized: "제목 없음") + ".md")
+        #expect(try String(contentsOf: fallback, encoding: .utf8) == "kept anyway")
     }
 
     @Test("Workspace keeps selection and tree aligned after a Document rename")
@@ -120,6 +219,34 @@ struct FolderBrowserWorkspaceTests {
         #expect(workspace.rootDocuments.map(\.name) == ["Renamed"])
         #expect(!FileManager.default.fileExists(atPath: document.path))
         workspace.stop()
+    }
+
+    @Test("An unpinned Document renamed in the app keeps its 최근 row under the new name")
+    func renameKeepsRecentRow() throws {
+        let root = try makeFolder()
+        let memoryDirectory = try makeFolder()
+        defer { [root, memoryDirectory].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let document = root.appendingPathComponent("옛이름.md")
+        try "# 노트".write(to: document, atomically: true, encoding: .utf8)
+        let workspace = FolderBrowserWorkspace(
+            folder: SelectedFolder(url: root, bookmarkData: Data()), memory: MemoryStore(directory: memoryDirectory)
+        )
+        workspace.start()
+        defer { workspace.stop() }
+        workspace.selectDocument(document)
+        #expect(workspace.recentDocuments.map(\.title) == ["옛이름"])
+
+        _ = try #require(workspace.renameDocument(to: "새이름"))
+
+        #expect(workspace.recentDocuments.map(\.title) == ["새이름"])
+    }
+
+    @Test("Home is abbreviated by whole path components against the real home directory")
+    func homeAbbreviation() {
+        #expect(KissmarkPath.abbreviatingHome("/Users/q/문서/a.md", home: "/Users/q") == "~/문서/a.md")
+        #expect(KissmarkPath.abbreviatingHome("/Users/q", home: "/Users/q") == "~")
+        #expect(KissmarkPath.abbreviatingHome("/Users/qq/a.md", home: "/Users/q") == "/Users/qq/a.md")
+        #expect(KissmarkPath.abbreviatingHome(KissmarkPath.home + "/a.md") == "~/a.md")
     }
 
     @Test("Workspace flushes edits when closing a Document")
@@ -333,6 +460,60 @@ struct FolderBrowserWorkspaceTests {
         let copied = archive.appendingPathComponent("Inbox/Kissmark/Renamed.md")
         #expect(FileManager.default.fileExists(atPath: copied.path))
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Renamed.md").path))
+        // The notice names the copy's real path — the only way the user can find it.
+        #expect(workspace.notice?.message.contains(copied.path) == true)
+        workspace.stop()
+    }
+
+    @Test("보관 without a 보관 폴더 asks for one, then archives into the picked folder")
+    func archiveAsksForAFolderWhenUnset() throws {
+        let root = try makeFolder()
+        let archive = try makeFolder()
+        let suiteName = "KM_WS_\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: archive)
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+        }
+        let document = root.appendingPathComponent("Note.md")
+        try "# Note".write(to: document, atomically: true, encoding: .utf8)
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let workspace = FolderBrowserWorkspace(
+            folder: SelectedFolder(url: root, bookmarkData: Data()),
+            bookmarks: FolderBookmarks(defaults: defaults)
+        )
+        workspace.start()
+        defer { workspace.stop() }
+        workspace.selectDocument(document)
+
+        workspace.archive()
+        #expect(workspace.isArchiveFolderPickerPresented)
+        #expect(workspace.notice == nil)
+
+        workspace.isArchiveFolderPickerPresented = false
+        workspace.chooseArchiveFolder(.success([archive]))
+        let copied = archive.appendingPathComponent("Inbox/Kissmark/Note.md")
+        #expect(try String(contentsOf: copied, encoding: .utf8) == "# Note")
+        #expect(workspace.notice?.message.contains(copied.path) == true)
+    }
+
+    @Test("경로 복사 puts the path on the clipboard and names it in a notice")
+    func copyDocumentPathCopiesAndNotices() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = root.appendingPathComponent("Pathy.md")
+        try "# Path".write(to: document, atomically: true, encoding: .utf8)
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        workspace.selectDocument(document)
+
+        workspace.copyDocumentPath()
+
+        #expect(workspace.notice?.title == String(localized: "경로 복사"))
+        #expect(workspace.notice?.message.contains(document.path) == true)
+        #if os(macOS)
+        #expect(NSPasteboard.general.string(forType: .string) == document.path)
+        #endif
         workspace.stop()
     }
 
@@ -651,7 +832,8 @@ struct FolderBrowserWorkspaceTests {
         workspace.selectDocument(document)
         #expect(workspace.session?.title == "Only")
 
-        #expect(!workspace.createDocument(named: "Sibling"))
+        workspace.newDraft()
+        #expect(workspace.session?.title == "Only")
         #expect(
             workspace.errorMessage
                 == String(localized: "상위 폴더를 열어야 새 문서를 만들 수 있습니다.")
@@ -682,6 +864,45 @@ struct FolderBrowserWorkspaceTests {
         workspace.toggleDocumentViewMode()
         workspace.selectDocument(second)
         #expect(workspace.session?.viewMode == .render, "opening a Document returns to the rendered view")
+    }
+
+    @Test("변경 표시 starts off; its baseline is the text when 수정 started, kept through 저장")
+    func changesBaselineFollowsTheEditRound() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appendingPathComponent("A.md")
+        let second = root.appendingPathComponent("B.md")
+        try "# A".write(to: first, atomically: true, encoding: .utf8)
+        try "# B".write(to: second, atomically: true, encoding: .utf8)
+
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        defer { workspace.stop() }
+
+        workspace.toggleDocumentChanges()
+        #expect(workspace.session == nil, "no Document: nothing to toggle")
+
+        workspace.selectDocument(first)
+        #expect(workspace.session?.showsChanges == false)
+        #expect(workspace.session?.changeBaseline == "# A")
+        workspace.toggleDocumentChanges()
+        #expect(workspace.session?.showsChanges == true)
+
+        workspace.editDocument()
+        workspace.session?.text = "# A edited"
+        workspace.saveDocument()
+        #expect(workspace.session?.changeBaseline == "# A", "저장 keeps the round's baseline for Read Mode")
+        #expect(workspace.session?.showsChanges == true)
+
+        workspace.editDocument()
+        #expect(workspace.session?.changeBaseline == "# A edited", "the next 수정 starts a new round")
+        workspace.session?.text = "# A edited twice"
+        workspace.saveDocument()
+        #expect(workspace.session?.changeBaseline == "# A edited", "earlier rounds no longer show")
+
+        workspace.selectDocument(second)
+        #expect(workspace.session?.showsChanges == false, "another Document starts off")
+        #expect(workspace.session?.changeBaseline == "# B")
     }
 
     @Test("A large Folder lists only its root at start; collapsed Folders are never read")
@@ -851,6 +1072,161 @@ struct FolderBrowserWorkspaceTests {
         #expect(workspace.errorMessage == String(localized: "파일을 찾을 수 없습니다."))
 
         workspace.stop()
+    }
+
+    @Test("Pinned documents stay visible across Folder switches and open in place regardless of path")
+    func pinnedDocumentsOpenInPlaceAcrossFolders() throws {
+        let folderA = try makeFolder()
+        let folderB = try makeFolder()
+        let memoryDirectory = try makeFolder()
+        defer { [folderA, folderB, memoryDirectory].forEach { try? FileManager.default.removeItem(at: $0) } }
+
+        let pinnedDoc = folderA.appendingPathComponent("상시체크.md")
+        let otherDoc = folderB.appendingPathComponent("작업노트.md")
+        try "# 상시체크".write(to: pinnedDoc, atomically: true, encoding: .utf8)
+        try "# 작업노트".write(to: otherDoc, atomically: true, encoding: .utf8)
+
+        let memory = MemoryStore(directory: memoryDirectory)
+
+        // Open and pin the document in Folder A.
+        let workspaceA = FolderBrowserWorkspace(
+            folder: SelectedFolder(url: folderA, bookmarkData: Data()),
+            memory: memory
+        )
+        workspaceA.start()
+        workspaceA.selectDocument(pinnedDoc)
+        #expect(!workspaceA.isCurrentDocumentPinned)
+        workspaceA.togglePinCurrentDocument()
+        #expect(workspaceA.isCurrentDocumentPinned)
+        #expect(workspaceA.pinnedDocuments.map(\.title) == ["상시체크"])
+        #expect(!workspaceA.recentDocuments.contains(where: { $0.title == "상시체크" }))
+        workspaceA.stop()
+
+        // Switch to an unrelated Folder B; the pinned document stays visible and opens in place
+        // without calling openOutside (so Folder B's tree stays intact).
+        var handedOver: [URL] = []
+        let workspaceB = FolderBrowserWorkspace(
+            folder: SelectedFolder(url: folderB, bookmarkData: Data()),
+            memory: memory,
+            openOutside: { handedOver.append($0) }
+        )
+        workspaceB.start()
+        defer { workspaceB.stop() }
+
+        #expect(workspaceB.rootDocuments.map(\.name) == ["작업노트"])
+        #expect(workspaceB.pinnedDocuments.map(\.title) == ["상시체크"])
+
+        let pinnedItem = try #require(workspaceB.pinnedDocuments.first)
+        workspaceB.openPinned(pinnedItem)
+        #expect(handedOver.isEmpty, "opening a pinned document must keep the current Folder tree intact")
+        #expect(workspaceB.session?.title == "상시체크")
+        #expect(workspaceB.isCurrentDocumentPinned)
+        #expect(workspaceB.rootDocuments.map(\.name) == ["작업노트"])
+
+        // Edits on an external pinned document flush before switching back to Folder B's document.
+        workspaceB.toggleDocumentMode()
+        workspaceB.session?.text = "# 상시체크\n\n업데이트됨"
+        workspaceB.selectDocument(otherDoc)
+        #expect(try String(contentsOf: pinnedDoc, encoding: .utf8) == "# 상시체크\n\n업데이트됨")
+        #expect(workspaceB.session?.title == "작업노트")
+        #expect(!workspaceB.isCurrentDocumentPinned)
+
+        // Unpinning moves it out of pinnedDocuments.
+        workspaceB.togglePin(recent: pinnedItem)
+        #expect(workspaceB.pinnedDocuments.isEmpty)
+
+        // Re-pinning and deleting the underlying file reports a clear error.
+        workspaceB.togglePin(url: pinnedDoc)
+        try FileManager.default.removeItem(at: pinnedDoc)
+        let missingPinned = try #require(workspaceB.pinnedDocuments.first)
+        workspaceB.openPinned(missingPinned)
+        #expect(workspaceB.errorMessage == String(localized: "파일을 찾을 수 없습니다."))
+    }
+
+    @Test("Unpinning an open pinned Document works from the toolbar and the row, however the path is spelled")
+    func unpinOpenPinnedDocument() throws {
+        let folderA = try makeFolder()
+        let folderB = try makeFolder()
+        let memoryDirectory = try makeFolder()
+        defer { [folderA, folderB, memoryDirectory].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let nfdName = "한글노트".decomposedStringWithCanonicalMapping + ".md"
+        let doc = folderA.appendingPathComponent(nfdName)
+        try "# 노트".write(to: doc, atomically: true, encoding: .utf8)
+        let link = folderB.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folderA)
+        let viaLink = link.appendingPathComponent(nfdName)
+        let privateSpelling = URL(fileURLWithPath: "/private" + doc.resolvingSymlinksInPath().path)
+        let memory = MemoryStore(directory: memoryDirectory)
+
+        for spelling in [doc, viaLink, privateSpelling] {
+            let workspace = FolderBrowserWorkspace(
+                folder: SelectedFolder(url: folderB, bookmarkData: Data()), memory: memory
+            )
+            workspace.start()
+            workspace.selectDocument(spelling)
+            workspace.togglePinCurrentDocument()
+            #expect(workspace.isCurrentDocumentPinned)
+            #expect(workspace.pinnedDocuments.count == 1)
+            workspace.stop()
+
+            // Reopened from 고정됨 in a Folder that does not contain it.
+            let other = FolderBrowserWorkspace(
+                folder: SelectedFolder(url: folderB, bookmarkData: Data()), memory: memory
+            )
+            other.start()
+            other.openPinned(try #require(other.pinnedDocuments.first))
+            #expect(other.isCurrentDocumentPinned)
+            other.togglePinCurrentDocument()
+            #expect(!other.isCurrentDocumentPinned)
+            #expect(other.pinnedDocuments.isEmpty)
+
+            other.togglePin(url: spelling)
+            #expect(other.isCurrentDocumentPinned)
+            other.togglePin(recent: try #require(other.pinnedDocuments.first))
+            #expect(!other.isCurrentDocumentPinned)
+            #expect(other.pinnedDocuments.isEmpty)
+            #expect(other.recentDocuments.count == 1)
+            other.stop()
+        }
+    }
+
+    @Test("Deleted Documents leave 최근 and 고정됨, and the count setting limits only existing rows")
+    func deletedDocumentsAreNotListed() throws {
+        let root = try makeFolder()
+        let memoryDirectory = try makeFolder()
+        defer { [root, memoryDirectory].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let defaults = try #require(UserDefaults(suiteName: "recents-\(UUID().uuidString)"))
+        defaults.set(2, forKey: KissmarkRecentCount.storageKey)
+        let memory = MemoryStore(directory: memoryDirectory)
+        let workspace = FolderBrowserWorkspace(
+            folder: SelectedFolder(url: root, bookmarkData: Data()), memory: memory, defaults: defaults
+        )
+        workspace.start()
+        defer { workspace.stop() }
+        let names = ["가", "나", "다", "라"]
+        let urls = names.map { root.appendingPathComponent("\($0).md") }
+        for url in urls {
+            try "# x".write(to: url, atomically: true, encoding: .utf8)
+            workspace.selectDocument(url)
+        }
+        #expect(workspace.recentDocuments.map(\.title) == ["라", "다"])
+
+        try FileManager.default.removeItem(at: urls[3])
+        workspace.selectDocument(urls[2], recordsOpen: true)
+        workspace.toggleFolder(root)
+        // Listing the Folder again refreshes the sidebar lists.
+        workspace.togglePin(url: urls[0])
+        #expect(workspace.pinnedDocuments.map(\.title) == ["가"])
+        #expect(workspace.recentDocuments.map(\.title) == ["다", "나"])
+
+        try FileManager.default.removeItem(at: urls[0])
+        workspace.togglePin(url: urls[1])
+        #expect(workspace.pinnedDocuments.map(\.title) == ["나"])
+        #expect(memory.pinnedDocuments().count == 2, "the memory record stays")
+
+        defaults.set(0, forKey: KissmarkRecentCount.storageKey)
+        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+        #expect(workspace.recentDocuments.isEmpty)
     }
 
     @Test("An open whose load fails still takes the top of the recents list")

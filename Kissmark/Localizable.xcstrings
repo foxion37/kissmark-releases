@@ -239,23 +239,6 @@
         }
       }
     },
-    "Set Obsidian Folder" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Set Obsidian Folder"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Obsidian 폴더 설정"
-          }
-        }
-      }
-    },
     "Create" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -562,23 +545,6 @@
         }
       }
     },
-    "Choose an Obsidian folder first." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose an Obsidian folder first."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "먼저 Obsidian 폴더를 선택하세요."
-          }
-        }
-      }
-    },
     "Choose an Archive Folder in Settings first." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -660,23 +626,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "설정되지 않음"
-          }
-        }
-      }
-    },
-    "Not set. Choose your Obsidian folder" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not set. Choose your Obsidian folder"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "설정되지 않음. Obsidian 폴더를 선택하세요"
           }
         }
       }
@@ -830,23 +779,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kissmark 설정"
-          }
-        }
-      }
-    },
-    "Copied to Obsidian Archive." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copied to Obsidian Archive."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Obsidian 보관 폴더로 복사했습니다."
           }
         }
       }
@@ -1208,6 +1140,57 @@
         }
       }
     },
+    "최근 문서 개수" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recent documents"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최근 문서 개수"
+          }
+        }
+      }
+    },
+    "사이드바" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sidebar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이드바"
+          }
+        }
+      }
+    },
+    "사이드바의 최근 목록에 보일 문서 수입니다. 0이면 최근 목록을 숨깁니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Number of documents listed under Recent in the sidebar. 0 hides the list."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이드바의 최근 목록에 보일 문서 수입니다. 0이면 최근 목록을 숨깁니다."
+          }
+        }
+      }
+    },
     "일반" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1357,23 +1340,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "보관 폴더"
-          }
-        }
-      }
-    },
-    "아직 없음. Obsidian 폴더를 고르세요" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not set. Choose your Obsidian folder"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "아직 없음. Obsidian 폴더를 고르세요"
           }
         }
       }
@@ -1697,23 +1663,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "제목 없음"
-          }
-        }
-      }
-    },
-    "잠금을 풀어 이름을 바꾸세요" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unlock to rename"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "잠금을 풀어 이름을 바꾸세요"
           }
         }
       }
@@ -4183,40 +4132,6 @@
         }
       }
     },
-    "잠금" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lock"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "잠금"
-          }
-        }
-      }
-    },
-    "잠금 해제" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unlock"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "잠금 해제"
-          }
-        }
-      }
-    },
     "새 문서" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4247,6 +4162,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "렌더 보기"
+          }
+        }
+      }
+    },
+    "변경 표시" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Changes"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경 표시"
           }
         }
       }
@@ -4285,40 +4217,6 @@
         }
       }
     },
-    "이름" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Name"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이름"
-          }
-        }
-      }
-    },
-    "만들기" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Create"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "만들기"
-          }
-        }
-      }
-    },
     "취소" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4332,23 +4230,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "취소"
-          }
-        }
-      }
-    },
-    "선택한 폴더에 Markdown 문서를 만듭니다." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Creates a Markdown Document in the selected Folder."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "선택한 폴더에 Markdown 문서를 만듭니다."
           }
         }
       }
@@ -4655,23 +4536,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "설정에서 보관 폴더를 먼저 고르세요."
-          }
-        }
-      }
-    },
-    "Obsidian 보관 폴더로 복사했습니다." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copied to the Obsidian Archive."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Obsidian 보관 폴더로 복사했습니다."
           }
         }
       }
@@ -6053,6 +5917,125 @@
         }
       }
     },
+    "남은 %lld개 포함 검토 완료" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review complete, including %lld remaining"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "남은 %lld개 포함 검토 완료"
+          }
+        }
+      }
+    },
+    "에이전트가 확인을 요청한 곳입니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Places the agent asked you to check."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 확인을 요청한 곳입니다."
+          }
+        }
+      }
+    },
+    "에이전트가 확인을 요청한 곳과, 지난 검토 완료 뒤 바뀐 문단입니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Places the agent asked you to check, plus paragraphs changed since the last review."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 확인을 요청한 곳과, 지난 검토 완료 뒤 바뀐 문단입니다."
+          }
+        }
+      }
+    },
+    "Kissmark가 고른 확인할 곳입니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Places Kissmark picked for you to check."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kissmark가 고른 확인할 곳입니다."
+          }
+        }
+      }
+    },
+    "확인한 항목을 체크하면 에이전트가 체크와 코멘트를 읽을 수 있습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When you check an item, the agent can read your check and comment."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인한 항목을 체크하면 에이전트가 체크와 코멘트를 읽을 수 있습니다."
+          }
+        }
+      }
+    },
+    "검토 완료는 남은 항목까지 모두 체크하고, 지금 내용을 다음 비교의 기준으로 저장합니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review complete checks every remaining item and saves the current content as the baseline for the next comparison."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검토 완료는 남은 항목까지 모두 체크하고, 지금 내용을 다음 비교의 기준으로 저장합니다."
+          }
+        }
+      }
+    },
+    "모두 확인했습니다. 검토 완료를 누르면 지금 내용이 다음 비교의 기준이 됩니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everything is checked. Pressing Review complete makes the current content the baseline for the next comparison."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 확인했습니다. 검토 완료를 누르면 지금 내용이 다음 비교의 기준이 됩니다."
+          }
+        }
+      }
+    },
     "코멘트 (선택)" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6155,19 +6138,19 @@
         }
       }
     },
-    "변경" : {
+    "검토 후 변경" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Changed"
+            "value" : "Changed since review"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "변경"
+            "value" : "검토 후 변경"
           }
         }
       }
@@ -7222,6 +7205,278 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI 슬롭 검사"
+          }
+        }
+      }
+    },
+    "고정됨" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pinned"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정됨"
+          }
+        }
+      }
+    },
+    "문서 고정" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin Document"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서 고정"
+          }
+        }
+      }
+    },
+    "고정 해제" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unpin Document"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정 해제"
+          }
+        }
+      }
+    },
+    "폴더를 저장하지 못했습니다. 다시 선택해 주세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the folder. Please choose it again."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더를 저장하지 못했습니다. 다시 선택해 주세요."
+          }
+        }
+      }
+    },
+    "새 문서를 만들지 못했습니다. 폴더에 쓸 수 있는지 확인하세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t create the new Document. Check the Folder is writable."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 문서를 만들지 못했습니다. 폴더에 쓸 수 있는지 확인하세요."
+          }
+        }
+      }
+    },
+    "폴더 안에 문서를 만들 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot create a Document inside this Folder."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더 안에 문서를 만들 수 없습니다."
+          }
+        }
+      }
+    },
+    "클립보드에 복사했습니다: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied to the clipboard: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드에 복사했습니다: %@"
+          }
+        }
+      }
+    },
+    "보관 폴더로 복사했습니다: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied to the Archive folder: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관 폴더로 복사했습니다: %@"
+          }
+        }
+      }
+    },
+    "저장" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장"
+          }
+        }
+      }
+    },
+    "수정" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수정"
+          }
+        }
+      }
+    },
+    "저장 안 됨" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장 안 됨"
+          }
+        }
+      }
+    },
+    "새 문서를 저장할까요?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save the new Document?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 문서를 저장할까요?"
+          }
+        }
+      }
+    },
+    "저장 안 함" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don’t Save"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장 안 함"
+          }
+        }
+      }
+    },
+    "저장하지 않으면 새 문서의 내용이 사라집니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you don’t save, the new Document’s text is lost."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장하지 않으면 새 문서의 내용이 사라집니다."
+          }
+        }
+      }
+    },
+    "아직 없음. 보관 폴더를 고르세요" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not set. Choose an Archive folder"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 없음. 보관 폴더를 고르세요"
+          }
+        }
+      }
+    },
+    "수정을 눌러 이름을 바꾸세요" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Edit to rename"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수정을 눌러 이름을 바꾸세요"
           }
         }
       }

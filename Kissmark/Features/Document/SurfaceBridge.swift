@@ -6,6 +6,13 @@ enum SurfaceMessage: Equatable {
     case error(message: String)
 }
 
+/// Payload of the surface's 변경 표시 (`window.KissmarkEditor.setChanges`):
+/// `baseline` is the file text when 수정 last started (kept through 저장).
+struct DocumentChanges: Equatable {
+    var enabled: Bool
+    var baseline: String
+}
+
 /// Where JavaScript is sent. WKWebView in the app, a recorder in tests.
 protocol SurfaceCommands: AnyObject {
     func setMode(_ mode: DocumentMode)
@@ -16,6 +23,7 @@ protocol SurfaceCommands: AnyObject {
     func setStyle(_ variables: [String: String], crossfade: Bool)
     func setDocumentInfo(_ info: DocumentInfo)
     func setReview(_ review: DocumentReview)
+    func setChanges(_ changes: DocumentChanges)
     func reload()
 }
 /// Builds the JS that syncs CSS custom properties on `document.documentElement`.
@@ -98,6 +106,7 @@ final class SurfaceBridge {
     private var lastStyle: [String: String]?
     private var lastInfo: DocumentInfo?
     private var lastReview: DocumentReview?
+    private var lastChanges: DocumentChanges?
     private var suppressNextPush = false
     private var terminateReloads = 0
 
@@ -107,6 +116,7 @@ final class SurfaceBridge {
     private var pendingStyle: [String: String] = [:]
     private var pendingInfo: DocumentInfo?
     private var pendingReview: DocumentReview?
+    private var pendingChanges: DocumentChanges?
 
     init(
         commands: SurfaceCommands,
@@ -128,6 +138,7 @@ final class SurfaceBridge {
         lastStyle = nil
         lastInfo = nil
         lastReview = nil
+        lastChanges = nil
         suppressNextPush = false
     }
 
@@ -150,6 +161,13 @@ final class SurfaceBridge {
     /// Queues the 검토 card payload; callable before the surface is ready.
     func update(review: DocumentReview) {
         pendingReview = review
+        guard isReady else { return }
+        pushIfNeeded()
+    }
+
+    /// Queues 변경 표시; callable before the surface is ready.
+    func update(changes: DocumentChanges) {
+        pendingChanges = changes
         guard isReady else { return }
         pushIfNeeded()
     }
@@ -214,6 +232,10 @@ final class SurfaceBridge {
         if lastReview != pendingReview, let review = pendingReview {
             lastReview = review
             commands?.setReview(review)
+        }
+        if lastChanges != pendingChanges, let changes = pendingChanges {
+            lastChanges = changes
+            commands?.setChanges(changes)
         }
         if suppressNextPush {
             suppressNextPush = false

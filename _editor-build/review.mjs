@@ -11,6 +11,13 @@ export const REVIEW_DONE_HEAD = uiText("검토 완료됨");
 export const REVIEW_EMPTY = uiText("검토할 포인트가 없습니다.");
 export const REVIEW_COMPLETE = uiText("검토 완료");
 export const REVIEW_COMMENT_PLACEHOLDER = uiText("코멘트 (선택)");
+const REVIEW_COMPLETE_REMAINING = uiText("남은 %lld개 포함 검토 완료");
+const REVIEW_INTRO_AGENT = uiText("에이전트가 확인을 요청한 곳입니다.");
+const REVIEW_INTRO_MIXED = uiText("에이전트가 확인을 요청한 곳과, 지난 검토 완료 뒤 바뀐 문단입니다.");
+const REVIEW_INTRO_RULES = uiText("Kissmark가 고른 확인할 곳입니다.");
+const REVIEW_INTRO_CHECK = uiText("확인한 항목을 체크하면 에이전트가 체크와 코멘트를 읽을 수 있습니다.");
+const REVIEW_INTRO_COMPLETE = uiText("검토 완료는 남은 항목까지 모두 체크하고, 지금 내용을 다음 비교의 기준으로 저장합니다.");
+export const REVIEW_ALL_CHECKED = uiText("모두 확인했습니다. 검토 완료를 누르면 지금 내용이 다음 비교의 기준이 됩니다.");
 
 export const REVIEW_KIND_LABELS = {
   agent: uiText("에이전트"),
@@ -19,7 +26,7 @@ export const REVIEW_KIND_LABELS = {
   failure: uiText("실패"),
   next: uiText("다음"),
   task: uiText("할 일"),
-  changed: uiText("변경"),
+  changed: uiText("검토 후 변경"),
 };
 
 /** Unchecked points first, then checked ones; each group keeps its created order. */
@@ -28,11 +35,37 @@ export function reviewRows(points) {
   return [...list.filter((p) => !p.checked), ...list.filter((p) => p.checked)];
 }
 
-/** `검토 3` while points are unchecked; `검토 완료됨` once none are and a completion exists. */
-export function reviewHeadLabel(points, completedLabel) {
+/** `검토 3` while points are unchecked; `검토 완료됨` once none are, a completion exists and no all-checked notice is waiting on 검토 완료. */
+export function reviewHeadLabel(points, completedLabel, completedAt) {
   const open = (Array.isArray(points) ? points : []).filter((p) => !p.checked).length;
   if (open > 0) return `${REVIEW_TITLE} ${open}`;
-  return completedLabel ? REVIEW_DONE_HEAD : REVIEW_TITLE;
+  return completedLabel && !reviewAwaitsCompletion(points, completedAt) ? REVIEW_DONE_HEAD : REVIEW_TITLE;
+}
+
+/** The footer button: `검토 완료`, or `남은 3개 포함 검토 완료` while points are unchecked. */
+export function reviewCompleteLabel(points) {
+  const open = (Array.isArray(points) ? points : []).filter((p) => !p.checked).length;
+  return open > 0 ? REVIEW_COMPLETE_REMAINING.replace("%lld", String(open)) : REVIEW_COMPLETE;
+}
+
+/** First sentence of the card's description: agent only, Kissmark's rules only, or agent points plus 검토 후 변경 points. */
+export function reviewIntroSource(points) {
+  const list = Array.isArray(points) ? points : [];
+  const agent = list.some((p) => p.source === "agent");
+  if (!agent) return REVIEW_INTRO_RULES;
+  return list.some((p) => p.kind === "changed") ? REVIEW_INTRO_MIXED : REVIEW_INTRO_AGENT;
+}
+
+/**
+ * True while every point is checked and no 검토 완료 followed the last check.
+ * Points 검토 완료 checked share its time, so they never count as a later check;
+ * unchecking a point or pressing 검토 완료 ends it. Times are seconds since 1970.
+ */
+export function reviewAwaitsCompletion(points, completedAt) {
+  const list = Array.isArray(points) ? points : [];
+  if (list.length === 0 || list.some((p) => !p.checked)) return false;
+  const lastCheck = Math.max(...list.map((p) => Number(p.checkedAt) || 0));
+  return typeof completedAt !== "number" || lastCheck > completedAt;
 }
 
 export function reviewKindLabel(kind) {
@@ -115,19 +148,26 @@ function buildCard(container) {
   const panel = el("div", "km-di-panel");
   panel.id = "km-rv-details";
   const inner = el("div", "km-rv-inner");
+  const intro = el("div", "km-rv-note km-rv-intro");
+  const introSource = el("div");
+  const introComplete = el("div", null, REVIEW_INTRO_COMPLETE);
+  intro.append(introSource, introComplete);
   const list = el("div", "km-rv-list");
   const empty = el("div", "km-rv-empty", REVIEW_EMPTY);
+  const notice = el("div", "km-rv-note km-rv-notice", REVIEW_ALL_CHECKED);
+  notice.setAttribute("role", "status");
+  notice.hidden = true;
   const foot = el("div", "km-rv-foot");
   const complete = el("button", "km-rv-complete", REVIEW_COMPLETE);
   complete.type = "button";
   const done = el("span", "km-rv-done");
   foot.append(complete, done);
-  inner.append(list, empty, foot);
+  inner.append(intro, list, empty, notice, foot);
   panel.appendChild(inner);
 
   card.append(head, panel);
   container.appendChild(card);
-  return { card, head, summary, panel, list, empty, complete, done, rows: new Map(), cb: {} };
+  return { card, head, summary, panel, introSource, list, empty, notice, complete, done, rows: new Map(), cb: {} };
 }
 
 function setOpen(parts, open) {
@@ -194,7 +234,7 @@ function updateRow(r, p) {
  * spring survive the push that follows every action.
  *
  * @param {HTMLElement} container
- * @param {{ points: object[], completedLabel: string|null, expanded: boolean } | null} review
+ * @param {{ points: object[], completedLabel: string|null, completedAt: number|null, expanded: boolean } | null} review
  * @param {{ onCheck?, onUncheck?, onComment?, onComplete?, onToggle?, onReveal? }} callbacks
  */
 export function renderReview(container, review, callbacks = {}) {
@@ -220,10 +260,13 @@ export function renderReview(container, review, callbacks = {}) {
 
   const points = Array.isArray(review.points) ? review.points : [];
   const completedLabel = typeof review.completedLabel === "string" ? review.completedLabel : "";
-  setText(parts.summary, reviewHeadLabel(points, completedLabel));
+  setText(parts.summary, reviewHeadLabel(points, completedLabel, review.completedAt));
   setText(parts.done, completedLabel ? `${REVIEW_COMPLETE}: ${completedLabel}` : "");
   parts.done.hidden = completedLabel === "";
   parts.empty.hidden = points.length > 0;
+  setText(parts.introSource, `${reviewIntroSource(points)} ${REVIEW_INTRO_CHECK}`);
+  setText(parts.complete, reviewCompleteLabel(points));
+  parts.notice.hidden = !reviewAwaitsCompletion(points, review.completedAt);
 
   const ordered = reviewRows(points);
   const live = new Set(ordered.map((p) => p.id));

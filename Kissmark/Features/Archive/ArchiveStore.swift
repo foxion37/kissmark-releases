@@ -10,7 +10,8 @@ enum ArchiveStore {
         var destination = destinationFolder.appendingPathComponent(source.lastPathComponent)
         while fileManager.fileExists(atPath: destination.path) {
             index += 1
-            destination = destinationFolder.appendingPathComponent("\(base) (\(index)).\(ext)")
+            let numberedName = ext.isEmpty ? "\(base) (\(index))" : "\(base) (\(index)).\(ext)"
+            destination = destinationFolder.appendingPathComponent(numberedName)
         }
         try fileManager.copyItem(at: source, to: destination)
         return destination

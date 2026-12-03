@@ -12,6 +12,7 @@ struct ShortcutsSettingsView: View {
                 shortcutRow("실행 취소", "⌘Z")
                 shortcutRow("다시 실행", "⇧⌘Z")
                 shortcutRow("텍스트 정리", "⇧⌘L")
+                shortcutRow("변경 표시", "⇧⌘D")
             } header: {
                 KissmarkSettingsSectionHeader(title: "문서")
             } footer: {

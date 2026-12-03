@@ -1,10 +1,11 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kissmark
 
 @MainActor
 struct KissmarkDocumentToolbarItemsTests {
-    @Test("경로 복사 sits between 보관 and 설정 and follows document availability")
+    @Test("경로 복사 sits between 보관 and Finder에서 열기 and follows document availability")
     func copyPathSlotAndAvailability() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("KM_Toolbar_\(UUID().uuidString)", isDirectory: true)
@@ -32,7 +33,7 @@ struct KissmarkDocumentToolbarItemsTests {
         #expect(withDocument.first { $0.id == "kissmark.document.copyPath" }?.disabled == false)
     }
 
-    @Test("Finder에서 열기 sits between 경로 복사 and 설정 and follows document availability")
+    @Test("Finder에서 열기 sits between 경로 복사 and 설정 and needs a file")
     func openInFinderSlotAndAvailability() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("KM_Toolbar_\(UUID().uuidString)", isDirectory: true)
@@ -44,19 +45,85 @@ struct KissmarkDocumentToolbarItemsTests {
         workspace.start()
         defer { workspace.stop() }
 
-        let withoutDocument = KissmarkDocumentToolbarItems.items(
-            for: workspace, undoManager: nil, newDocument: {}, settings: {}
-        )
-        #expect(withoutDocument.first { $0.id == "kissmark.document.openInFinder" }?.disabled == true)
+        let items = { KissmarkDocumentToolbarItems.items(for: workspace, undoManager: nil, newDocument: {}, settings: {}) }
+        #expect(items().first { $0.id == "kissmark.document.openInFinder" }?.disabled == true)
 
         workspace.selectDocument(document)
-        let withDocument = KissmarkDocumentToolbarItems.items(
-            for: workspace, undoManager: nil, newDocument: {}, settings: {}
-        )
-        let ids = withDocument.map(\.id)
+        let ids = items().map(\.id)
         let finderIndex = try #require(ids.firstIndex(of: "kissmark.document.openInFinder"))
         #expect(ids[finderIndex - 1] == "kissmark.document.copyPath")
         #expect(ids[finderIndex + 1] == "kissmark.settings")
-        #expect(withDocument.first { $0.id == "kissmark.document.openInFinder" }?.disabled == false)
+        #expect(items().first { $0.id == "kissmark.document.openInFinder" }?.disabled == false)
+
+        workspace.newDraft()
+        #expect(items().first { $0.id == "kissmark.document.openInFinder" }?.disabled == true, "a draft has no file to reveal")
+    }
+
+    @Test("문서 고정 sits between 수정/저장 and 보관 and tracks pinned state")
+    func pinSlotAndState() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KM_Toolbar_Pin_\(UUID().uuidString)", isDirectory: true)
+        let memoryDir = root.appendingPathComponent("memory", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = root.appendingPathComponent("노트.md")
+        try "# 노트".write(to: document, atomically: true, encoding: .utf8)
+        let workspace = FolderBrowserWorkspace(
+            folder: SelectedFolder(url: root, bookmarkData: Data()),
+            memory: MemoryStore(directory: memoryDir)
+        )
+        workspace.start()
+        defer { workspace.stop() }
+
+        let emptyItems = KissmarkDocumentToolbarItems.items(
+            for: workspace, undoManager: nil, newDocument: {}, settings: {}
+        )
+        let disabledPin = try #require(emptyItems.first { $0.id == "kissmark.document.pin" })
+        #expect(disabledPin.disabled)
+        #expect(!disabledPin.active)
+
+        workspace.selectDocument(document)
+        let openItems = KissmarkDocumentToolbarItems.items(
+            for: workspace, undoManager: nil, newDocument: {}, settings: {}
+        )
+        let ids = openItems.map(\.id)
+        let pinIndex = try #require(ids.firstIndex(of: "kissmark.document.pin"))
+        #expect(ids[pinIndex - 1] == "kissmark.document.mode")
+        #expect(ids[pinIndex + 1] == "kissmark.document.archive")
+        let enabledPin = try #require(openItems.first { $0.id == "kissmark.document.pin" })
+        #expect(!enabledPin.disabled)
+        #expect(!enabledPin.active)
+
+        enabledPin.action()
+        let pinnedItems = KissmarkDocumentToolbarItems.items(
+            for: workspace, undoManager: nil, newDocument: {}, settings: {}
+        )
+        #expect(pinnedItems.first { $0.id == "kissmark.document.pin" }?.active == true)
+    }
+
+    @Test("The mode slot reads 수정 in Read Mode and 저장 in a draft, which cannot pin or copy a path")
+    func modeSlotAndDraftAvailability() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KM_Toolbar_Mode_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = root.appendingPathComponent("노트.md")
+        try "# 노트".write(to: document, atomically: true, encoding: .utf8)
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        defer { workspace.stop() }
+        func item(_ id: String) -> KissmarkToolbarCluster.Item? {
+            KissmarkDocumentToolbarItems.items(for: workspace, undoManager: nil, newDocument: {}, settings: {})
+                .first { $0.id == id }
+        }
+
+        workspace.selectDocument(document)
+        #expect(item("kissmark.document.mode")?.title == "수정")
+
+        workspace.newDraft()
+        #expect(item("kissmark.document.mode")?.title == "저장")
+        #expect(item("kissmark.document.pin")?.disabled == true)
+        #expect(item("kissmark.document.copyPath")?.disabled == true)
+        #expect(item("kissmark.document.archive")?.disabled == false)
     }
 }

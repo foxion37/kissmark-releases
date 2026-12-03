@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchQuote, normalizeQuote, reviewHeadLabel, reviewRows } from "./review.mjs";
+import {
+  REVIEW_DONE_HEAD,
+  REVIEW_TITLE,
+  matchQuote,
+  normalizeQuote,
+  reviewAwaitsCompletion,
+  reviewCompleteLabel,
+  reviewHeadLabel,
+  reviewIntroSource,
+  reviewRows,
+} from "./review.mjs";
 
 const pt = (id, checked) => ({ id, checked });
 
@@ -14,6 +24,52 @@ test("head label counts only unchecked points and drops the count when none rema
   assert.equal(Number(pending.match(/\d+$/)?.[0]), 2);
   assert.equal(/\d/.test(reviewHeadLabel([pt(1, true)], "2026-09-30")), false);
   assert.equal(/\d/.test(reviewHeadLabel([], null)), false);
+});
+
+test("the head reads 검토 완료됨 only when no all-checked notice waits on 검토 완료", () => {
+  const at = (id, checkedAt) => ({ id, checked: true, checkedAt });
+  // Completed at 200, then a later point checked at 250: the notice shows, so the head is plain 검토.
+  assert.equal(reviewHeadLabel([at(1, 100), at(2, 250)], "2026-09-30", 200), REVIEW_TITLE);
+  // Nothing checked after the completion: done.
+  assert.equal(reviewHeadLabel([at(1, 100), at(2, 200)], "2026-09-30", 200), REVIEW_DONE_HEAD);
+  // Never completed: plain.
+  assert.equal(reviewHeadLabel([at(1, 100)], "", undefined), REVIEW_TITLE);
+});
+
+test("the completion button counts the unchecked points it will include", () => {
+  const none = reviewCompleteLabel([pt(1, true)]);
+  assert.equal(none, reviewCompleteLabel([]));
+  assert.equal(/\d/.test(none), false);
+  const some = reviewCompleteLabel([pt(1, false), pt(2, true), pt(3, false)]);
+  assert.equal(Number(some.match(/\d+/)?.[0]), 2);
+  assert.equal(some.includes("%"), false);
+  assert.notEqual(some, none);
+});
+
+test("the description's first sentence follows who named the points", () => {
+  const rules = reviewIntroSource([{ source: "rule", kind: "task" }, { source: "rule", kind: "task", checked: true }]);
+  const agent = reviewIntroSource([{ source: "agent", kind: "agent" }, { source: "agent", kind: "agent", checked: true }]);
+  const mixed = reviewIntroSource([{ source: "agent", kind: "agent" }, { source: "rule", kind: "changed", checked: true }]);
+  assert.equal(reviewIntroSource([]), rules);
+  assert.equal(reviewIntroSource([{ source: "rule", kind: "task" }, { source: "agent", kind: "agent" }]), agent);
+  // 검토 후 변경 points, not just any rule point, make the sentence mixed.
+  assert.equal(reviewIntroSource([{ source: "agent", kind: "agent" }, { source: "rule", kind: "decision" }]), agent);
+  assert.equal(new Set([rules, agent, mixed]).size, 3);
+});
+
+test("the all-checked notice shows until a 검토 완료 follows the last check", () => {
+  const at = (id, checkedAt) => ({ id, checked: true, checkedAt });
+  // Last point checked, never completed: shown.
+  assert.equal(reviewAwaitsCompletion([at(1, 100), at(2, 150)], null), true);
+  // Checked after an earlier completion: shown.
+  assert.equal(reviewAwaitsCompletion([at(1, 100), at(2, 150)], 120), true);
+  // 검토 완료 pressed after the last check: gone.
+  assert.equal(reviewAwaitsCompletion([at(1, 100), at(2, 150)], 200), false);
+  // Points the completion checked carry its own time: not a later check.
+  assert.equal(reviewAwaitsCompletion([at(1, 100), at(2, 200)], 200), false);
+  // One point unchecked again, or nothing to check: gone.
+  assert.equal(reviewAwaitsCompletion([at(1, 100), pt(2, false)], null), false);
+  assert.equal(reviewAwaitsCompletion([], null), false);
 });
 
 

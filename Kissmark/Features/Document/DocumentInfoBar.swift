@@ -23,12 +23,15 @@ enum DocumentInfoBar {
         case saved
         case saving
         case failed
+        /// A draft: nothing on disk until its first 저장.
+        case unsaved
 
         var text: String {
             switch self {
             case .saved: String.kissmarkLocalized("저장됨")
             case .saving: String.kissmarkLocalized("저장 중")
             case .failed: String.kissmarkLocalized("저장 실패")
+            case .unsaved: String.kissmarkLocalized("저장 안 됨")
             }
         }
 
@@ -38,6 +41,7 @@ enum DocumentInfoBar {
             case .saved: "saved"
             case .saving: "saving"
             case .failed: "failed"
+            case .unsaved: "unsaved"
             }
         }
     }

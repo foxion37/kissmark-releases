@@ -6,8 +6,6 @@ struct FolderBrowserView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var workspace: FolderBrowserWorkspace
     @State private var sidebar = KissmarkSidebarPresentation()
-    @State private var isNewDocumentPresented = false
-    @State private var newDocumentName = ""
     @State private var search = DocumentSearchPresentation()
     /// Chosen in the sheet; opened once the sheet is gone so a failure alert is not swallowed by it.
     @State private var pendingSearchOpen: (DocumentSearchResult, DocumentSearchModel.Scope)?
@@ -53,8 +51,9 @@ struct FolderBrowserView: View {
     var body: some View {
         platformLayout
             .focusedSceneValue(\.documentSearch, search)
+            .focusedSceneValue(\.documentWorkspace, workspace)
             #if os(macOS)
-            .background(KissmarkSearchShortcutBridge(search: search))
+            .background(KissmarkSearchShortcutBridge(search: search, workspace: workspace))
             #endif
             .sheet(isPresented: $search.isPresented, onDismiss: openPendingSearchResult) {
                 DocumentSearchSheet(
@@ -69,12 +68,7 @@ struct FolderBrowserView: View {
                     close: { search.isPresented = false }
                 )
             }
-            .modifier(FolderBrowserDialogs(
-                workspace: workspace,
-                isNewDocumentPresented: $isNewDocumentPresented,
-                newDocumentName: $newDocumentName,
-                createDocument: createDocument
-            ))
+            .modifier(FolderBrowserDialogs(workspace: workspace))
             .onAppear {
                 workspace.start()
                 // This runs again when the browsed root replaces the workspace.
@@ -96,6 +90,8 @@ struct FolderBrowserView: View {
             .onChange(of: workspace.session?.mode) { _, mode in
                 if mode == .read { isTitleFocused = false }
             }
+            // A new draft opens with its name selected, ready to type.
+            .onChange(of: workspace.titleFocusRequest) { _, _ in isTitleFocused = true }
             .onChange(of: isTitleFocused) { _, focused in
                 if !focused { workspace.commitTitle(undoManager: undoManager) }
             }
@@ -118,8 +114,13 @@ struct FolderBrowserView: View {
                 isExpanded: workspace.isFolderExpanded,
                 toggleFolder: workspace.toggleFolder,
                 selectDocument: { workspace.selectDocument($0, undoManager: undoManager) },
+                pinned: workspace.pinnedDocuments,
+                selectPinned: { workspace.openPinned($0, undoManager: undoManager) },
                 recents: workspace.recentDocuments,
-                selectRecent: { workspace.openRecent($0, undoManager: undoManager) }
+                selectRecent: { workspace.openRecent($0, undoManager: undoManager) },
+                isPinnedURL: workspace.isDocumentPinned,
+                togglePinRecent: workspace.togglePin,
+                togglePinURL: workspace.togglePin
             )
         }
     }
@@ -165,8 +166,7 @@ struct FolderBrowserView: View {
     }
 
     private func presentNewDocument() {
-        workspace.commitTitle(undoManager: undoManager)
-        isNewDocumentPresented = true
+        workspace.newDraft(undoManager: undoManager)
     }
 
     private func chooseRootFolder() {
@@ -175,12 +175,6 @@ struct FolderBrowserView: View {
 
     private func openParentFolder() {
         NotificationCenter.default.post(name: .kissmarkOpenParentFolder, object: nil)
-    }
-
-    private func createDocument() {
-        if workspace.createDocument(named: newDocumentName, undoManager: undoManager) {
-            newDocumentName = ""
-        }
     }
 
     // MARK: Platform layouts

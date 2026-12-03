@@ -11,6 +11,8 @@ enum ReviewRules {
 
     static let cap = 20
     static let maxQuoteLength = 200
+    /// Shortest normalized text (characters) that counts as overlapping an agent quote.
+    static let minOverlapLength = 8
     private static let order = ["changed", "failure", "warning", "decision", "next", "task"]
     private static let headingKinds: [(kind: String, ascii: String, korean: [String])] = [
         ("decision", "decisions?", ["결정"]),
@@ -22,18 +24,29 @@ enum ReviewRules {
     static func points(
         in text: String,
         snapshot: String? = nil,
-        checked: [Point] = []
+        checked: [Point] = [],
+        covering agentQuotes: [String] = []
     ) -> [Point] {
         var buckets: [String: [Point]] = [:]
         var currentHeading: String?
         var section: (heading: String, kind: String?, lines: [String])?
         var paragraph: [String] = []
         var inFence = false
+        let covering = agentQuotes.map(plain).filter { !$0.isEmpty }
 
         func add(_ kind: String, _ heading: String?, _ quote: String) {
             let trimmed = String(quote.trimmingCharacters(in: .whitespaces).prefix(maxQuoteLength))
             guard !trimmed.isEmpty, !checked.contains(Point(kind: kind, heading: heading, quote: trimmed)) else { return }
             buckets[kind, default: []].append(Point(kind: kind, heading: heading, quote: trimmed))
+        }
+        /// An agent quote inside this paragraph, or the paragraph inside a longer agent quote.
+        /// The shorter side must reach `minOverlapLength`: a one-word quote must not erase every
+        /// changed paragraph that happens to contain it, nor a short paragraph vanish inside a long quote.
+        func covered(_ body: String) -> Bool {
+            let paragraph = plain(body)
+            return covering.contains { quote in
+                min(paragraph.count, quote.count) >= minOverlapLength && (paragraph.contains(quote) || quote.contains(paragraph))
+            }
         }
         func flushSection() {
             guard let closed = section, let kind = closed.kind else {
@@ -56,7 +69,8 @@ enum ReviewRules {
             guard let snapshot,
                   !body.isEmpty,
                   !(body.first == "#" && !body.contains("\n")),
-                  !snapshot.contains(body)
+                  !snapshot.contains(body),
+                  !covered(body)
             else { return }
             add("changed", currentHeading, body.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? body)
         }
@@ -135,5 +149,19 @@ enum ReviewRules {
             result.removeSubrange(range)
         }
         return result.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Quote text as the card shows it: list/quote markers, task boxes, links, code and emphasis
+    /// marks dropped, whitespace collapsed. ponytail: underscore emphasis stays; only the overlap
+    /// check uses this. A miss shows both points; a false hit hides the changed paragraph, hence
+    /// `minOverlapLength`.
+    private static func plain(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { stripMarkers(String($0)).replacingOccurrences(of: "^\\[[ xX]\\]\\s+", with: "", options: .regularExpression) }
+            .joined(separator: " ")
+            .replacingOccurrences(of: "!?\\[([^\\]]*)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: "[`*]", with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
     }
 }

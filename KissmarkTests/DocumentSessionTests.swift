@@ -4,6 +4,30 @@ import Testing
 
 @MainActor
 struct DocumentSessionTests {
+
+    @Test("A failed write surfaces as 저장 실패 instead of staying silently dirty")
+    func failedWriteSurfacesAsSaveError() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KM_RO_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let url = directory.appendingPathComponent("Locked.md")
+        try "# A".write(to: url, atomically: true, encoding: .utf8)
+        let store = DocumentFileStore()
+        let snapshot = try store.load(from: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: directory.path)
+
+        let session = DocumentSession(snapshot: snapshot)
+        session.setMode(.edit)
+        session.text = "# A edited"
+        session.flushToDisk(using: store)
+
+        #expect(session.saveError == .writeFailed)
+        #expect(session.isDirty)
+    }
     @Test("Existing documents begin locked and become dirty after editing")
     func existingDocumentState() {
         let session = DocumentSession(snapshot: snapshot(text: "# Original"))

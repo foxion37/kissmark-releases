@@ -7,8 +7,6 @@ enum KissmarkLucide: String, CaseIterable, Identifiable {
     case folderOpen = "folder-open"
     case panelLeft = "panel-left"
     case plus
-    case lock
-    case lockOpen = "lock-open"
     case archive
     case x
     case chevronRight = "chevron-right"
@@ -16,6 +14,7 @@ enum KissmarkLucide: String, CaseIterable, Identifiable {
     case fileText = "file-text"
     case chevronsUpDown = "chevrons-up-down"
     case code
+    case diff
     case copy
     case rotateCcw = "rotate-ccw"
     case check
@@ -23,6 +22,8 @@ enum KissmarkLucide: String, CaseIterable, Identifiable {
     case bot
     case search
     case fileSearch = "file-search"
+    case pin
+    case pencil
 
     var id: String { rawValue }
 

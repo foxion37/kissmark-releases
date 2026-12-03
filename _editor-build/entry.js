@@ -1,5 +1,5 @@
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
-import { editorViewCtx, remarkStringifyOptionsCtx } from "@milkdown/kit/core";
+import { editorViewCtx, parserCtx, remarkStringifyOptionsCtx } from "@milkdown/kit/core";
 import { Plugin, TextSelection } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
@@ -22,6 +22,8 @@ import { BANNED_TYPOGRAPHY, isStrongHeading, lintTypographyText } from "./typogr
 import { createSourceView } from "./source-view.mjs";
 import { applyCodeFind, findCodeExtension, findMatches, findProsePlugin, proseFindTransaction, stepIndex, textblockSegments } from "./find.mjs";
 import { currentKindKey, turnIntoOps } from "./turn-into.mjs";
+import { applyCodeChanges, changeCodeExtension, changesProsePlugin, docChanges, proseChangesTransaction, textChanges } from "./changes.mjs";
+import { mergePreservingOriginal } from "./preserve.mjs";
 import { uiLanguage, uiText } from "./ui-text.mjs";
 
 /** Debounce for `change`, matching Crepe's own markdown listener. */
@@ -443,7 +445,7 @@ function createAPI() {
           // `null`, not omitted: Crepe deep-merges its defaults (One Dark) into
           // anything left undefined — and into any object passed here.
           theme: null,
-          extensions: [...codeBlockTheme, ...findCodeExtension(scheduleFindRefresh)],
+          extensions: [...codeBlockTheme, ...findCodeExtension(scheduleFindRefresh), ...changeCodeExtension(scheduleChangesRefresh)],
           searchPlaceholder: uiText("언어 검색"),
           copyText: uiText("복사"),
           noResultText: uiText("결과 없음"),
@@ -578,6 +580,7 @@ function createAPI() {
 
     // Find highlights (decoration-only; see `find` below).
     crepe.editor.use($prose(() => findProsePlugin({ onDocChanged: scheduleFindRefresh })));
+    crepe.editor.use($prose(() => changesProsePlugin({ onDocChanged: scheduleChangesRefresh })));
 
     // Mirror each code block's `language` attr onto its wrapper DOM as
     // `data-language`: the Crepe node view only exposes the language through
@@ -622,6 +625,9 @@ function createAPI() {
     await crepe.create();
     userEdited = false;
     crepe.setReadonly(mode === "read");
+    // A new Crepe has a new schema: the baseline is parsed again for it.
+    baselineDoc = null;
+    refreshChanges();
     // Swift may have asked for source view before the editor was ready.
     if (view === "source") enterSource();
   }
@@ -636,6 +642,7 @@ function createAPI() {
           userEdited = true;
           scheduleSourceChange();
           scheduleFindRefresh();
+          scheduleChangesRefresh();
         },
       });
     }
@@ -660,6 +667,7 @@ function createAPI() {
     applyViewClass();
     ensureSource().attach(text, mode === "edit");
     refreshFind();
+    refreshChanges();
   }
 
   /** Back to the rendered document, rebuilt from the source text. */
@@ -766,6 +774,7 @@ function createAPI() {
         applying = false;
       }
       refreshFind();
+      refreshChanges();
     })();
     markdownSet = run.catch(() => {});
     return run;
@@ -825,7 +834,14 @@ function createAPI() {
   function getMarkdown(body) {
     if (view === "source" && source) return unescapeCalloutMarkers(source.getText());
     const editor = body ?? (crepe ? crepe.getMarkdown() : "");
-    return unescapeCalloutMarkers(joinFrontmatter(front, editor));
+    const full = unescapeCalloutMarkers(joinFrontmatter(front, editor));
+    // Crepe serializes the whole document, and the remark round trip rewrites
+    // blocks nobody edited: `x\` before a blank line doubles to `x\\`, list
+    // continuation lines gain the marker's indent, a blank line appears before
+    // a list that interrupts a paragraph. Blocks whose tree survived unchanged
+    // take the original bytes back; only real edits keep the serializer's
+    // spelling (issue #42).
+    return mergePreservingOriginal(rawText, full);
   }
 
   function focus() {
@@ -877,6 +893,53 @@ function createAPI() {
       }
     }
     if (entrancePending) requestAnimationFrame(playOpeningEntrance);
+  }
+
+  /* --------------------------------------------------------------- changes */
+
+  /**
+   * 변경 표시 from Swift: on/off plus the file text as it was when the
+   * Document was opened. Callable before ready and in any mode or view;
+   * decorations only, so the text, selection and undo history never change.
+   */
+  let changeView = { enabled: false, baseline: "" };
+  let changeTimer = 0;
+  /** The baseline body parsed by the mounted Crepe's parser (its schema). */
+  let baselineDoc = null;
+
+  function setChanges(next) {
+    const enabled = Boolean(next?.enabled);
+    const baseline = typeof next?.baseline === "string" ? next.baseline : "";
+    if (baseline !== changeView.baseline) baselineDoc = null;
+    changeView = { enabled, baseline };
+    refreshChanges();
+  }
+
+  /** Debounced re-run after an edit. */
+  function scheduleChangesRefresh() {
+    if (!changeView.enabled) return;
+    clearTimeout(changeTimer);
+    changeTimer = setTimeout(refreshChanges, CHANGE_DEBOUNCE);
+  }
+
+  function refreshChanges() {
+    clearTimeout(changeTimer);
+    changeTimer = 0;
+    const on = changeView.enabled;
+    source?.setChanges(on && view === "source" ? textChanges(changeView.baseline, source.getText()) : null);
+    const pv = proseView();
+    if (!pv) return;
+    let result = null;
+    if (on && view === "render") {
+      try {
+        baselineDoc ??= crepe.editor.action((ctx) => ctx.get(parserCtx)(splitFrontmatter(changeView.baseline).body));
+        result = docChanges(baselineDoc, pv.state.doc);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    pv.dispatch(proseChangesTransaction(pv.state, result));
+    applyCodeChanges(pv, result);
   }
 
   /**
@@ -1134,6 +1197,7 @@ function createAPI() {
     setDocumentInfo,
     applyMarkupShortcut,
     setReview,
+    setChanges,
     armOpeningEntrance,
     applyStyle,
     cleanTypography,

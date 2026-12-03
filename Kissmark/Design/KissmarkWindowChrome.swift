@@ -119,7 +119,44 @@ enum KissmarkWindowChrome {
     #endif
 }
 
+/// How a macOS window's native title bar is painted: the system look under 시스템,
+/// otherwise the chosen theme's window background (ADR 0021).
+enum KissmarkTitleBarStyle: Equatable {
+    case system
+    case themed(backgroundHex: String)
+
+    init(palette: ThemePalette?) {
+        self = palette.map { .themed(backgroundHex: $0.bg) } ?? .system
+    }
+}
+
 #if os(macOS)
+/// Carries the title bar tint in a tiny background so that switching between a theme
+/// and 시스템 changes only this view, never the identity of the content it sits behind.
+/// Without a tint the native title bar is untouched.
+private struct KissmarkTitleBarTint: View {
+    let palette: ThemePalette?
+
+    var body: some View {
+        switch KissmarkTitleBarStyle(palette: palette) {
+        case .themed(let backgroundHex):
+            Color.clear
+                .toolbarBackground(Color(kissmarkHex: backgroundHex) ?? .clear, for: .windowToolbar)
+                .toolbarBackground(.visible, for: .windowToolbar)
+        case .system:
+            Color.clear
+        }
+    }
+}
+
+extension View {
+    /// Paints the native title bar with the chrome palette's window background, the
+    /// same color as the action bar. 시스템 (`nil`) leaves the native title bar as is.
+    func kissmarkTitleBarBackground(_ palette: ThemePalette?) -> some View {
+        background(KissmarkTitleBarTint(palette: palette))
+    }
+}
+
 /// Attaches the Settings-window fix to its hosting `NSWindow` exactly once per
 /// window, as soon as the view is in the hierarchy.
 struct KissmarkSettingsWindowConfigurator: NSViewRepresentable {

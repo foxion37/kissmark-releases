@@ -83,10 +83,15 @@ struct KissmarkApp: App {
     @CommandsBuilder
     private var openCommands: some Commands {
         CommandGroup(replacing: .newItem) {
+            KissmarkNewDocumentCommand()
             Button(String.kissmarkLocalized("열기")) {
                 NotificationCenter.default.post(name: .kissmarkChooseFolder, object: nil)
             }
             .keyboardShortcut("o", modifiers: [.command])
+        }
+        // After New/Open, not replacing `.saveItem`: that group also holds Close (⌘W).
+        CommandGroup(after: .newItem) {
+            KissmarkSaveCommands()
         }
         CommandGroup(before: .toolbar) {
             Button(String.kissmarkLocalized("새로고침")) {
@@ -94,6 +99,11 @@ struct KissmarkApp: App {
             }
             .keyboardShortcut("r", modifiers: [.command])
         }
+        #if os(macOS)
+        CommandGroup(before: .toolbar) {
+            KissmarkChangesCommand()
+        }
+        #endif
         #if os(macOS)
         CommandGroup(after: .undoRedo) {
             Button(String.kissmarkLocalized("텍스트 정리")) {
@@ -105,6 +115,51 @@ struct KissmarkApp: App {
             KissmarkSettingsCommand()
         }
         #endif
+    }
+}
+
+extension FocusedValues {
+    /// The focused window's Folder browser, for 새 문서 · 저장 · 수정.
+    @Entry var documentWorkspace: FolderBrowserWorkspace?
+}
+
+private struct KissmarkNewDocumentCommand: View {
+    @FocusedValue(\.documentWorkspace) private var workspace: FolderBrowserWorkspace?
+
+    var body: some View {
+        Button(String.kissmarkLocalized("새 문서")) { [workspace] in workspace?.newDraft() }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(workspace == nil)
+    }
+}
+
+/// 변경 표시 in the View menu: checked while on, disabled without a Document.
+private struct KissmarkChangesCommand: View {
+    @FocusedValue(\.documentWorkspace) private var workspace: FolderBrowserWorkspace?
+
+    var body: some View {
+        Toggle(String.kissmarkLocalized("변경 표시"), isOn: Binding(
+            get: { workspace?.session?.showsChanges == true },
+            set: { _ in workspace?.toggleDocumentChanges() }
+        ))
+        .keyboardShortcut("d", modifiers: [.command, .shift])
+        .disabled(workspace?.session == nil)
+    }
+}
+
+/// 저장 in Edit Mode, 수정 in Read Mode; the other one is disabled.
+private struct KissmarkSaveCommands: View {
+    @FocusedValue(\.documentWorkspace) private var workspace: FolderBrowserWorkspace?
+
+    var body: some View {
+        Group {
+            Button(String.kissmarkLocalized("저장")) { [workspace] in workspace?.saveDocument() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(workspace?.session?.mode != .edit)
+            Button(String.kissmarkLocalized("수정")) { [workspace] in workspace?.editDocument() }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(workspace?.session?.mode != .read)
+        }
     }
 }
 

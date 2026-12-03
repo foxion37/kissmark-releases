@@ -60,14 +60,21 @@ nonisolated struct FolderBrowserStore {
         }
     }
 
+    /// Writes a new Document. A taken name gets a number (`Note 2.md`) instead of
+    /// overwriting the existing file.
     @MainActor
-    func createDocument(named name: String, in directory: URL, within root: URL) throws -> DocumentFileSnapshot {
+    func createDocument(named name: String, text: String = "", in directory: URL, within root: URL) throws -> DocumentFileSnapshot {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains("\\") else { throw FolderBrowserError.invalidDocumentName }
-        let filename = trimmed.lowercased().hasSuffix(".md") ? trimmed : "\(trimmed).md"
-        let url = directory.appendingPathComponent(filename)
+        let base = trimmed.lowercased().hasSuffix(".md") ? String(trimmed.dropLast(3)) : trimmed
+        guard !base.isEmpty, !base.contains("/"), !base.contains("\\") else { throw FolderBrowserError.invalidDocumentName }
+        var url = directory.appendingPathComponent("\(base).md")
+        var number = 1
+        while fileManager.fileExists(atPath: url.path) {
+            number += 1
+            url = directory.appendingPathComponent("\(base) \(number).md")
+        }
         guard contains(url, within: root) else { throw FolderBrowserError.outsideSelectedFolder }
-        return try DocumentFileStore(fileManager: fileManager).saveAs("", to: url)
+        return try DocumentFileStore(fileManager: fileManager).saveAs(text, to: url)
     }
 
     private func contains(_ url: URL, within root: URL) -> Bool {

@@ -1227,6 +1227,56 @@ img {
   pointer-events: none;
 }
 
+/* 변경 표시: deliberately loud, outside the calm Document palette, so changes
+   jump out of any theme. Added words: neon green; removed words: hot pink,
+   struck through. Light paper gets a solid neon wash under dark ink; dark paper
+   gets neon ink over a faint wash. The scheme blocks follow the syntax inks'
+   pattern (a fixed data-km-scheme wins over the OS), not `light-dark()`, which
+   needs Safari 17.5. Decorations only, in the rendered view, fenced code and the
+   source view; removed words are never selectable or part of the text. */
+:root,
+html[data-km-scheme="light"] {
+  --km-change-ins-bg: #5CFF8A;
+  --km-change-ins-fg: currentColor;
+  --km-change-del-bg: color-mix(in srgb, #FF2D95 16%, transparent);
+  --km-change-del-fg: #D6006E;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --km-change-ins-bg: color-mix(in srgb, #39FF14 22%, transparent);
+    --km-change-ins-fg: #6BFF6B;
+    --km-change-del-bg: color-mix(in srgb, #FF2D95 22%, transparent);
+    --km-change-del-fg: #FF5CB8;
+  }
+}
+html[data-km-scheme="dark"] {
+  --km-change-ins-bg: color-mix(in srgb, #39FF14 22%, transparent);
+  --km-change-ins-fg: #6BFF6B;
+  --km-change-del-bg: color-mix(in srgb, #FF2D95 22%, transparent);
+  --km-change-del-fg: #FF5CB8;
+}
+.km-change-ins {
+  text-decoration: none;
+  color: var(--km-change-ins-fg);
+  background: var(--km-change-ins-bg);
+  border-radius: 0.2em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.km-change-del {
+  color: var(--km-change-del-fg);
+  background: var(--km-change-del-bg);
+  border-radius: 0.2em;
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  /* Keeps the removed word from running into the inserted one after it. */
+  margin-inline-end: 0.15em;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 #review .km-rv-inner {
   display: flex;
   flex-direction: column;
@@ -1283,6 +1333,10 @@ img {
   word-break: var(--km-word-break);
 }
 #review .km-rv-note { color: var(--km-muted); font-size: 0.9em; overflow-wrap: anywhere; }
+/* The card explanation and the all-checked notice are meant to be read, and some
+   themes' muted ink sits too close to the card wash: a softened body ink instead. */
+#review .km-rv-intro,
+#review .km-rv-notice { color: color-mix(in srgb, var(--km-text) 72%, transparent); }
 #review .km-rv-note[hidden],
 #review .km-rv-comment[hidden],
 #review .km-rv-empty[hidden],

@@ -1,21 +1,34 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// New-document prompt, discard confirmation, error alert, and notice — shared by every platform layout.
+/// Draft and discard confirmations, 보관 폴더 picker, error alert, and notice — shared by every platform layout.
 struct FolderBrowserDialogs: ViewModifier {
-    let workspace: FolderBrowserWorkspace
-    @Binding var isNewDocumentPresented: Bool
-    @Binding var newDocumentName: String
-    let createDocument: () -> Void
+    @Bindable var workspace: FolderBrowserWorkspace
 
     func body(content: Content) -> some View {
         content
-            .alert("새 문서", isPresented: $isNewDocumentPresented) {
-                TextField("이름", text: $newDocumentName)
-                Button("만들기", action: createDocument)
-                Button("취소", role: .cancel) {}
+            .confirmationDialog(
+                "새 문서를 저장할까요?",
+                isPresented: Binding(
+                    get: { workspace.pendingConfirmation == .saveDraft },
+                    // Only hides the prompt: SwiftUI may dismiss before running the
+                    // chosen button, which still needs the parked action.
+                    set: { if !$0 { workspace.dismissDraftPrompt() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("저장") { workspace.saveDraftAndContinue() }
+                Button("저장 안 함", role: .destructive) { workspace.discardDraftAndContinue() }
+                Button("취소", role: .cancel) { workspace.cancelConfirmation() }
             } message: {
-                Text("선택한 폴더에 Markdown 문서를 만듭니다.")
+                Text("저장하지 않으면 새 문서의 내용이 사라집니다.")
             }
+            .fileImporter(
+                isPresented: $workspace.isArchiveFolderPickerPresented,
+                allowedContentTypes: [.folder],
+                allowsMultipleSelection: false,
+                onCompletion: { workspace.chooseArchiveFolder($0) }
+            )
             .confirmationDialog(
                 "저장하지 않은 변경을 버릴까요?",
                 isPresented: Binding(

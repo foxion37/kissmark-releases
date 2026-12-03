@@ -30,10 +30,10 @@ struct EditorFixtureScreen: View {
         return [
             .init(
                 id: "kissmark.document.mode",
-                title: isEditing ? "잠금" : "잠금 해제",
-                icon: .lucide(isEditing ? .lockOpen : .lock),
+                title: isEditing ? "저장" : "수정",
+                icon: .lucide(isEditing ? .save : .pencil),
                 active: isEditing,
-                opticalScale: KissmarkMetrics.toolbarLockOpticalScale,
+                opticalScale: KissmarkMetrics.toolbarModeOpticalScale,
                 accessibilityIdentifier: "document-mode-button",
                 accessibilityValue: isEditing ? "edit" : "read"
             ) {

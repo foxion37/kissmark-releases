@@ -63,6 +63,7 @@ struct FolderBrowserMacLayout<Sidebar: View, Detail: View>: View {
                 )
             }
             .background(chromePalette?.chromeBackground ?? Color(nsColor: .windowBackgroundColor))
+            .kissmarkTitleBarBackground(chromePalette)
             .onAppear {
                 windowWidth = proxy.size.width
                 sidebar.update(forWindowWidth: proxy.size.width)
