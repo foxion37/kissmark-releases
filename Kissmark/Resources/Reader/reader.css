@@ -371,6 +371,16 @@ h1, h2, h3, h4, h5, h6 {
   transition-timing-function: var(--km-spring);
 }
 
+/* A window resize is the user's own motion: while it runs (motion.mjs sets
+   data-km-resizing), breakpoint changes snap instead of gliding, so every box
+   lands with the window edge rather than trailing it at its own pace. */
+html[data-km-resizing],
+html[data-km-resizing] *,
+html[data-km-resizing] *::before,
+html[data-km-resizing] *::after {
+  transition: none !important;
+}
+
 /* View transitions (Safari 18+; older engines switch instantly). Swift runs a
    palette change (theme, accent, light/dark) through one: the whole page
    crossfades with the chrome's KissmarkMotion.theme. The 코드 보기 switch

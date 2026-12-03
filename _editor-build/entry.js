@@ -16,7 +16,7 @@ import { renderDocInfo } from "./docinfo.mjs";
 import { matchQuote, renderReview } from "./review.mjs";
 import { frontmatterRows, joinFrontmatter, splitFrontmatter } from "./frontmatter.mjs";
 import { bulletIcon, checkBoxCheckedIcon, checkBoxUncheckedIcon } from "./icons.mjs";
-import { playEntrance, prefersReducedMotion, withViewTransition } from "./motion.mjs";
+import { playEntrance, prefersReducedMotion, suspendTransitionsWhileResizing, withViewTransition } from "./motion.mjs";
 import { notInputRulePlugin } from "./input-rules.mjs";
 import { BANNED_TYPOGRAPHY, isStrongHeading, lintTypographyText } from "./typography.mjs";
 import { createSourceView } from "./source-view.mjs";
@@ -1210,6 +1210,7 @@ window.KissmarkEditor = createAPI();
 // Static chrome of editor.html follows the running app language (set before first paint of the mounted editor).
 document.documentElement.lang = uiLanguage();
 document.getElementById("source")?.setAttribute("aria-label", uiText("원문"));
+suspendTransitionsWhileResizing();
 
 window.addEventListener("DOMContentLoaded", () => {
   const initial = window.__KISSMARK_INITIAL_MARKDOWN__ ?? "";

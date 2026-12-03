@@ -1,3 +1,29 @@
+# Kissmark 2.3.29 (45)
+
+## 한국어
+
+창 크기를 조절할 때 화면이 창 가장자리를 바로 따라오도록 고쳤습니다.
+
+### 변경 사항
+
+- 창을 좁히거나 넓혀 사이드바가 자동으로 접히고 펼쳐질 때 애니메이션 없이 바로 바뀝니다. 사이드바 버튼으로 직접 여닫을 때는 이전처럼 부드럽게 움직입니다.
+- 창 크기를 조절하는 동안 문서 화면의 전환 효과를 멈춥니다. 본문 폭이 바뀌는 경계에서 상자마다 다른 속도로 미끄러지며 잔상이 남던 문제가 사라졌습니다. 조절이 끝나면 설정의 글자 크기, 간격 같은 전환은 그대로 동작합니다.
+
+### 설치와 지원 범위
+
+[설치 안내](INSTALL.md)를 따라 앱만 교체하세요. 문서, 설정, 검토 기록이나 에이전트 연결 설정을 초기화할 필요가 없습니다. 이 빌드는 ad-hoc 서명이고 공증(notarization)되지 않았습니다. Claude Desktop을 사용하면 앱에 포함된 새 `Contents/Resources/kissmark.mcpb`를 다시 설치하세요.
+
+## English
+
+Resizing the window no longer leaves the layout trailing behind the window edge.
+
+- When the window crosses the width where the sidebar collapses or reopens on its own, the sidebar now changes at once. Toggling the sidebar with its button still animates.
+- The document stops its transitions while the window is being resized, so boxes no longer glide at different speeds and leave trails when the text column changes width. Transitions such as text size and spacing from Settings work as before once resizing ends.
+
+Follow [INSTALL.md](INSTALL.md) to replace only the app. You do not need to reset documents, settings, review history or agent connection settings. This build is ad-hoc signed and not notarized. Reinstall the bundled `Contents/Resources/kissmark.mcpb` in Claude Desktop because Desktop keeps its own copied extension.
+
+---
+
 # Kissmark 2.3.28 (44)
 
 ## 한국어
