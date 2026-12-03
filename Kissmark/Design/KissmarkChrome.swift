@@ -362,7 +362,9 @@ private struct KissmarkEntranceModifier: ViewModifier {
     }
 }
 
-/// Icon-only toolbar row; collapses to a single `>` control when narrow.
+/// Icon-only toolbar row; collapses to a single `>` control when narrow. On macOS at
+/// wide widths (`showsPrimaryOnly`) the `primary` items stay in the bar and only the
+/// rest sits behind `>`.
 struct KissmarkToolbarCluster: View {
     struct Item: Identifiable {
         let id: String
@@ -373,17 +375,25 @@ struct KissmarkToolbarCluster: View {
         var opticalScale: CGFloat = 1
         var accessibilityIdentifier: String?
         var accessibilityValue: String?
+        /// Stays visible in the bar when there is room (macOS wide layout).
+        var primary: Bool = false
         let action: () -> Void
     }
 
     let items: [Item]
     var collapsesOverflow: Bool = false
+    var showsPrimaryOnly: Bool = false
     @State private var isOverflowPresented = false
 
     var body: some View {
         Group {
             if collapsesOverflow {
-                overflowControl
+                overflowControl(items)
+            } else if showsPrimaryOnly {
+                HStack(spacing: KissmarkMetrics.toolbarItemGap) {
+                    ForEach(items.filter(\.primary)) { toolbarButton($0) }
+                    overflowControl(items.filter { !$0.primary })
+                }
             } else {
                 iconRow
             }
@@ -400,8 +410,10 @@ struct KissmarkToolbarCluster: View {
         }
     }
 
-    /// Narrow overflow for New · 수정/저장 · Archive · Close — one rotating `>` button.
-    private var overflowControl: some View {
+    /// The given items behind one rotating `>` button (all of them when narrow, the
+    /// non-primary rest when wide). Toggles that are on (코드 보기, 변경 표시, 고정, 수정 중)
+    /// carry a trailing check, since their outlined icons are not on screen.
+    private func overflowControl(_ overflowItems: [Item]) -> some View {
         KissmarkIconButton(
             title: "더보기",
             lucide: .chevronRight,
@@ -414,16 +426,24 @@ struct KissmarkToolbarCluster: View {
         .accessibilityValue(Text(isOverflowPresented ? "expanded" : "collapsed"))
         .popover(isPresented: $isOverflowPresented, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(items) { item in
+                ForEach(overflowItems) { item in
                     Button {
                         item.action()
                         isOverflowPresented = false
                     } label: {
-                        Label {
-                            Text(item.title)
-                        } icon: {
-                            if case .lucide(let lucide) = item.icon {
-                                KissmarkLucideImage(icon: lucide, pointSize: 15)
+                        HStack(spacing: KissmarkMetrics.iconLabelGap) {
+                            Label {
+                                Text(item.title)
+                            } icon: {
+                                if case .lucide(let lucide) = item.icon {
+                                    KissmarkLucideImage(icon: lucide, pointSize: 15)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            if item.active {
+                                KissmarkLucideImage(icon: .check, pointSize: 15)
+                                    .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -433,6 +453,7 @@ struct KissmarkToolbarCluster: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(item.disabled)
+                    .accessibilityValue(Text(item.active ? "on" : "off"))
                 }
             }
             .padding(6)
@@ -491,7 +512,7 @@ struct KissmarkFilenameField: View {
             if isEditable {
                 TextField("파일 이름", text: $text)
                     .textFieldStyle(.plain)
-                    .font(KissmarkType.font(.headline, weight: KissmarkType.chromeTitleWeight))
+                    .font(KissmarkType.font(.title3, weight: KissmarkType.chromeTitleWeight))
                     .lineLimit(1)
                     .focused(isFocused)
                     .onSubmit(onSubmit)
@@ -499,7 +520,7 @@ struct KissmarkFilenameField: View {
                     .help(Text("문서 이름 바꾸기"))
             } else {
                 Text(text.isEmpty ? String.kissmarkLocalized("제목 없음") : text)
-                    .font(KissmarkType.font(.headline, weight: KissmarkType.chromeTitleWeight))
+                    .font(KissmarkType.font(.title3, weight: KissmarkType.chromeTitleWeight))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .accessibilityIdentifier("document-title-field")

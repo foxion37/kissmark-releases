@@ -25,11 +25,12 @@ enum KissmarkType {
     static let h3LineHeight: CGFloat = 1.44
     static let captionLineHeight: CGFloat = 1.52
 
-    static let bodyLetterSpacingEm: CGFloat = -0.02
-    static let h1LetterSpacingEm: CGFloat = -0.03
-    static let h2LetterSpacingEm: CGFloat = -0.028
-    static let h3LetterSpacingEm: CGFloat = -0.024
-    static let captionLetterSpacingEm: CGFloat = -0.012
+    // Q 2026-12-03: no negative tracking anywhere; everything tracks at zero.
+    static let bodyLetterSpacingEm: CGFloat = 0
+    static let h1LetterSpacingEm: CGFloat = 0
+    static let h2LetterSpacingEm: CGFloat = 0
+    static let h3LetterSpacingEm: CGFloat = 0
+    static let captionLetterSpacingEm: CGFloat = 0
 
     // Chrome text is one step lighter than the system default for its role
     // (1.5): caption medium→regular, control medium→regular, title semibold→medium.

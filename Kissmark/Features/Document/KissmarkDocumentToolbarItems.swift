@@ -45,7 +45,8 @@ enum KissmarkDocumentToolbarItems {
                 title: "새 문서",
                 icon: .lucide(.plus),
                 opticalScale: KissmarkMetrics.toolbarPlusOpticalScale,
-                accessibilityIdentifier: "new-document-button"
+                accessibilityIdentifier: "new-document-button",
+                primary: true
             ) {
                 workspace.commitTitle(undoManager: undoManager)
                 newDocument()
@@ -79,7 +80,8 @@ enum KissmarkDocumentToolbarItems {
                 active: isFinding,
                 disabled: !hasDocument,
                 accessibilityIdentifier: "document-find-button",
-                accessibilityValue: isFinding ? "on" : "off"
+                accessibilityValue: isFinding ? "on" : "off",
+                primary: true
             ) {
                 workspace.session?.find.present()
             },
@@ -91,7 +93,8 @@ enum KissmarkDocumentToolbarItems {
                 disabled: !hasDocument,
                 opticalScale: KissmarkMetrics.toolbarModeOpticalScale,
                 accessibilityIdentifier: "document-mode-button",
-                accessibilityValue: isEditing ? "edit" : "read"
+                accessibilityValue: isEditing ? "edit" : "read",
+                primary: true
             ) {
                 workspace.toggleDocumentMode(undoManager: undoManager)
             },
@@ -103,7 +106,8 @@ enum KissmarkDocumentToolbarItems {
                 disabled: !hasFile,
                 opticalScale: KissmarkMetrics.toolbarPinOpticalScale,
                 accessibilityIdentifier: "document-pin-button",
-                accessibilityValue: isPinned ? "pinned" : "unpinned"
+                accessibilityValue: isPinned ? "pinned" : "unpinned",
+                primary: true
             ) {
                 workspace.togglePinCurrentDocument()
             },
@@ -123,7 +127,8 @@ enum KissmarkDocumentToolbarItems {
                 icon: .lucide(.copy),
                 disabled: !hasFile,
                 opticalScale: KissmarkMetrics.toolbarCopyOpticalScale,
-                accessibilityIdentifier: "document-copy-path-button"
+                accessibilityIdentifier: "document-copy-path-button",
+                primary: true
             ) {
                 workspace.copyDocumentPath()
             },
@@ -148,7 +153,8 @@ enum KissmarkDocumentToolbarItems {
                 icon: .lucide(.folderOpen),
                 disabled: !hasFile,
                 opticalScale: KissmarkMetrics.toolbarFolderOpticalScale,
-                accessibilityIdentifier: "document-open-in-finder-button"
+                accessibilityIdentifier: "document-open-in-finder-button",
+                primary: true
             ) {
                 if let url = workspace.session?.sourceURL {
                     NSWorkspace.shared.activateFileViewerSelecting([url])

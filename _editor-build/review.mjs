@@ -4,6 +4,7 @@
  * the DOM is built with textContent only. Idempotent in place, like docinfo.
  */
 
+import { setCardOpen } from "./docinfo.mjs";
 import { uiText } from "./ui-text.mjs";
 
 export const REVIEW_TITLE = uiText("검토");
@@ -170,12 +171,6 @@ function buildCard(container) {
   return { card, head, summary, panel, introSource, list, empty, notice, complete, done, rows: new Map(), cb: {} };
 }
 
-function setOpen(parts, open) {
-  if (parts.card.hasAttribute("data-open") === open) return;
-  parts.card.toggleAttribute("data-open", open);
-  parts.head.setAttribute("aria-expanded", open ? "true" : "false");
-  parts.panel.inert = !open;
-}
 
 function buildRow(parts) {
   const row = el("div", "km-rv-row");
@@ -250,13 +245,13 @@ export function renderReview(container, review, callbacks = {}) {
     parts = container._kmReview = buildCard(container);
     parts.head.addEventListener("click", () => {
       const next = parts.head.getAttribute("aria-expanded") !== "true";
-      setOpen(parts, next);
+      setCardOpen(parts, next);
       parts.cb.onToggle?.(next);
     });
     parts.complete.addEventListener("click", () => parts.cb.onComplete?.());
   }
   parts.cb = callbacks;
-  setOpen(parts, Boolean(review.expanded));
+  setCardOpen(parts, Boolean(review.expanded));
 
   const points = Array.isArray(review.points) ? review.points : [];
   const completedLabel = typeof review.completedLabel === "string" ? review.completedLabel : "";

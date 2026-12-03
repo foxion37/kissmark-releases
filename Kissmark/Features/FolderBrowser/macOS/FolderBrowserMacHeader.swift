@@ -10,8 +10,9 @@ struct FolderBrowserMacHeader: View {
     @Bindable var workspace: FolderBrowserWorkspace
     @Bindable var search: DocumentSearchPresentation
     let sidebarWidth: CGFloat
+    /// The window's width: decides whether the primary actions fit in the bar.
+    let windowWidth: CGFloat
     let isSidebarVisible: Bool
-    let actionsAreCollapsed: Bool
     var isTitleFocused: FocusState<Bool>.Binding
     let undoManager: UndoManager?
     let chooseFolder: () -> Void
@@ -21,6 +22,12 @@ struct FolderBrowserMacHeader: View {
     let settings: () -> Void
 
     @Environment(\.chromePalette) private var chromePalette
+
+    /// Wide layout once the bar fits the primary actions beside the filename's wide
+    /// floor; narrower, every action sits behind `>`.
+    private var showsPrimaryActions: Bool {
+        windowWidth >= KissmarkMetrics.macHeaderWideWidth(sidebarWidth: isSidebarVisible ? sidebarWidth : nil)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -36,9 +43,9 @@ struct FolderBrowserMacHeader: View {
                     text: $workspace.titleDraft,
                     isFocused: isTitleFocused,
                     isEditable: workspace.session?.mode == .edit,
-                    minWidth: actionsAreCollapsed
-                        ? KissmarkMetrics.toolbarTitleCompactMinWidth
-                        : KissmarkMetrics.toolbarTitleMinWidth,
+                    minWidth: showsPrimaryActions
+                        ? KissmarkMetrics.toolbarTitleMinWidth
+                        : KissmarkMetrics.toolbarTitleCompactMinWidth,
                     onSubmit: { workspace.commitTitle(undoManager: undoManager) }
                 )
                 Spacer(minLength: 0)
@@ -49,16 +56,14 @@ struct FolderBrowserMacHeader: View {
                         newDocument: newDocument,
                         settings: settings
                     ),
-                    collapsesOverflow: actionsAreCollapsed
+                    collapsesOverflow: !showsPrimaryActions,
+                    showsPrimaryOnly: showsPrimaryActions
                 )
             }
-            .padding(.leading, KissmarkMetrics.sidebarInset)
+            .padding(.leading, isSidebarVisible ? KissmarkMetrics.sidebarDividerInset : KissmarkMetrics.sidebarInset)
         }
         .frame(height: KissmarkMetrics.sidebarHeaderHeight)
         .background(chromePalette?.chromeBackground ?? Color(nsColor: .windowBackgroundColor))
-        .overlay(alignment: .bottom) {
-            Divider().kissmarkChromeDivider(chromePalette)
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("folder-browser-shell-header")
     }
@@ -94,7 +99,7 @@ struct FolderBrowserMacHeader: View {
             }
         }
         .padding(.leading, KissmarkMetrics.sidebarInset)
-        .padding(.trailing, isSidebarVisible ? KissmarkMetrics.sidebarInset : 0)
+        .padding(.trailing, isSidebarVisible ? KissmarkMetrics.sidebarDividerInset : 0)
         .frame(width: isSidebarVisible ? sidebarWidth : nil, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-chrome-header")

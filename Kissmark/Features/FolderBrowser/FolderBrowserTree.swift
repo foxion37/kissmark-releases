@@ -29,6 +29,14 @@ struct FolderBrowserTree: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// One selection wash shared by every Document row, so it glides between them.
     @Namespace private var selectionNamespace
+    /// Accordion state of the sidebar sections: 고정됨 starts collapsed, 최근 open (the
+    /// quick way back into recent work; pinned items are the long-lived shortlist).
+    @AppStorage("kissmark.sidebar.pinned-expanded") private var isPinnedExpanded = false
+    @AppStorage("kissmark.sidebar.recents-expanded") private var isRecentsExpanded = true
+
+    private func toggleSection(_ expanded: Binding<Bool>) {
+        withAnimation(KissmarkMotion.spring(reduceMotion: reduceMotion)) { expanded.wrappedValue.toggle() }
+    }
 
     private var rowTransition: AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -KissmarkMotion.entranceRise))
@@ -64,61 +72,63 @@ struct FolderBrowserTree: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !pinned.isEmpty {
-                    Text("고정됨")
-                        .font(KissmarkType.caption)
-                        .foregroundStyle(chromePalette?.chromeMuted ?? .secondary)
-                        .padding(.horizontal, KissmarkMetrics.treeRowInlineInset)
-                        .padding(.bottom, KissmarkMetrics.disclosureIconGap)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("folder-browser-pinned-header")
+                    FolderBrowserSectionHeader(
+                        title: "고정됨",
+                        identifier: "folder-browser-pinned-header",
+                        isExpanded: isPinnedExpanded,
+                        toggle: { toggleSection($isPinnedExpanded) }
+                    )
 
-                    ForEach(pinned, id: \.path) { item in
-                        FolderBrowserDocumentRow(
-                            name: item.title,
-                            depth: 0,
-                            isSelected: isSelected(item),
-                            selectionNamespace: selectionNamespace,
-                            select: { selectPinned(item) },
-                            help: Self.displayPath(item.path),
-                            washID: FolderBrowserSelectionWash.pinnedID,
-                            identifier: "folder-browser-pinned",
-                            icon: item.opener == "agent" ? .bot : .fileText,
-                            isPinned: true,
-                            onTogglePin: { togglePinRecent(item) }
-                        )
+                    if isPinnedExpanded {
+                        ForEach(pinned, id: \.path) { item in
+                            FolderBrowserDocumentRow(
+                                name: item.title,
+                                depth: 0,
+                                isSelected: isSelected(item),
+                                selectionNamespace: selectionNamespace,
+                                select: { selectPinned(item) },
+                                help: Self.displayPath(item.path),
+                                washID: FolderBrowserSelectionWash.pinnedID,
+                                identifier: "folder-browser-pinned",
+                                icon: item.opener == "agent" ? .bot : .fileText,
+                                isPinned: true,
+                                onTogglePin: { togglePinRecent(item) }
+                            )
+                        }
+
+                        Divider()
+                            .padding(.vertical, KissmarkMetrics.sidebarSectionGap)
                     }
-
-                    Divider()
-                        .padding(.vertical, KissmarkMetrics.sidebarSectionGap)
                 }
 
                 if !recents.isEmpty {
-                    Text("최근")
-                        .font(KissmarkType.caption)
-                        .foregroundStyle(chromePalette?.chromeMuted ?? .secondary)
-                        .padding(.horizontal, KissmarkMetrics.treeRowInlineInset)
-                        .padding(.bottom, KissmarkMetrics.disclosureIconGap)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("folder-browser-recents-header")
+                    FolderBrowserSectionHeader(
+                        title: "최근",
+                        identifier: "folder-browser-recents-header",
+                        isExpanded: isRecentsExpanded,
+                        toggle: { toggleSection($isRecentsExpanded) }
+                    )
 
-                    ForEach(recents, id: \.path) { recent in
-                        FolderBrowserDocumentRow(
-                            name: recent.title,
-                            depth: 0,
-                            isSelected: isSelected(recent),
-                            selectionNamespace: selectionNamespace,
-                            select: { selectRecent(recent) },
-                            help: Self.displayPath(recent.path),
-                            washID: FolderBrowserSelectionWash.recentID,
-                            identifier: "folder-browser-recent",
-                            icon: recent.opener == "agent" ? .bot : .fileText,
-                            isPinned: false,
-                            onTogglePin: { togglePinRecent(recent) }
-                        )
+                    if isRecentsExpanded {
+                        ForEach(recents, id: \.path) { recent in
+                            FolderBrowserDocumentRow(
+                                name: recent.title,
+                                depth: 0,
+                                isSelected: isSelected(recent),
+                                selectionNamespace: selectionNamespace,
+                                select: { selectRecent(recent) },
+                                help: Self.displayPath(recent.path),
+                                washID: FolderBrowserSelectionWash.recentID,
+                                identifier: "folder-browser-recent",
+                                icon: recent.opener == "agent" ? .bot : .fileText,
+                                isPinned: false,
+                                onTogglePin: { togglePinRecent(recent) }
+                            )
+                        }
+
+                        Divider()
+                            .padding(.vertical, KissmarkMetrics.sidebarSectionGap)
                     }
-
-                    Divider()
-                        .padding(.vertical, KissmarkMetrics.sidebarSectionGap)
                 }
 
                 ForEach(rows) { row in
@@ -167,14 +177,55 @@ struct FolderBrowserTree: View {
             .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: pinned.map(\.path))
             .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: rows.map(\.id))
             .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: selectedDocumentURL)
-            .padding(.horizontal, KissmarkMetrics.sidebarInset)
-            .padding(.top, KissmarkMetrics.sidebarSectionGap)
+            .padding(.leading, KissmarkMetrics.sidebarInset)
+            .padding(.trailing, KissmarkMetrics.sidebarDividerInset)
+            .padding(.top, KissmarkMetrics.headerContentGap)
             .padding(.bottom, KissmarkMetrics.emptyStateBodyActionGap)
             .foregroundStyle(chromePalette?.chromePrimary ?? .primary)
         }
         .background(Color.clear)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("folder-browser-tree")
+    }
+}
+
+/// Accordion header of 고정됨 / 최근: a folder-row disclosure chevron and the caption label.
+private struct FolderBrowserSectionHeader: View {
+    let title: LocalizedStringKey
+    let identifier: String
+    let isExpanded: Bool
+    let toggle: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.chromePalette) private var chromePalette
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: KissmarkMetrics.disclosureIconGap) {
+                KissmarkLucideImage(icon: .chevronRight, pointSize: KissmarkMetrics.disclosureGlyphSize)
+                    .frame(width: KissmarkMetrics.disclosureSlotSize, height: KissmarkMetrics.disclosureSlotSize)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .animation(KissmarkMotion.snappy(reduceMotion: reduceMotion), value: isExpanded)
+                Text(title)
+                    .font(KissmarkType.caption)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(chromePalette?.chromeMuted ?? .secondary)
+            .padding(.horizontal, KissmarkMetrics.treeRowInlineInset)
+            .frame(maxWidth: .infinity, minHeight: KissmarkMetrics.treeRowHeight, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: KissmarkMetrics.treeSelectionRadius, style: .continuous)
+                    .fill((chromePalette?.chromePrimary ?? .primary).opacity(KissmarkMetrics.treeHoverOpacity))
+                    .opacity(isHovered ? 1 : 0)
+                    .animation(KissmarkMotion.fade(reduceMotion: reduceMotion), value: isHovered)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(Text(isExpanded ? "expanded" : "collapsed"))
+        .accessibilityIdentifier(identifier)
     }
 }
 

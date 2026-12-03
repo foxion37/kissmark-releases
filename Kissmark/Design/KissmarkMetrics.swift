@@ -108,6 +108,12 @@ enum KissmarkMetrics {
     static let sidebarDividerHighlightWidth: CGFloat = 2
     static let sidebarInset = KissmarkSpacing.space12
     static let sidebarSectionGap = KissmarkSpacing.space8
+    /// Inset on both sides of the sidebar/main vertical separator: twice
+    /// `sidebarInset`, so the separator gets air (Q 2026-12-03).
+    static let sidebarDividerInset = KissmarkSpacing.space24
+    /// Air between the action bar and the content below it, which no longer have
+    /// a hairline between them.
+    static let headerContentGap = KissmarkSpacing.space12
     static let treeRowInlineInset = KissmarkSpacing.space4
     static let treeIndent = KissmarkSpacing.space16
     static let disclosureSlotSize: CGFloat = 16
@@ -174,11 +180,50 @@ enum KissmarkMetrics {
     static let emptyStateTitleBodyGap = KissmarkSpacing.space8
     static let emptyStateBodyActionGap = KissmarkSpacing.space20
 
-    /// Collapse New·Lock·Archive·Close into plain `>` early enough that AppKit
-    /// never needs its own glass `>>` overflow (filename stays on screen).
-    /// 760pt was calibrated before 변경 표시 and Finder에서 열기 joined the
-    /// cluster; each adds one button plus one gap.
+    /// iPad only: collapse the action cluster into plain `>` early enough that UIKit
+    /// never needs its own glass `>>` overflow. macOS decides per window from
+    /// `macHeaderWideWidth`. 760pt was calibrated before
+    /// 변경 표시 and Finder에서 열기 joined the cluster; each adds one button plus one gap.
     static let toolbarOverflowWidth: CGFloat = 760 + 2 * (toolbarButtonSize + toolbarItemGap)
+
+    /// Items the macOS action bar keeps visible at wide widths: the `primary` ones of
+    /// `KissmarkDocumentToolbarItems` (새 문서, 문서 내 검색, 수정/저장, 문서 고정,
+    /// 경로 복사, Finder에서 열기). The rest sits behind `>`.
+    static let macHeaderPrimaryActionCount = 6
+
+    /// Content width of the macOS action bar: the sidebar lane (`sidebarWidth`, or the
+    /// two toggles alone when nil), separator, filename at `titleMinWidth`, and
+    /// `actionButtons` buttons with the trailing inset. The filename row has two gaps
+    /// (field, spacer, cluster). The bar must fit the window, or it drags the split
+    /// view sideways (lanes and rules stop lining up).
+    private static func macHeaderWidth(sidebarWidth: CGFloat?, titleMinWidth: CGFloat, actionButtons: Int) -> CGFloat {
+        let leading = sidebarWidth.map { $0 + sidebarDividerWidth + sidebarDividerInset }
+            ?? (2 * sidebarInset + 2 * toolbarButtonSize + iconLabelGap)
+        let buttons = CGFloat(actionButtons)
+        return leading + titleMinWidth + 2 * toolbarItemGap
+            + buttons * toolbarButtonSize + (buttons - 1) * toolbarItemGap + toolbarActionsTrailingInset
+    }
+
+    /// Bar with every action behind a single `>`, the filename at its compact floor.
+    static func macHeaderCollapsedWidth(sidebarWidth: CGFloat?) -> CGFloat {
+        macHeaderWidth(sidebarWidth: sidebarWidth, titleMinWidth: toolbarTitleCompactMinWidth, actionButtons: 1)
+    }
+
+    /// Bar with the primary actions in the bar plus `>`, the filename at its wide floor.
+    /// The window must be at least this wide for the wide layout.
+    static func macHeaderWideWidth(sidebarWidth: CGFloat?) -> CGFloat {
+        macHeaderWidth(
+            sidebarWidth: sidebarWidth,
+            titleMinWidth: toolbarTitleMinWidth,
+            actionButtons: macHeaderPrimaryActionCount + 1
+        )
+    }
+
+    /// The collapsed bar at the widest sidebar: it must fit before the sidebar
+    /// auto-collapses (`sidebarAutoCollapseWidth`).
+    static var macHeaderMinimumWidth: CGFloat {
+        macHeaderCollapsedWidth(sidebarWidth: sidebarWidth(idiom: .mac).max)
+    }
 
     /// Phone stacks Folder then Document; overflow earlier than iPad/Mac.
     static var phoneToolbarOverflowWidth: CGFloat { 520 }

@@ -126,4 +126,26 @@ struct KissmarkDocumentToolbarItemsTests {
         #expect(item("kissmark.document.copyPath")?.disabled == true)
         #expect(item("kissmark.document.archive")?.disabled == false)
     }
+
+    @Test("The wide macOS bar keeps six primary actions in slot order; the rest sits behind the overflow")
+    func primaryItemsMatchTheWideBarWidthMath() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KM_Toolbar_Primary_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        defer { workspace.stop() }
+
+        let items = KissmarkDocumentToolbarItems.items(for: workspace, undoManager: nil, newDocument: {}, settings: {})
+        #expect(items.filter(\.primary).map(\.id) == [
+            "kissmark.folder.new", "kissmark.document.find", "kissmark.document.mode",
+            "kissmark.document.pin", "kissmark.document.copyPath", "kissmark.document.openInFinder",
+        ])
+        #expect(items.filter(\.primary).count == KissmarkMetrics.macHeaderPrimaryActionCount)
+        #expect(items.filter { !$0.primary }.map(\.id) == [
+            "kissmark.document.source", "kissmark.document.changes", "kissmark.document.archive",
+            "kissmark.settings", "kissmark.document.close",
+        ])
+    }
 }
