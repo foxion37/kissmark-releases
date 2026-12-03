@@ -45,7 +45,10 @@ enum KissmarkMetrics {
     static let settingsHeaderBlockPad = KissmarkSpacing.space16
     static let iconButtonOutlineWidth: CGFloat = 1
     static let iconButtonOutlineOpacity: CGFloat = 0.35
-    static let iconButtonHoverOpacity: CGFloat = 0.06
+    /// Hovered outline: the rest outline lifts toward full ink so the hovered
+    /// control reads at a glance, together with the wash.
+    static let iconButtonHoverOutlineOpacity: CGFloat = 0.7
+    static let iconButtonHoverOpacity: CGFloat = 0.16
     static let themeSwatchSize: CGFloat = 14
     static let settingsThemeRowVerticalInset = KissmarkSpacing.space8
     /// Compact Settings slider: full-width track, five non-interactive reference marks.
