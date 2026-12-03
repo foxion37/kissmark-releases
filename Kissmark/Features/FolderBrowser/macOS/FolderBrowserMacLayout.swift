@@ -18,10 +18,7 @@ struct FolderBrowserMacLayout<Sidebar: View, Detail: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chromePalette) private var chromePalette
-    @State private var windowWidth = KissmarkMetrics.minimumWindowWidth
     @State private var storedSidebarWidth = Double(KissmarkMetrics.sidebarWidth(idiom: .mac).ideal)
-
-    private var actionsAreCollapsed: Bool { windowWidth < KissmarkMetrics.toolbarOverflowWidth }
 
     private var sidebarWidth: CGFloat {
         KissmarkMetrics.clampedSidebarWidth(CGFloat(storedSidebarWidth), idiom: .mac)
@@ -39,8 +36,8 @@ struct FolderBrowserMacLayout<Sidebar: View, Detail: View>: View {
                     workspace: workspace,
                     search: search,
                     sidebarWidth: sidebarWidth,
+                    windowWidth: proxy.size.width,
                     isSidebarVisible: sidebar.isVisible,
-                    actionsAreCollapsed: actionsAreCollapsed,
                     isTitleFocused: isTitleFocused,
                     undoManager: undoManager,
                     chooseFolder: chooseFolder,
@@ -65,11 +62,9 @@ struct FolderBrowserMacLayout<Sidebar: View, Detail: View>: View {
             .background(chromePalette?.chromeBackground ?? Color(nsColor: .windowBackgroundColor))
             .kissmarkTitleBarBackground(chromePalette)
             .onAppear {
-                windowWidth = proxy.size.width
                 sidebar.update(forWindowWidth: proxy.size.width)
             }
             .onChange(of: proxy.size.width) { _, width in
-                windowWidth = width
                 withAnimation(KissmarkMotion.spring(reduceMotion: reduceMotion)) {
                     sidebar.update(forWindowWidth: width)
                 }

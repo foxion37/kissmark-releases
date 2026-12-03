@@ -8,6 +8,27 @@ struct KissmarkSidebarPresentationTests {
         #expect(KissmarkMetrics.sidebarAutoCollapseWidth < KissmarkMetrics.toolbarOverflowWidth)
     }
 
+    @Test func macActionBarFitsWhileTheSidebarIsShown() {
+        // A wider-than-window bar shifted the split view sideways: the header
+        // separator and the sidebar's rules stopped lining up.
+        #expect(KissmarkMetrics.macHeaderMinimumWidth <= KissmarkMetrics.sidebarAutoCollapseWidth)
+    }
+
+    @Test func macWideActionBarAddsExactlyThePrimaryButtonsAndTheWideFilenameFloor() {
+        let limits = KissmarkMetrics.sidebarWidth(idiom: .mac)
+        let added = CGFloat(KissmarkMetrics.macHeaderPrimaryActionCount)
+            * (KissmarkMetrics.toolbarButtonSize + KissmarkMetrics.toolbarItemGap)
+            + KissmarkMetrics.toolbarTitleMinWidth - KissmarkMetrics.toolbarTitleCompactMinWidth
+        for sidebar in [nil, limits.min, limits.ideal, limits.max] as [CGFloat?] {
+            #expect(
+                KissmarkMetrics.macHeaderWideWidth(sidebarWidth: sidebar)
+                    == KissmarkMetrics.macHeaderCollapsedWidth(sidebarWidth: sidebar) + added
+            )
+        }
+        // A hidden sidebar leaves only the two toggles, so even the minimum window fits the collapsed bar.
+        #expect(KissmarkMetrics.macHeaderCollapsedWidth(sidebarWidth: nil) <= KissmarkMetrics.minimumWindowWidth)
+    }
+
     @Test func acceptedDesignContractUsesPrototypeABaselines() {
         #expect(KissmarkMetrics.toolbarItemGap == 12)
         #expect(KissmarkMetrics.sidebarInset == 12)

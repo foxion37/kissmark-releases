@@ -110,14 +110,31 @@ function buildDocInfo(container) {
   return { card, head, save, panel, grid };
 }
 
-/** Opens or closes the card; the CSS springs the rows, `inert` keeps a closed panel out of reach. */
-function setOpen(parts, open) {
+/**
+ * Opens or closes a 문서 정보 / 검토 card; the CSS springs the rows, `inert`
+ * keeps a closed panel out of reach. Once the opening spring has run the card
+ * is marked settled and its rows become `auto`: WebKit keeps a `1fr` track at
+ * its old height when the card narrows (a window resize), clipping the wrapped
+ * content. Closing goes back to `1fr` first so the spring still animates.
+ */
+export function setCardOpen(parts, open) {
+  const { card } = parts;
   // Swift re-sends the info (e.g. right after a toggle, with the save-state
   // refresh). Re-applying the state the card already has would replay the
   // accordion spring and jump the layout under the pointer — a gap appearing
   // and disappearing between the action bar and the card. No-op instead.
-  if (parts.card.hasAttribute("data-open") === open) return;
-  parts.card.toggleAttribute("data-open", open);
+  if (card.hasAttribute("data-open") === open) return;
+  clearTimeout(card.kmSettleTimer);
+  if (open) {
+    card.toggleAttribute("data-open", true);
+    card.kmSettleTimer = setTimeout(() => card.toggleAttribute("data-settled", true), cssDuration("--km-dur-spring"));
+  } else {
+    if (card.hasAttribute("data-settled")) {
+      card.removeAttribute("data-settled");
+      void card.offsetHeight; // commit the `1fr` rows before they animate to `0fr`
+    }
+    card.toggleAttribute("data-open", false);
+  }
   parts.head.setAttribute("aria-expanded", open ? "true" : "false");
   parts.panel.inert = !open;
 }
@@ -174,12 +191,12 @@ export function renderDocInfo(container, info, { expanded = false, onToggle } = 
     parts = container._kmDocInfo = buildDocInfo(container);
     parts.head.addEventListener("click", () => {
       const next = parts.head.getAttribute("aria-expanded") !== "true";
-      setOpen(parts, next);
+      setCardOpen(parts, next);
       parts.onToggle?.(next);
     });
   }
   parts.onToggle = typeof onToggle === "function" ? onToggle : null;
-  setOpen(parts, expanded);
+  setCardOpen(parts, expanded);
   setSaveState(parts.save, info);
 
   const rows = docinfoRows(info);

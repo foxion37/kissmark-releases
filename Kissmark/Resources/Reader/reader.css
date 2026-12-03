@@ -143,7 +143,16 @@
   /* Column = measure + 2 × pad; the measure is the text width, which is what
      Swift's window math and the 장폭 override both mean. */
   --km-pad-top: 1.25rem;
-  --km-pad-x: 1rem;
+  /* = sidebarDividerInset (24pt): when the window is narrower than the column,
+     this keeps the text 24pt off the sidebar separator; wider, the column
+     centers (Q 2026-12-03). */
+  --km-pad-x: 1.5rem;
+  /* The body column (under 문서 정보 / 검토) sits on a line 4px right of the
+     cards' outer edge, near the cards' inner text (Q 2026-12-03). */
+  --km-body-shift: 4px;
+  /* Centered left margin for the body column, never under the shift. */
+  --km-body-margin-start: max(var(--km-body-shift),
+    calc((100% - var(--km-line-width) - 2 * var(--km-pad-x)) / 2 + var(--km-body-shift)));
   --km-pad-bottom: 3rem;
   --km-pad: var(--km-pad-top) var(--km-pad-x) var(--km-pad-bottom);
 
@@ -189,9 +198,9 @@
   --km-h1-lh: 1.5;
   --km-h2-lh: 1.36;
   --km-h3-lh: 1.44;
-  --km-h1-ls: -0.03em;
-  /* Jev rule: body and mid-and-lower headings track at zero; only the title
-     H1 keeps a tightened tracking. */
+  --km-h1-ls: 0;
+  /* Jev rule: body and every heading track at zero (Q 2026-12-03 dropped the
+     tightened H1 tracking). */
   --km-h2-ls: 0;
   --km-h3-ls: 0;
 }
@@ -204,7 +213,6 @@
     --km-font-size: 1.125rem;
     --km-line-width-base: 45rem;
     --km-pad-top: 2rem;
-    --km-pad-x: 1.75rem;
     --km-pad-bottom: 4rem;
   }
 }
@@ -402,13 +410,13 @@ html[data-km-transition="view"]::view-transition-new(root) {
   @keyframes km-progress { to { scale: 1 1; } }
 }
 
-/* Column: centered, measure wide (text) plus the horizontal pad. The padding
+/* Column: left-aligned to the filename above, measure wide (text) plus the horizontal pad. The padding
    lives here once — `#editor` used to add a second copy. */
 #document,
 .km-document {
   box-sizing: border-box;
   max-width: min(100%, calc(var(--km-line-width) + 2 * var(--km-pad-x)));
-  margin: 0 auto;
+  margin: 0 0 0 var(--km-body-margin-start);
   color: var(--km-user-body-color, var(--km-text));
   font-family: var(--km-font-body);
   font-weight: 300;
@@ -421,7 +429,7 @@ html[data-km-transition="view"]::view-transition-new(root) {
 .milkdown .ProseMirror {
   box-sizing: border-box;
   max-width: min(100%, calc(var(--km-line-width) + 2 * var(--km-pad-x)));
-  margin: 0 auto;
+  margin: 0 0 0 var(--km-body-margin-start);
   padding: var(--km-pad-top) var(--km-pad-x) var(--km-pad-bottom);
   color: var(--km-user-body-color, var(--km-text));
   font-family: var(--km-font-body);
@@ -1099,6 +1107,11 @@ img {
   transition-timing-function: var(--km-spring);
 }
 :is(#docinfo, #review) .km-di-card[data-open] { grid-template-rows: auto 1fr; }
+/* After the opening spring (setCardOpen) the card leaves grid layout. WebKit
+   does not re-lay out the grid rows (`1fr` or `auto`) when the window narrows
+   and the details wrap onto more lines, so the bottom got clipped; plain block
+   flow follows the content. Closing returns to the grid before it animates. */
+:is(#docinfo, #review) .km-di-card[data-open][data-settled] { display: block; }
 
 :is(#docinfo, #review) .km-di-head {
   display: flex;
@@ -1437,7 +1450,7 @@ html[data-km-scheme="dark"] {
 .km-source {
   box-sizing: border-box;
   max-width: min(100%, calc(var(--km-line-width) + 2 * var(--km-pad-x)));
-  margin: 0 auto;
+  margin: 0 0 0 var(--km-body-margin-start);
   padding: var(--km-pad-top) var(--km-pad-x) var(--km-pad-bottom);
   color: var(--km-user-body-color, var(--km-text));
 }

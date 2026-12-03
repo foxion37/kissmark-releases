@@ -1,3 +1,41 @@
+# Kissmark 2.3.28 (44)
+
+## 한국어
+
+macOS 툴바를 창 너비에 맞게 정리하고, 창을 좁혔을 때 사이드바와 문서 화면이 어긋나던 문제를 고쳤습니다.
+
+### 변경 사항
+
+- 툴바: 창이 넓으면 `새 문서`, `문서 내 검색`, `수정`/`저장`, `고정`, `경로 복사`, `Finder에서 열기`가 바에 바로 보이고 나머지는 `>` 뒤에 모입니다. 창이 좁으면 전부 `>` 뒤로 들어갑니다. 팝오버는 켜져 있는 토글에 체크 표시를 붙입니다.
+- 창을 좁힐 때 사이드바와 헤더가 어긋나고 구분선이 잘리던 문제를 고쳤습니다.
+- 좁힌 뒤 `문서 정보`, `검토` 카드가 잘리던 문제를 고쳤습니다.
+- 액션 바 아래 가로선을 없애고, 사이드바 세로선 양쪽 여백을 넓혔습니다. 파일 이름 글자를 키웠습니다.
+- `고정됨`(기본으로 접힘)과 `최근`이 아코디언이 되었습니다. 구분선은 펼친 섹션 아래에만 나타납니다.
+- 제목과 크롬 텍스트의 자간을 0으로 맞췄습니다.
+- 문서 열이 가운데 정렬되고, 창이 좁아져도 세로선에서 24pt 떨어진 위치를 지킵니다.
+- 영어 화면 문구는 앱과 같게 `Changed since review`, `Review complete, including N remaining`으로 표기합니다(2.3.27 영어 노트의 표기 오류 정정).
+
+### 설치와 지원 범위
+
+[설치 안내](INSTALL.md)를 따라 앱만 교체하세요. 문서, 설정, 검토 기록이나 에이전트 연결 설정을 초기화할 필요가 없습니다. 이 빌드는 ad-hoc 서명이고 공증(notarization)되지 않았습니다. Claude Desktop을 사용하면 앱에 포함된 새 `Contents/Resources/kissmark.mcpb`를 다시 설치하세요.
+
+## English
+
+The macOS toolbar now adapts to the window width, and the sidebar and document no longer drift apart when the window narrows.
+
+- Toolbar: in a wide window `New Document`, `Find in Document`, `Edit`/`Save`, `Pin`, `Copy Path` and `Reveal in Finder` sit in the bar and the rest are behind `>`. In a narrow window everything is behind `>`. The popover marks active toggles with a check.
+- Fixed the sidebar and header misaligning and rules being cut off when the window narrowed.
+- Fixed the Document Info and Review cards clipping after the window narrowed.
+- Removed the hairline under the action bar and added room around the sidebar separator. The file name is larger.
+- Pinned (collapsed by default) and Recents are now accordions. Section rules appear only under expanded sections.
+- Heading and chrome text use letter-spacing 0.
+- The document column is centered and keeps 24pt from the separator when narrow.
+- The app's English wording is `Changed since review` and `Review complete, including N remaining`; this corrects the 2.3.27 English notes.
+
+Follow [INSTALL.md](INSTALL.md) to replace only the app. You do not need to reset documents, settings, review history or agent connection settings. This build is ad-hoc signed and not notarized. Reinstall the bundled `Contents/Resources/kissmark.mcpb` in Claude Desktop because Desktop keeps its own copied extension.
+
+---
+
 # Kissmark 2.3.27 (43)
 
 ## 한국어
