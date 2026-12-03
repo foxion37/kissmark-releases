@@ -18,6 +18,21 @@ export function cssDuration(name) {
   return value.endsWith("ms") ? number : number * 1000;
 }
 
+/**
+ * Marks `<html data-km-resizing>` while the viewport resizes (window drag,
+ * sidebar toggle) and for one `--km-dur-quick` after, so reader.css can drop
+ * every transition: layout follows the window edge instead of trailing it.
+ */
+export function suspendTransitionsWhileResizing() {
+  const root = document.documentElement;
+  let timer;
+  window.addEventListener("resize", () => {
+    root.toggleAttribute("data-km-resizing", true);
+    clearTimeout(timer);
+    timer = setTimeout(() => root.removeAttribute("data-km-resizing"), cssDuration("--km-dur-quick"));
+  });
+}
+
 export function prefersReducedMotion() {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }

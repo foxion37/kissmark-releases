@@ -64,10 +64,10 @@ struct FolderBrowserMacLayout<Sidebar: View, Detail: View>: View {
             .onAppear {
                 sidebar.update(forWindowWidth: proxy.size.width)
             }
+            // The user's drag is the motion: crossing the auto-collapse width
+            // snaps, so the sidebar never lags behind the window edge.
             .onChange(of: proxy.size.width) { _, width in
-                withAnimation(KissmarkMotion.spring(reduceMotion: reduceMotion)) {
-                    sidebar.update(forWindowWidth: width)
-                }
+                sidebar.update(forWindowWidth: width)
             }
         }
         .onAppear(perform: loadStoredSidebarWidth)
