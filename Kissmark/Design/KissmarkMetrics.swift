@@ -174,6 +174,10 @@ enum KissmarkMetrics {
     /// Launch content height; the Document column math only decides the width.
     static let defaultWindowContentHeight: CGFloat = 720
 
+    /// Content zoom steps of the Document surface (`DocumentZoom`), Safari's page zoom
+    /// levels: 50% to 300% around the actual size 1.
+    static let documentZoomLevels: [Double] = [0.5, 0.75, 0.85, 1, 1.15, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
     /// Sidebar column plus its 1pt separator, between the window edge and the Document column.
     static let sidebarDividerWidth: CGFloat = 1
 

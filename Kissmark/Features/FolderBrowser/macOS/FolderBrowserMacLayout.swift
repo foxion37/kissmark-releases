@@ -154,6 +154,15 @@ private struct SidebarResizeHandle: View {
                         if hovering { NSCursor.resizeLeftRight.set() }
                     }
                     .gesture(resizeGesture)
+                    // Like Finder's column divider: back to the default width.
+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        withAnimation(KissmarkMotion.spring(reduceMotion: reduceMotion)) {
+                            sidebarWidth = Double(KissmarkWindowChrome.resetSidebarWidth())
+                        }
+                        // The divider moves away from a still pointer; the next move re-hovers it.
+                        isDividerHovered = false
+                        updateResizeCursor()
+                    })
             }
             .onDisappear {
                 // Hiding the sidebar while hovering removes the view without a

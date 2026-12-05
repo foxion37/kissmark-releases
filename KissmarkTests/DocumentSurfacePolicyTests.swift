@@ -53,4 +53,19 @@ struct DocumentSurfacePolicyTests {
         #expect(AppLaunchRoute.resolve(arguments: ["Kissmark", "-KISSMARK_UI_TEST", "1", "-ui-test-state", "editor-fixture"], environment: [:], isDebug: true) == .editorFixture)
         #expect(AppLaunchRoute.resolve(arguments: ["Kissmark", "-ui-test-state", "editor-fixture"], environment: ["KISSMARK_UI_TEST": "1"], isDebug: true) == .editorFixture)
     }
+
+    @Test("The bootstrap script boots the page in the Document's view")
+    func bootstrapCarriesTheInitialView() {
+        let limit = DocumentSession.sourceOnlyByteLimit
+        let large = DocumentSession(snapshot: DocumentFileSnapshot(
+            url: URL(fileURLWithPath: "/tmp/Large.md"),
+            text: String(repeating: "a", count: limit + 1),
+            version: DocumentFileVersion(modificationDate: .distantPast, fileSize: 0)
+        ))
+        let script = { (view: DocumentViewMode) in
+            DocumentSurfaceView.bootstrapScript(text: "# A", mode: .read, viewMode: view, style: [:], ui: "{}")
+        }
+        #expect(script(large.viewMode).contains("window.__KISSMARK_INITIAL_VIEW__ = 'source';"))
+        #expect(script(.render).contains("window.__KISSMARK_INITIAL_VIEW__ = 'render';"))
+    }
 }

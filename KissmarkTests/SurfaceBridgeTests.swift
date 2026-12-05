@@ -271,6 +271,15 @@ struct SurfaceBridgeTests {
         #expect(recorder.log == ["view:source", "style:--km-font-scale=1"], "the same view mode is not re-sent")
     }
 
+    @Test("A page booted in source pushes a render toggle pressed before ready")
+    func bootedSourceViewSeedsTheLastView() {
+        let (bridge, recorder, _, _) = makeBridge()
+        bridge.didStartLoading(viewMode: .source)
+        bridge.update(text: "# A", mode: .read, viewMode: .render, style: [:])
+        bridge.receive(.ready(markdown: "# A", mode: .read))
+        #expect(recorder.log == ["view:render", "style:"])
+    }
+
     @Test("A fresh page starts rendered, so the render view is never pushed")
     func renderViewIsNotPushed() {
         let (bridge, recorder, _, _) = makeBridge()

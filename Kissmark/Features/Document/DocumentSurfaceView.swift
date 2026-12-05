@@ -33,6 +33,7 @@ struct DocumentSurfaceView: View {
     @AppStorage(DesignOverrides.storageKey) private var designJSON = ""
     @AppStorage(DocumentTheme.storageKey) private var themeID = DocumentTheme.system.rawValue
     @AppStorage(ThemeAccentOverrides.storageKey) private var accentJSON = ""
+    @AppStorage(DocumentZoom.storageKey) private var zoom = DocumentZoom.actualSize
 
     private var theme: DocumentTheme { DocumentTheme(rawValue: themeID) ?? .system }
     private var accentHex: String {
@@ -62,6 +63,7 @@ struct DocumentSurfaceView: View {
                 findRequest: find?.request ?? DocumentFindRequest(),
                 onFindResult: { find?.receive($0) },
                 textSize: KissmarkTextSize(rawValue: textSizeID) ?? .medium,
+                zoom: DocumentZoom.clamped(zoom),
                 textAlign: KissmarkTextAlignment(rawValue: textAlignID) ?? .start,
                 design: DesignOverrides.decode(designJSON),
                 theme: theme,
@@ -139,6 +141,30 @@ private typealias PlatformViewRepresentable = UIViewRepresentable
 private typealias PlatformColor = UIColor
 #endif
 
+extension DocumentSurfaceView {
+    /// The page's document-start script: the mode and view the editor boots in,
+    /// the UI copy, the style, and the text (base64 so any byte survives quoting).
+    static func bootstrapScript(
+        text: String, mode: DocumentMode, viewMode: DocumentViewMode, style: [String: String], ui: String
+    ) -> String {
+        """
+        (function(){
+          window.__KISSMARK_INITIAL_MODE__ = '\(mode == .read ? "read" : "edit")';
+          window.__KISSMARK_INITIAL_VIEW__ = '\(viewMode == .source ? "source" : "render")';
+          window.__KISSMARK_UI__ = \(ui);
+          if (document.documentElement) { \(SurfaceStyleScript.styleScript(applying: style, removing: [])) }
+          try {
+            var raw = atob('\(text.data(using: .utf8)?.base64EncodedString() ?? "")');
+            var bytes = Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });
+            window.__KISSMARK_INITIAL_MARKDOWN__ = new TextDecoder('utf-8').decode(bytes);
+          } catch (e) {
+            window.__KISSMARK_INITIAL_MARKDOWN__ = '';
+          }
+        })();
+        """
+    }
+}
+
 private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
     @Binding var text: String
     var mode: DocumentMode
@@ -152,6 +178,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
     var findRequest = DocumentFindRequest()
     var onFindResult: ((DocumentFindResult) -> Void)?
     var textSize: KissmarkTextSize
+    var zoom: Double
     var textAlign: KissmarkTextAlignment
     var design: DesignOverrides
     var theme: DocumentTheme
@@ -203,6 +230,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         context.coordinator.update(text: text, mode: mode, viewMode: viewMode, style: style, info: info, review: review)
         context.coordinator.bridge.update(changes: changes)
         applyPaperColor(to: webView)
+        if webView.pageZoom != CGFloat(zoom) { webView.pageZoom = CGFloat(zoom) }
     }
 
     private func makeWebView(context: Context) -> WKWebView {
@@ -425,29 +453,18 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
             }
             let parent = pageURL.deletingLastPathComponent()
             let accessRoot = parent.lastPathComponent == "Editor" ? parent.deletingLastPathComponent() : parent
-            let styleStatements = SurfaceStyleScript.styleScript(applying: bootstrap.style, removing: [])
             appliedStyleKeys = Set(bootstrap.style.keys)
             let script = WKUserScript(
-                source: """
-                (function(){
-                  window.__KISSMARK_INITIAL_MODE__ = '\(bootstrap.mode == .read ? "read" : "edit")';
-                  window.__KISSMARK_UI__ = \(Self.uiJSON);
-                  if (document.documentElement) { \(styleStatements) }
-                  try {
-                    var raw = atob('\(Self.base64(bootstrap.text))');
-                    var bytes = Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });
-                    window.__KISSMARK_INITIAL_MARKDOWN__ = new TextDecoder('utf-8').decode(bytes);
-                  } catch (e) {
-                    window.__KISSMARK_INITIAL_MARKDOWN__ = '';
-                  }
-                })();
-                """,
+                source: DocumentSurfaceView.bootstrapScript(
+                    text: bootstrap.text, mode: bootstrap.mode, viewMode: bootstrap.viewMode,
+                    style: bootstrap.style, ui: Self.uiJSON
+                ),
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             )
             webView.configuration.userContentController.removeAllUserScripts()
             webView.configuration.userContentController.addUserScript(script)
-            bridge.didStartLoading()
+            bridge.didStartLoading(viewMode: bootstrap.viewMode)
             scheduleReadyTimeout()
             webView.loadFileURL(pageURL, allowingReadAccessTo: accessRoot)
         }

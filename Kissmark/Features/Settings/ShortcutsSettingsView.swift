@@ -20,6 +20,20 @@ struct ShortcutsSettingsView: View {
             }
             .kissmarkSettingsRowInsets()
 
+            #if os(macOS)
+            Section {
+                shortcutRow("사이드바 보기/숨기기", "⌃⌘S")
+                shortcutRow("실제 크기", "⌘0")
+                shortcutRow("확대", "⌘+")
+                shortcutRow("축소", "⌘-")
+            } header: {
+                KissmarkSettingsSectionHeader(title: "보기")
+            } footer: {
+                Text("확대와 축소는 모든 창의 문서 화면에 함께 적용되고 다시 실행해도 유지됩니다.")
+            }
+            .kissmarkSettingsRowInsets()
+            #endif
+
             Section {
                 shortcutRow("블록 메뉴", "⌘/")
                 shortcutRow("텍스트, 제목 1–3, 할 일, 글머리 기호, 번호 목록", "⌘⌥0–6")

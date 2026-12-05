@@ -36,6 +36,8 @@ enum KissmarkDocumentToolbarItems {
         let hasFile = session?.sourceURL != nil
         let isEditing = session?.mode == .edit
         let isSourceView = session?.viewMode == .source
+        // A large Document stays in 코드 보기; the disabled toggle says why in its hint.
+        let isSourceOnly = session?.isSourceOnly == true
         let showsChanges = session?.showsChanges == true
         let isFinding = session?.find.isPresented == true
         let isPinned = workspace.isCurrentDocumentPinned
@@ -53,10 +55,10 @@ enum KissmarkDocumentToolbarItems {
             },
             .init(
                 id: "kissmark.document.source",
-                title: isSourceView ? "렌더 보기" : "코드 보기",
+                title: isSourceOnly ? "큰 문서는 코드 보기로만 열 수 있습니다" : isSourceView ? "렌더 보기" : "코드 보기",
                 icon: .lucide(.code),
                 active: isSourceView,
-                disabled: !hasDocument,
+                disabled: !hasDocument || isSourceOnly,
                 accessibilityIdentifier: "document-source-button",
                 accessibilityValue: isSourceView ? "on" : "off"
             ) {

@@ -41,9 +41,15 @@ final class DocumentSession: Identifiable, Hashable {
     }
     private(set) var version: DocumentFileVersion?
     var mode: DocumentMode
+    /// Documents above this many UTF-8 bytes open in 코드 보기 and stay there: the rendered
+    /// view costs seconds per open and per keystroke at that size, CodeMirror does not.
+    /// Windows holds the same value (`SOURCE_ONLY_BYTES`, `windows/ui/actionbar.js`).
+    static let sourceOnlyByteLimit = 2 * 1024 * 1024
+    /// Set when the Document was opened: the 코드 보기 toggle is disabled for it.
+    let isSourceOnly: Bool
     /// Rendered editor or Markdown source. Read/Edit decides editability; this only picks
-    /// the surface. Opening a Document always starts rendered.
-    var viewMode: DocumentViewMode = .render
+    /// the surface. Opening a Document starts rendered, a source-only one in source.
+    var viewMode: DocumentViewMode
     /// 변경 표시: highlight what changed in the current edit round. A newly opened
     /// Document starts off.
     var showsChanges = false
@@ -78,6 +84,10 @@ final class DocumentSession: Identifiable, Hashable {
         text = snapshot.text
         version = snapshot.version
         mode = .read
+        // A leading BOM is not counted: Windows strips it before counting.
+        let bom = snapshot.text.unicodeScalars.first == "\u{FEFF}" ? 3 : 0
+        isSourceOnly = snapshot.text.utf8.count - bom > Self.sourceOnlyByteLimit
+        viewMode = isSourceOnly ? .source : .render
     }
 
     init(newDocumentNamed title: String = String.kissmarkLocalized("제목 없음"), text: String = "") {
@@ -88,6 +98,8 @@ final class DocumentSession: Identifiable, Hashable {
         self.text = text
         version = nil
         mode = .edit
+        isSourceOnly = false
+        viewMode = .render
     }
 
     /// A draft's first 저장 gave it a file; from here on it autosaves like any Document.

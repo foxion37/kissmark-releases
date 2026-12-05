@@ -33,6 +33,7 @@ const parser = unified().use(remarkParse).use(remarkGfm);
 /** Deep-copies `node` without its `position` fields. */
 function stripPositions(node) {
   if (Array.isArray(node)) return node.map(stripPositions);
+  if (typeof node === "string") return node.replace(/\r\n?/g, "\n");
   if (node === null || typeof node !== "object") return node;
   const out = {};
   for (const [key, value] of Object.entries(node)) {
@@ -41,6 +42,10 @@ function stripPositions(node) {
   }
   return out;
 }
+
+/** The last text parsed and its blocks: a merge's output is usually the
+ * serialized text it parsed, and it is the next merge's original. */
+let lastParsed = { text: null, blocks: [] };
 
 /**
  * Top-level blocks of `text` as `{ start, end, key }` source ranges. The key
@@ -52,13 +57,14 @@ function stripPositions(node) {
  * @param {string} text
  */
 function blocks(text) {
+  if (text === lastParsed.text) return lastParsed.blocks;
   let tree;
   try {
     tree = parser.parse(text);
   } catch {
     return [];
   }
-  return (tree.children ?? [])
+  const result = (tree.children ?? [])
     .map((node) => {
       const position = node.position;
       if (!position || typeof position.start?.offset !== "number" || typeof position.end?.offset !== "number") {
@@ -71,6 +77,8 @@ function blocks(text) {
       };
     })
     .filter(Boolean);
+  lastParsed = { text, blocks: result };
+  return result;
 }
 
 /**
@@ -113,6 +121,23 @@ function align(original, serialized) {
  *   restored byte ranges, and equal to `originalText` when nothing changed
  */
 export function mergePreservingOriginal(originalText, serializedText) {
+  return matchLineEndings(originalText, mergeBlocks(originalText, serializedText));
+}
+
+/**
+ * When `originalText` is CRLF throughout (it has `\r\n` and no lone `\n`),
+ * returns `text` with every newline as `\r\n`; otherwise `text` unchanged.
+ * Mixed and LF files are never rewritten.
+ * @param {string} originalText
+ * @param {string} text
+ */
+export function matchLineEndings(originalText, text) {
+  if (typeof originalText !== "string" || typeof text !== "string") return text;
+  if (!originalText.includes("\r\n") || /(^|[^\r])\n/.test(originalText)) return text;
+  return text.replace(/\r?\n/g, "\r\n");
+}
+
+function mergeBlocks(originalText, serializedText) {
   const original = typeof originalText === "string" ? originalText : "";
   const serialized = typeof serializedText === "string" ? serializedText : "";
   if (serialized === original || original === "") return serialized;
@@ -192,4 +217,50 @@ export function mergePreservingOriginal(originalText, serializedText) {
   }
   out += serialized.slice(cursor);
   return out;
+}
+
+/**
+ * The source view's save path. CodeMirror holds `original` with every `\r\n`
+ * and lone `\r` read as `\n`; `edited` is its current text. Returns `original`
+ * with only the edited middle replaced: the common prefix and suffix of the
+ * LF-normalized original and `edited` keep their original bytes (mixed line
+ * endings, lone CRs, a BOM, escapes), and the middle's newlines follow
+ * `endings` the way `matchLineEndings` decides. Unedited text returns
+ * `original` exactly.
+ *
+ * @param {string} original the bytes the source text was loaded from
+ * @param {string} edited CodeMirror's text (LF only)
+ * @param {string} [endings] text whose line endings the middle follows
+ * @returns {string}
+ */
+export function spliceSourceEdit(original, edited, endings = original) {
+  // offsets[i]: offset in `original` of normalized char i; one past the end last.
+  const offsets = [];
+  let normalized = "";
+  for (let i = 0; i < original.length; i++) {
+    offsets.push(i);
+    const c = original[i];
+    if (c === "\r") {
+      normalized += "\n";
+      if (original[i + 1] === "\n") i++;
+    } else normalized += c;
+  }
+  offsets.push(original.length);
+  if (normalized === edited) return original;
+
+  const max = Math.min(normalized.length, edited.length);
+  let p = 0;
+  while (p < max && normalized[p] === edited[p]) p++;
+  let s = 0;
+  while (s < max - p && normalized[normalized.length - 1 - s] === edited[edited.length - 1 - s]) s++;
+
+  const tail = original.slice(offsets[normalized.length - s]);
+  let middle = matchLineEndings(endings, edited.slice(p, edited.length - s));
+  // A kept lone `\r` followed by a `\n` would read back as one `\r\n` newline:
+  // hand that `\r` to the middle, where it is written with the middle's ending.
+  while (p > 0 && original[offsets[p] - 1] === "\r" && (middle || tail)[0] === "\n") {
+    p--;
+    middle = matchLineEndings(endings, edited.slice(p, edited.length - s));
+  }
+  return original.slice(0, offsets[p]) + middle + tail;
 }

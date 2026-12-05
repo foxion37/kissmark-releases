@@ -23,7 +23,7 @@ import { createSourceView } from "./source-view.mjs";
 import { applyCodeFind, findCodeExtension, findMatches, findProsePlugin, proseFindTransaction, stepIndex, textblockSegments } from "./find.mjs";
 import { currentKindKey, turnIntoOps } from "./turn-into.mjs";
 import { applyCodeChanges, changeCodeExtension, changesProsePlugin, docChanges, proseChangesTransaction, textChanges } from "./changes.mjs";
-import { mergePreservingOriginal } from "./preserve.mjs";
+import { mergePreservingOriginal, matchLineEndings, spliceSourceEdit } from "./preserve.mjs";
 import { uiLanguage, uiText } from "./ui-text.mjs";
 
 /** Debounce for `change`, matching Crepe's own markdown listener. */
@@ -126,6 +126,16 @@ function createAPI() {
    * bytes (`-` bullets, `---` rules), not Crepe's re-serialization.
    */
   let rawText = "";
+  /**
+   * The rendered document `rawText` was serialized from by the last posted change,
+   * or `null`. While it is still the live document, a final change can post
+   * `rawText` as is: serializing the same document again costs seconds on a
+   * large Document and gives the same text. ProseMirror documents are immutable,
+   * so any later change (one the listener skips included) is a different object.
+   */
+  let postedDoc = null;
+  /** The text the app last sent; its line endings are the ones saved back, even after the body is cleared. */
+  let endings = "";
   /** @type {'read' | 'edit'} */
   let mode = "edit";
   /** @type {'render' | 'source'} */
@@ -397,10 +407,11 @@ function createAPI() {
 
   /* ------------------------------------------------------------------ mount */
 
-  async function mount(markdown) {
+  async function mount(markdown, fromApp = true) {
     const root = document.getElementById("editor");
     if (!root) throw new Error("missing #editor");
     rawText = markdown ?? "";
+    if (fromApp) endings = rawText;
     const parts = splitFrontmatter(markdown ?? "");
     front = parts.front;
     renderFrontmatter();
@@ -411,13 +422,27 @@ function createAPI() {
       crepe = null;
       root.innerHTML = "";
     }
+    if (view === "source") {
+      // Booted in 코드 보기: CodeMirror only. Leaving source mounts Crepe from the text.
+      applyModeClass();
+      applyViewClass();
+      userEdited = false;
+      postedDoc = null;
+      baselineDoc = null;
+      enterSource();
+      return;
+    }
 
     applyModeClass();
     applyViewClass();
 
     crepe = new Crepe({
       root,
-      defaultValue: parts.body,
+      // Feed LF to Crepe so ProseMirror code_block textContent matches
+      // CodeMirror's LF doc offsets 1:1 (CRLF in code_block causes forwardUpdate
+      // to shift edits left by 1 char per preceding line). `rawText` and `front`
+      // keep the original bytes for preserve.mjs and matchLineEndings.
+      defaultValue: parts.body.replace(/\r\n?/g, "\n"),
       features: {
         [CrepeFeature.Latex]: false,
         [CrepeFeature.ImageBlock]: false,
@@ -613,17 +638,26 @@ function createAPI() {
     );
 
     crepe.on((listener) => {
+      // `updated` runs just before `markdownUpdated`, with the document it serializes.
+      let serializedDoc = null;
+      listener.updated((_ctx, doc) => {
+        serializedDoc = doc;
+      });
       listener.markdownUpdated((_ctx, next) => {
         if (applying || mode === "read" || view === "source") return;
         // This message is debounced (200 ms) and may still be in flight when Lock
         // arrives, in which case Swift drops it — the final change posted by
         // `setMode` is what carries the text in that case.
-        if (typeof onChange === "function") onChange((rawText = getMarkdown(next)));
+        if (typeof onChange === "function") {
+          onChange((rawText = getMarkdown(next)));
+          postedDoc = serializedDoc;
+        }
       });
     });
 
     await crepe.create();
     userEdited = false;
+    postedDoc = null;
     crepe.setReadonly(mode === "read");
     // A new Crepe has a new schema: the baseline is parsed again for it.
     baselineDoc = null;
@@ -674,7 +708,8 @@ function createAPI() {
   async function leaveSource() {
     clearTimeout(sourceTimer);
     sourceTimer = 0;
-    const text = source?.getText();
+    // Read while `view` is still "source": the spliced text keeps the loaded bytes.
+    const text = source ? getMarkdown() : undefined;
     view = "render";
     if (text === undefined) {
       applyViewClass();
@@ -685,7 +720,7 @@ function createAPI() {
     const edited = userEdited;
     applying = true;
     try {
-      await mount(text);
+      await mount(text, false);
     } finally {
       applying = false;
     }
@@ -763,9 +798,9 @@ function createAPI() {
     const run = (async () => {
       applying = true;
       try {
-        if (view === "source" && crepe) {
+        if (view === "source" && (crepe || source)) {
           // A push while the source view is up only replaces the text.
-          rawText = markdown ?? "";
+          endings = rawText = markdown ?? "";
           ensureSource().setText(rawText);
         } else {
           await mount(markdown ?? "");
@@ -783,17 +818,20 @@ function createAPI() {
   /** Posts the final change and clears the dirty flag; only an edited Document calls it. */
   function postFinalChange() {
     if (!crepe && !source) return;
+    const live = view === "render" ? proseView()?.state.doc ?? null : null;
+    const markdown = live && live === postedDoc ? rawText : getMarkdown();
     window.webkit?.messageHandlers?.kissmark?.postMessage({
       type: "change",
-      markdown: (rawText = getMarkdown()),
+      markdown: (rawText = markdown),
       final: true,
     });
+    postedDoc = live;
     userEdited = false;
   }
 
   async function setMode(next) {
     const normalized = next === "read" ? "read" : "edit";
-    if (!crepe) {
+    if (!crepe && !source) {
       mode = normalized;
       applyModeClass();
       return;
@@ -803,7 +841,7 @@ function createAPI() {
     }
     mode = normalized;
     if (view === "source" && source) source.setEditable(mode === "edit");
-    crepe.setReadonly(mode === "read");
+    crepe?.setReadonly(mode === "read");
     applyModeClass();
   }
 
@@ -816,7 +854,7 @@ function createAPI() {
   let viewSwitch = Promise.resolve();
   function setViewMode(next) {
     const target = next === "source" ? "source" : "render";
-    if (!crepe) {
+    if (!crepe && !source) {
       view = target;
       applyViewClass();
       return viewSwitch;
@@ -832,7 +870,8 @@ function createAPI() {
   }
 
   function getMarkdown(body) {
-    if (view === "source" && source) return unescapeCalloutMarkers(source.getText());
+    // The source view shows the raw text: only the edited span is rewritten.
+    if (view === "source" && source) return spliceSourceEdit(rawText, source.getText(), endings);
     const editor = body ?? (crepe ? crepe.getMarkdown() : "");
     const full = unescapeCalloutMarkers(joinFrontmatter(front, editor));
     // Crepe serializes the whole document, and the remark round trip rewrites
@@ -841,7 +880,7 @@ function createAPI() {
     // a list that interrupts a paragraph. Blocks whose tree survived unchanged
     // take the original bytes back; only real edits keep the serializer's
     // spelling (issue #42).
-    return mergePreservingOriginal(rawText, full);
+    return matchLineEndings(endings, mergePreservingOriginal(rawText, full));
   }
 
   function focus() {
@@ -926,13 +965,13 @@ function createAPI() {
     clearTimeout(changeTimer);
     changeTimer = 0;
     const on = changeView.enabled;
-    source?.setChanges(on && view === "source" ? textChanges(changeView.baseline, source.getText()) : null);
+    source?.setChanges(on && view === "source" ? textChanges(changeView.baseline.replace(/\r\n?/g, "\n"), source.getText()) : null);
     const pv = proseView();
     if (!pv) return;
     let result = null;
     if (on && view === "render") {
       try {
-        baselineDoc ??= crepe.editor.action((ctx) => ctx.get(parserCtx)(splitFrontmatter(changeView.baseline).body));
+        baselineDoc ??= crepe.editor.action((ctx) => ctx.get(parserCtx)(splitFrontmatter(changeView.baseline).body.replace(/\r\n?/g, "\n")));
         result = docChanges(baselineDoc, pv.state.doc);
       } catch (error) {
         console.error(error);
@@ -1032,6 +1071,9 @@ function createAPI() {
   if (window.__KISSMARK_INITIAL_MODE__ === "read" || window.__KISSMARK_INITIAL_MODE__ === "edit") {
     mode = window.__KISSMARK_INITIAL_MODE__;
   }
+  // A Document the app opens in 코드 보기 never mounts Crepe until the view leaves
+  // source (a large Document: the rendered view is where the time goes).
+  if (window.__KISSMARK_INITIAL_VIEW__ === "source") view = "source";
 
   /**
    * 텍스트 정리: replaces banned display punctuation (em/en dash, middle dot)
@@ -1218,7 +1260,9 @@ window.addEventListener("DOMContentLoaded", () => {
     window.KissmarkEditor.armOpeningEntrance();
     window.webkit?.messageHandlers?.kissmark?.postMessage({
       type: "ready",
-      markdown: window.KissmarkEditor.getMarkdown(),
+      // The text just mounted: serializing it again only gave back the same
+      // bytes, and costs seconds on a large Document.
+      markdown: initial,
       mode: window.KissmarkEditor.getMode(),
     });
   }).catch((error) => {

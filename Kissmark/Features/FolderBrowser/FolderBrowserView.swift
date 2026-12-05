@@ -54,6 +54,7 @@ struct FolderBrowserView: View {
             .focusedSceneValue(\.documentWorkspace, workspace)
             #if os(macOS)
             .background(KissmarkSearchShortcutBridge(search: search, workspace: workspace))
+            .focusedSceneValue(\.sidebarPresentation, $sidebar)
             #endif
             .sheet(isPresented: $search.isPresented, onDismiss: openPendingSearchResult) {
                 DocumentSearchSheet(
