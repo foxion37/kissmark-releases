@@ -100,8 +100,8 @@ final class SurfaceBridge {
     private(set) var isReady = false
     private var lastPushed: String?
     private var lastMode: DocumentMode?
-    /// A freshly loaded page mounts the rendered editor, so `.render` is never pushed;
-    /// a queued `.source` still is, including after a crash reload.
+    /// The view the page is booting in (`didStartLoading(viewMode:)`): only a different
+    /// queued view is pushed, so a toggle pressed before `ready` is never dropped.
     private var lastViewMode: DocumentViewMode = .render
     private var lastStyle: [String: String]?
     private var lastInfo: DocumentInfo?
@@ -130,11 +130,12 @@ final class SurfaceBridge {
         self.onReady = onReady
     }
 
-    func didStartLoading() {
+    /// `viewMode`: the view the bootstrap script boots the page in.
+    func didStartLoading(viewMode: DocumentViewMode = .render) {
         isReady = false
         lastPushed = nil
         lastMode = nil
-        lastViewMode = .render
+        lastViewMode = viewMode
         lastStyle = nil
         lastInfo = nil
         lastReview = nil

@@ -34,11 +34,41 @@ const highlight = HighlightStyle.define([
   { tag: tags.meta, color: "var(--km-muted)" },
 ]);
 
+/** The Mac's DocumentSession.sourceOnlyByteLimit and Windows' SOURCE_ONLY_BYTES. */
+const LARGE_BYTES = 2 * 1024 * 1024;
+
 /**
- * @param {{ parent: HTMLElement, onDocChanged: (markdown: string) => void }} options
+ * Whether `text` is over LARGE_BYTES of UTF-8, counted without encoding it.
+ * @param {string} text
+ */
+export function isLargeText(text) {
+  if (text.length > LARGE_BYTES) return true;
+  if (text.length * 3 <= LARGE_BYTES) return false;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    // A surrogate pair is 4 bytes: 2 per half.
+    bytes += c < 0x80 ? 1 : c < 0x800 || (c >= 0xd800 && c < 0xe000) ? 2 : 3;
+    if (bytes > LARGE_BYTES) return true;
+  }
+  return false;
+}
+
+/**
+ * Markdown highlighting, off for a Document over the source-only limit: the
+ * Markdown parser's link-end scan is quadratic in one paragraph's inline parts
+ * and cannot yield, so a 3 MB paragraph of `\[!note]` lines blocked boot for
+ * seconds (every keystroke reparses that paragraph too).
+ * @param {string} text
+ */
+const language = (text) => (isLargeText(text) ? [] : markdown());
+
+/**
+ * @param {{ parent: HTMLElement, onDocChanged: () => void }} options  `onDocChanged` takes no argument: read the text with `getText()`.
  */
 export function createSourceView({ parent, onDocChanged }) {
   const editable = new Compartment();
+  const lang = new Compartment();
   /** @type {EditorView | null} */
   let view = null;
   /** Set while the surface replaces the document itself (no user edit). */
@@ -49,18 +79,18 @@ export function createSourceView({ parent, onDocChanged }) {
     return [EditorView.editable.of(isEditable), EditorState.readOnly.of(!isEditable)];
   }
 
-  function extensions(isEditable) {
+  function extensions(isEditable, text) {
     return [
       EditorView.lineWrapping,
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
-      markdown(),
+      lang.of(language(text)),
       syntaxHighlighting(highlight),
       findSourceExtension,
       changeSourceExtension,
       editable.of(access(isEditable)),
       EditorView.updateListener.of((update) => {
-        if (update.docChanged && !applying) onDocChanged(update.state.doc.toString());
+        if (update.docChanged && !applying) onDocChanged();
       }),
     ];
   }
@@ -76,7 +106,10 @@ export function createSourceView({ parent, onDocChanged }) {
     if (view.state.doc.toString() === next) return;
     applying = true;
     try {
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } });
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: next },
+        effects: lang.reconfigure(language(next)),
+      });
     } finally {
       applying = false;
     }
@@ -87,7 +120,7 @@ export function createSourceView({ parent, onDocChanged }) {
     if (!view) {
       view = new EditorView({
         parent,
-        state: EditorState.create({ doc: markdown ?? "", extensions: extensions(isEditable) }),
+        state: EditorState.create({ doc: markdown ?? "", extensions: extensions(isEditable, markdown ?? "") }),
       });
       return;
     }

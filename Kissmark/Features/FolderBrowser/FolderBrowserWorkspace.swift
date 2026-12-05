@@ -624,10 +624,11 @@ final class FolderBrowserWorkspace {
     }
 
     /// 코드 보기 / 렌더 보기. Read/Edit alone decides editability; this only picks the
-    /// surface, and a newly opened Document always starts rendered.
+    /// surface, and a newly opened Document starts rendered (a source-only one in source,
+    /// where the toggle does nothing).
     func toggleDocumentViewMode(undoManager: UndoManager? = nil) {
         commitTitle(undoManager: undoManager)
-        guard let session else { return }
+        guard let session, !session.isSourceOnly else { return }
         session.viewMode = session.viewMode == .render ? .source : .render
     }
 

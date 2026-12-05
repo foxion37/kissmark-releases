@@ -148,4 +148,39 @@ struct KissmarkDocumentToolbarItemsTests {
             "kissmark.settings", "kissmark.document.close",
         ])
     }
+
+    @Test("A source-only Document keeps 코드 보기 on and disabled; a small one toggles")
+    func sourceToggleIsDisabledForLargeDocuments() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KM_Toolbar_Large_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let small = root.appendingPathComponent("small.md")
+        let large = root.appendingPathComponent("large.md")
+        try "# small".write(to: small, atomically: true, encoding: .utf8)
+        try String(repeating: "a\n", count: DocumentSession.sourceOnlyByteLimit / 2 + 1)
+            .write(to: large, atomically: true, encoding: .utf8)
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        defer { workspace.stop() }
+        let source = {
+            try #require(KissmarkDocumentToolbarItems.items(for: workspace, undoManager: nil, newDocument: {}, settings: {})
+                .first { $0.id == "kissmark.document.source" })
+        }
+
+        workspace.selectDocument(small)
+        #expect(try source().disabled == false)
+        #expect(try source().active == false)
+
+        workspace.selectDocument(large)
+        #expect(workspace.session?.viewMode == .source)
+        #expect(try source().disabled == true)
+        #expect(try source().active == true)
+        workspace.toggleDocumentViewMode()
+        #expect(workspace.session?.viewMode == .source, "the toggle cannot leave source for a large Document")
+
+        workspace.selectDocument(small)
+        #expect(workspace.session?.viewMode == .render)
+        #expect(try source().disabled == false)
+    }
 }

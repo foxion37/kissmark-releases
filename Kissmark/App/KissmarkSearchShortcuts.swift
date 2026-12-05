@@ -2,8 +2,8 @@
 import AppKit
 import SwiftUI
 
-/// Window shortcuts the Document web view would otherwise swallow: find/search, and
-/// the Folder browser's 새 문서 (⌘N) · 저장 (⌘S) · 수정 (⌘E).
+/// Window shortcuts the Document web view would otherwise swallow: find/search, the
+/// Folder browser's 새 문서 (⌘N) · 저장 (⌘S) · 수정 (⌘E), and the Document zoom (⌘+ ⌘- ⌘0).
 @MainActor
 final class KissmarkSearchShortcuts {
     static let shared = KissmarkSearchShortcuts()
@@ -33,6 +33,11 @@ final class KissmarkSearchShortcuts {
         if flags.isEmpty, event.keyCode == 53, let find = actions?.find, find.isPresented {
             find.close()
             return true
+        }
+        // Zoom is app-wide, so its keys work in every window (⌘= has no menu item of its
+        // own). A key that changes nothing (at a bound) goes on to the disabled menu item.
+        if let zoom = DocumentZoom.Command(key: key, flags: flags) {
+            return DocumentZoom.perform(zoom)
         }
         if flags == .command {
             if key == "f" { actions?.find?.present(); return true }

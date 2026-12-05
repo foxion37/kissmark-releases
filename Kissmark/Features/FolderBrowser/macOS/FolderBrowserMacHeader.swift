@@ -63,6 +63,7 @@ struct FolderBrowserMacHeader: View {
             .padding(.leading, isSidebarVisible ? KissmarkMetrics.sidebarDividerInset : KissmarkMetrics.sidebarInset)
         }
         .frame(height: KissmarkMetrics.sidebarHeaderHeight)
+        .background(KissmarkTitleBarDoubleClickArea())
         .background(chromePalette?.chromeBackground ?? Color(nsColor: .windowBackgroundColor))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("folder-browser-shell-header")

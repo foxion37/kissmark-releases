@@ -1,3 +1,41 @@
+# Kissmark 2.3.30 (46)
+
+## 한국어
+
+맥 앱으로서 기대하는 기본 창 동작과 문서 확대, 축소 단축키를 넣고, 큰 문서와 CRLF 문서를 다루는 편집기를 고쳤습니다.
+
+### 변경 사항
+
+- 보기 메뉴에 `실제 크기`(⌘0), `확대`(⌘+ 또는 ⌘=), `축소`(⌘-)를 넣었습니다. Safari처럼 문서 화면 전체가 50%에서 300%까지 단계별로 커지고 작아집니다. 확대 수준은 모든 창에 함께 적용되고 다시 실행해도 유지됩니다. 100%일 때는 `실제 크기`가 꺼집니다. 설정의 글자 크기와는 따로 동작합니다.
+- 보기 메뉴에 `사이드바 숨기기`/`사이드바 보기`(⌃⌘S)를 넣었습니다.
+- 문서 이름이 있는 헤더 줄의 빈 곳을 더블클릭하면 제목 막대를 더블클릭했을 때와 같이 동작합니다. 시스템 설정 > 데스크탑 및 Dock의 제목 막대 이중 클릭 설정(확대/축소, 채우기, 최소화, 아무것도 안 함)을 따릅니다. 버튼과 파일 이름 칸은 원래대로 동작합니다.
+- 사이드바 너비를 조절하는 세로선을 더블클릭하면 사이드바가 기본 너비로 돌아갑니다.
+- 2 MB가 넘는 문서는 코드 보기로 열어 오래 멈추지 않습니다. 이 경우 렌더 보기 전환은 꺼집니다.
+- CRLF 줄끝을 쓰는 문서를 저장해도 줄끝이 바뀌지 않습니다. 코드 보기에서 고친 부분만 저장하고 나머지 바이트는 그대로 둡니다.
+- 아주 긴 문단이나 블록이 많은 문서에서 편집기가 느려지던 문제를 줄였습니다.
+- 설정 > 단축키에 보기 항목을 추가했습니다.
+
+### 설치와 지원 범위
+
+[설치 안내](INSTALL.md)를 따라 앱만 교체하세요. 문서, 설정, 검토 기록이나 에이전트 연결 설정을 초기화할 필요가 없습니다. 이 빌드는 ad-hoc 서명이고 공증(notarization)되지 않았습니다. Claude Desktop을 사용하면 앱에 포함된 새 `Contents/Resources/kissmark.mcpb`를 다시 설치하세요.
+
+## English
+
+Kissmark now has the basic window behaviors and document zoom shortcuts expected from a Mac app, and the editor handles large and CRLF documents better.
+
+- The View menu has `Actual Size` (⌘0), `Zoom In` (⌘+ or ⌘=) and `Zoom Out` (⌘-). Like Safari, the whole document scales in steps from 50% to 300%. The level applies to every window and is kept across launches. `Actual Size` is disabled at 100%. It is separate from the Text Size setting.
+- The View menu has `Hide Sidebar`/`Show Sidebar` (⌃⌘S).
+- Double-clicking an empty part of the header row with the document name does what a title bar double click does, following System Settings > Desktop & Dock (Zoom, Fill, Minimize or Do Nothing). Buttons and the file name field keep their own clicks.
+- Double-clicking the sidebar resize separator returns the sidebar to its default width.
+- Documents over 2 MB open in the source view so they do not stall. The rendered view toggle is disabled for them.
+- Saving a document with CRLF line endings keeps them. Edits in the source view save only the edited span and keep every other byte.
+- The editor no longer slows down on very long paragraphs or documents with many blocks.
+- Settings > Shortcuts lists the View shortcuts.
+
+Follow [INSTALL.md](INSTALL.md) to replace only the app. You do not need to reset documents, settings, review history or agent connection settings. This build is ad-hoc signed and not notarized. Reinstall the bundled `Contents/Resources/kissmark.mcpb` in Claude Desktop because Desktop keeps its own copied extension.
+
+---
+
 # Kissmark 2.3.29 (45)
 
 ## 한국어

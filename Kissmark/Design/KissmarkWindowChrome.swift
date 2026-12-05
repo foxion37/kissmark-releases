@@ -22,6 +22,14 @@ enum KissmarkWindowChrome {
         defaults.set(Double(width), forKey: sidebarWidthKey)
     }
 
+    /// The divider's double click: back to the default width a new window uses.
+    @discardableResult
+    static func resetSidebarWidth(defaults: UserDefaults = .standard) -> CGFloat {
+        let width = KissmarkMetrics.sidebarWidth(idiom: .mac).ideal
+        storeSidebarWidth(width, defaults: defaults)
+        return width
+    }
+
     /// Content width that fits the Document reading column:
     /// sidebar + separator + (measure + 2 × horizontal padding) × text scale, plus the
     /// column slack on both sides so the Edit-Mode block handle stays on screen.
@@ -155,6 +163,62 @@ extension View {
     func kissmarkTitleBarBackground(_ palette: ThemePalette?) -> some View {
         background(KissmarkTitleBarTint(palette: palette))
     }
+}
+
+/// What a double click on a window's title bar does: System Settings › Desktop & Dock ›
+/// "Double-click a window's title bar to" (`AppleActionOnDoubleClick`, global domain).
+enum KissmarkTitleBarDoubleClickAction: Equatable {
+    case zoom, fill, minimize, doNothing
+
+    /// `Maximize` is how the setting stores Zoom. An unset key zooms, unless the
+    /// older `AppleMiniaturizeOnDoubleClick` asks for Minimize.
+    init(setting: String?, legacyMinimize: Bool) {
+        switch setting {
+        case "Maximize": self = .zoom
+        case "Fill": self = .fill
+        case "Minimize": self = .minimize
+        case nil: self = legacyMinimize ? .minimize : .zoom
+        default: self = .doNothing
+        }
+    }
+
+    static func current(defaults: UserDefaults = .standard) -> Self {
+        Self(
+            setting: defaults.string(forKey: "AppleActionOnDoubleClick"),
+            legacyMinimize: defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick")
+        )
+    }
+
+    @MainActor
+    func perform(on window: NSWindow) {
+        guard !window.styleMask.contains(.fullScreen) else { return }
+        switch self {
+        case .zoom:
+            window.zoom(nil)
+        case .fill:
+            // 채우기 has no public API; it is the action the native title bar sends.
+            let fill = Selector(("_zoomFill:"))
+            if window.responds(to: fill) { window.perform(fill, with: nil) } else { window.zoom(nil) }
+        case .minimize:
+            window.miniaturize(nil)
+        case .doNothing:
+            break
+        }
+    }
+}
+
+/// Backing for chrome under the native title bar (the action bar): a double click on
+/// its empty area does what the title bar's would. Controls on top keep their clicks.
+struct KissmarkTitleBarDoubleClickArea: NSViewRepresentable {
+    final class AreaView: NSView {
+        override func mouseDown(with event: NSEvent) {
+            guard event.clickCount == 2, let window else { return super.mouseDown(with: event) }
+            KissmarkTitleBarDoubleClickAction.current().perform(on: window)
+        }
+    }
+
+    func makeNSView(context: Context) -> AreaView { AreaView() }
+    func updateNSView(_ nsView: AreaView, context: Context) {}
 }
 
 /// Attaches the Settings-window fix to its hosting `NSWindow` exactly once per

@@ -174,6 +174,34 @@ struct DocumentSessionTests {
         #expect(!session.isDirty)
     }
 
+    @Test("A Document over 2 MB of UTF-8 opens in source and is source-only; a draft never is")
+    func largeDocumentIsSourceOnly() {
+        let limit = DocumentSession.sourceOnlyByteLimit
+        #expect(limit == 2 * 1024 * 1024)
+
+        let atLimit = DocumentSession(snapshot: snapshot(text: String(repeating: "a", count: limit)))
+        #expect(!atLimit.isSourceOnly)
+        #expect(atLimit.viewMode == .render)
+
+        let over = DocumentSession(snapshot: snapshot(text: String(repeating: "a", count: limit + 1)))
+        #expect(over.isSourceOnly)
+        #expect(over.viewMode == .source)
+
+        // Bytes, not characters: 가 is 3 bytes, so this is under the limit in characters and over it in bytes.
+        let korean = String(repeating: "가", count: limit / 3 + 1)
+        #expect(korean.count < limit)
+        #expect(DocumentSession(snapshot: snapshot(text: korean)).isSourceOnly)
+
+        // A leading BOM is not counted, as on Windows.
+        let bomAtLimit = "\u{FEFF}" + String(repeating: "a", count: limit)
+        #expect(!DocumentSession(snapshot: snapshot(text: bomAtLimit)).isSourceOnly)
+        #expect(DocumentSession(snapshot: snapshot(text: bomAtLimit + "a")).isSourceOnly)
+
+        let draft = DocumentSession(newDocumentNamed: "초안", text: String(repeating: "a", count: limit + 1))
+        #expect(!draft.isSourceOnly)
+        #expect(draft.viewMode == .render)
+    }
+
     private func snapshot(text: String) -> DocumentFileSnapshot {
         DocumentFileSnapshot(
             url: URL(fileURLWithPath: "/tmp/Reader.md"),

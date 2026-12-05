@@ -102,6 +102,12 @@ struct KissmarkApp: App {
         #if os(macOS)
         CommandGroup(before: .toolbar) {
             KissmarkChangesCommand()
+            Divider()
+            KissmarkZoomCommands()
+            Divider()
+        }
+        CommandGroup(replacing: .sidebar) {
+            KissmarkSidebarCommand()
         }
         #endif
         #if os(macOS)
@@ -121,6 +127,8 @@ struct KissmarkApp: App {
 extension FocusedValues {
     /// The focused window's Folder browser, for 새 문서 · 저장 · 수정.
     @Entry var documentWorkspace: FolderBrowserWorkspace?
+    /// The focused macOS window's sidebar, for 사이드바 보기 · 숨기기 (⌃⌘S).
+    @Entry var sidebarPresentation: Binding<KissmarkSidebarPresentation>?
 }
 
 private struct KissmarkNewDocumentCommand: View {
@@ -173,6 +181,40 @@ private struct KissmarkSettingsCommand: View {
             openWindow(id: KissmarkWindowChrome.settingsWindowID)
         }
         .keyboardShortcut(",", modifiers: [.command])
+    }
+}
+
+/// 사이드바 보기 · 숨기기 in the View menu, the standard ⌃⌘S.
+private struct KissmarkSidebarCommand: View {
+    @FocusedValue(\.sidebarPresentation) private var sidebar: Binding<KissmarkSidebarPresentation>?
+
+    var body: some View {
+        Button(String.kissmarkLocalized(sidebar?.wrappedValue.isVisible == false ? "사이드바 보기" : "사이드바 숨기기")) {
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(KissmarkMotion.spring(reduceMotion: reduceMotion)) { sidebar?.wrappedValue.toggle() }
+        }
+        .keyboardShortcut("s", modifiers: [.control, .command])
+        .disabled(sidebar == nil)
+    }
+}
+
+/// 실제 크기 · 확대 · 축소 in the View menu: the app-wide `DocumentZoom`. The key monitor
+/// (`KissmarkSearchShortcuts`) handles the keys first so the web view cannot take them.
+private struct KissmarkZoomCommands: View {
+    @AppStorage(DocumentZoom.storageKey) private var zoom = DocumentZoom.actualSize
+
+    var body: some View {
+        Group {
+            item("실제 크기", .actualSize, key: "0")
+            item("확대", .zoomIn, key: "+")
+            item("축소", .zoomOut, key: "-")
+        }
+    }
+
+    private func item(_ title: String.LocalizationValue, _ command: DocumentZoom.Command, key: KeyEquivalent) -> some View {
+        Button(String.kissmarkLocalized(title)) { DocumentZoom.perform(command) }
+            .keyboardShortcut(key, modifiers: .command)
+            .disabled(DocumentZoom.target(of: command, from: DocumentZoom.clamped(zoom)) == nil)
     }
 }
 #endif
