@@ -94,6 +94,9 @@ struct FolderBrowserTree: View {
                                 isPinned: true,
                                 onTogglePin: { togglePinRecent(item) }
                             )
+                            // A Document moving between 고정됨 and 최근 is a different row: sharing the
+                            // path as identity let SwiftUI keep the old row's overlay (a stale pin glyph).
+                            .id("pinned:\(item.path)")
                         }
 
                         Divider()
@@ -124,6 +127,7 @@ struct FolderBrowserTree: View {
                                 isPinned: false,
                                 onTogglePin: { togglePinRecent(recent) }
                             )
+                            .id("recent:\(recent.path)")
                         }
 
                         Divider()
@@ -174,9 +178,10 @@ struct FolderBrowserTree: View {
                     )
                 }
             }
-            .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: pinned.map(\.path))
+            // Only the Folder section's rows (a Folder opening) animate as a list. 고정됨 / 최근
+            // membership and order change at once: an animated move or insert/remove cross-fades
+            // the row texts and leaves a bare wash. The selection wash glides inside its own row.
             .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: rows.map(\.id))
-            .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: selectedDocumentURL)
             .padding(.leading, KissmarkMetrics.sidebarInset)
             .padding(.trailing, KissmarkMetrics.sidebarDividerInset)
             .padding(.top, KissmarkMetrics.headerContentGap)
@@ -372,24 +377,27 @@ private struct FolderBrowserDocumentRow: View {
             .padding(.trailing, showsPinButton ? KissmarkMetrics.treeRowActionTrailingReserve : KissmarkMetrics.treeRowInlineInset)
             .frame(maxWidth: .infinity, minHeight: KissmarkMetrics.treeRowHeight, alignment: .leading)
             .background {
-                RoundedRectangle(
-                    cornerRadius: KissmarkMetrics.treeSelectionRadius,
-                    style: .continuous
-                )
-                .fill((chromePalette?.chromePrimary ?? .primary).opacity(KissmarkMetrics.treeHoverOpacity))
-                .opacity(isHovered && !isSelected ? 1 : 0)
-                .animation(KissmarkMotion.fade(reduceMotion: reduceMotion), value: isHovered)
-
-                // Only the selected row draws the wash; the tree's spring slides it
-                // from the previous row through the shared namespace.
-                if isSelected {
+                ZStack {
                     RoundedRectangle(
                         cornerRadius: KissmarkMetrics.treeSelectionRadius,
                         style: .continuous
                     )
-                    .fill(chromePalette?.chromeAccentSoft ?? Color.accentColor.opacity(KissmarkMetrics.treeSelectionOpacity))
-                    .matchedGeometryEffect(id: washID, in: selectionNamespace)
+                    .fill((chromePalette?.chromePrimary ?? .primary).opacity(KissmarkMetrics.treeHoverOpacity))
+                    .opacity(isHovered && !isSelected ? 1 : 0)
+                    .animation(KissmarkMotion.fade(reduceMotion: reduceMotion), value: isHovered)
+
+                    // Only the selected row draws the wash; its own spring slides it
+                    // from the previous row through the shared namespace.
+                    if isSelected {
+                        RoundedRectangle(
+                            cornerRadius: KissmarkMetrics.treeSelectionRadius,
+                            style: .continuous
+                        )
+                        .fill(chromePalette?.chromeAccentSoft ?? Color.accentColor.opacity(KissmarkMetrics.treeSelectionOpacity))
+                        .matchedGeometryEffect(id: washID, in: selectionNamespace)
+                    }
                 }
+                .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: isSelected)
             }
             .contentShape(Rectangle())
         }

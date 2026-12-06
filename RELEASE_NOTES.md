@@ -1,3 +1,35 @@
+# Kissmark 2.3.31 (47)
+
+## 한국어
+
+읽기 모드에서 편집 모드로 바꾼 뒤 코드 블록에 입력되지 않던 문제를 고치고, 사이드바의 고정됨·최근 목록과 문서 등장 모션을 다듬었습니다.
+
+### 변경 사항
+
+- 읽기 모드에서 편집 모드로 바꾼 뒤 코드 블록에 글자가 입력되지 않던 문제를 고쳤습니다. 읽기 모드에서는 코드 블록이 다시 잠깁니다.
+- 고정을 해제해 최근으로 옮겨진 문서에 핀 모양이 남던 문제를 고쳤습니다. 고정됨 행에 핀이 보이지 않던 문제도 같은 원인이었습니다.
+- 사이드바의 고정됨과 최근 목록에서 순서가 바뀔 때 글자가 겹쳐 움직이거나, 글자는 사라지고 배경 상자만 남던 문제를 고쳤습니다. 행은 바로 제자리로 바뀌고, 선택 표시는 행 사이를 그대로 미끄러집니다.
+- 문서를 열 때 본문이 나타나는 모션에서 흐림 효과를 없애고 간격을 40ms에서 20ms로 줄였습니다. 6px 올라오는 움직임은 그대로이고, 움직임 줄이기를 켜면 투명도만 바뀌는 것도 그대로입니다.
+- 좁은 열에서 문서 정보 카드의 저장 상태가 제목 아래 줄로 내려오고, 값이 라벨 아래에 놓이도록 했습니다.
+
+### 설치와 지원 범위
+
+[설치 안내](INSTALL.md)를 따라 앱만 교체하세요. 문서, 설정, 검토 기록이나 에이전트 연결 설정을 초기화할 필요가 없습니다. 이 빌드는 ad-hoc 서명이고 공증(notarization)되지 않았습니다. Claude Desktop을 사용하면 앱에 포함된 새 `Contents/Resources/kissmark.mcpb`를 다시 설치하세요.
+
+## English
+
+This release fixes code blocks that took no input after switching from Read to Edit Mode, and polishes the sidebar's pinned and recent lists and the document arrival motion.
+
+- Fixed code blocks taking no input after switching from Read Mode to Edit Mode. Read Mode locks them again.
+- Fixed the pin glyph staying on a document that was unpinned into Recents. The missing pin on Pinned rows had the same cause.
+- Fixed row text overlapping while it moved, or vanishing and leaving only the background box, when the Pinned and Recents lists reorder. Rows now change in place and the selection highlight still glides between rows.
+- A newly opened document's body no longer blurs in, and its stagger is 20 ms instead of 40 ms. The 6 px rise is unchanged, and Reduce Motion still keeps only opacity.
+- In a narrow column the Document Info card puts the save state on its own line under the title and places each value under its label.
+
+Follow [INSTALL.md](INSTALL.md) to replace only the app. You do not need to reset documents, settings, review history or agent connection settings. This build is ad-hoc signed and not notarized. Reinstall the bundled `Contents/Resources/kissmark.mcpb` in Claude Desktop because Desktop keeps its own copied extension.
+
+---
+
 # Kissmark 2.3.30 (46)
 
 ## 한국어

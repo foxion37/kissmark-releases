@@ -6,6 +6,7 @@ import { $prose } from "@milkdown/kit/utils";
 import "@milkdown/crepe/theme/common/style.css";
 import "@milkdown/crepe/theme/frame.css";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
@@ -38,6 +39,15 @@ const CLICK_SLOP = 4;
 
 /** One token role → its `--km-syntax-*` ink in reader.css. */
 const ink = (role) => `var(--km-syntax-${role})`;
+
+/**
+ * Crepe gives each code block's CodeMirror the read-only state of the moment
+ * it is created and refreshes it only when ProseMirror updates that node, so
+ * `crepe.setReadonly` alone leaves existing blocks locked after Read → Edit.
+ * `syncCodeBlockReadOnly` sets this compartment on every mode change; it wins
+ * over Crepe's own setting (`Prec.highest`, first `readOnly` value).
+ */
+const codeBlockReadOnly = new Compartment();
 
 /**
  * Code block theme, replacing Crepe's default One Dark (which painted the
@@ -470,7 +480,12 @@ function createAPI() {
           // `null`, not omitted: Crepe deep-merges its defaults (One Dark) into
           // anything left undefined — and into any object passed here.
           theme: null,
-          extensions: [...codeBlockTheme, ...findCodeExtension(scheduleFindRefresh), ...changeCodeExtension(scheduleChangesRefresh)],
+          extensions: [
+            codeBlockReadOnly.of([]),
+            ...codeBlockTheme,
+            ...findCodeExtension(scheduleFindRefresh),
+            ...changeCodeExtension(scheduleChangesRefresh),
+          ],
           searchPlaceholder: uiText("언어 검색"),
           copyText: uiText("복사"),
           noResultText: uiText("결과 없음"),
@@ -655,10 +670,11 @@ function createAPI() {
       });
     });
 
+    // Before create: a code block's CodeMirror takes the read-only state it is created with.
+    crepe.setReadonly(mode === "read");
     await crepe.create();
     userEdited = false;
     postedDoc = null;
-    crepe.setReadonly(mode === "read");
     // A new Crepe has a new schema: the baseline is parsed again for it.
     baselineDoc = null;
     refreshChanges();
@@ -841,8 +857,22 @@ function createAPI() {
     }
     mode = normalized;
     if (view === "source" && source) source.setEditable(mode === "edit");
-    crepe?.setReadonly(mode === "read");
+    if (crepe) {
+      crepe.setReadonly(mode === "read");
+      syncCodeBlockReadOnly();
+    }
     applyModeClass();
+  }
+
+  /** Every code block CodeMirror Crepe has created so far follows `mode`. */
+  function syncCodeBlockReadOnly() {
+    const readOnly = mode === "read";
+    for (const element of document.querySelectorAll("#editor .milkdown-code-block .cm-editor")) {
+      const code = EditorView.findFromDOM(element);
+      if (code && code.state.readOnly !== readOnly) {
+        code.dispatch({ effects: codeBlockReadOnly.reconfigure(Prec.highest(EditorState.readOnly.of(readOnly))) });
+      }
+    }
   }
 
   /**

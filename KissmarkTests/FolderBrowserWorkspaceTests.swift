@@ -1186,6 +1186,7 @@ struct FolderBrowserWorkspaceTests {
             #expect(!other.isCurrentDocumentPinned)
             #expect(other.pinnedDocuments.isEmpty)
             #expect(other.recentDocuments.count == 1)
+            #expect(other.recentDocuments.first?.isPinned == false, "an unpinned Document must come back to 최근 without its pin")
             other.stop()
         }
     }
