@@ -1,0 +1,55 @@
+name: windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - "_editor-build/**"
+      - "Kissmark/Resources/**"
+      - "Kissmark/Assets.xcassets/Lucide/**"
+      - "Kissmark.xcodeproj/project.pbxproj"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+      - "_editor-build/**"
+      - "Kissmark/Resources/**"
+      - "Kissmark/Assets.xcassets/Lucide/**"
+      - "Kissmark.xcodeproj/project.pbxproj"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      # windows-latest defaults to core.autocrlf=true, which would make the stale-bundle diff and the fixtures CRLF.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            windows/src-tauri/target
+            ~/.cargo/registry
+          key: windows-${{ hashFiles('windows/src-tauri/Cargo.lock') }}
+      # Same steps as a local check.ps1 run; stops at the first failure.
+      - run: pwsh windows/scripts/check.ps1
+      - name: SHA-256
+        run: |
+          cd windows/src-tauri/target/release/bundle/nsis
+          Get-ChildItem -File *.exe | ForEach-Object { "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_).Hash.ToLower(), $_.Name } | Tee-Object SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kissmark-windows-installer
+          path: |
+            windows/src-tauri/target/release/bundle/nsis/*.exe
+            windows/src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
+          if-no-files-found: error

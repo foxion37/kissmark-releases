@@ -1,0 +1,5 @@
+{
+  "build": {
+    "beforeBuildCommand": "npm run sync && npm run build:ui -- --define:__KM_DEBUG__=true"
+  }
+}

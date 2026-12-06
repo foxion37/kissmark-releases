@@ -7,3 +7,5 @@ xcuserdata/
 *.xcuserstate
 _editor-build/node_modules/
 mcp/.build/
+windows/node_modules/
+windows/src-tauri/target/

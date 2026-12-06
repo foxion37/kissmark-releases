@@ -1,0 +1,49 @@
+// Pure pins / recents logic. Settings shape: `Settings` in src-tauri/src/settings.rs.
+// Every function returns new objects; inputs are never mutated.
+const MAX_RECENT = 30;
+const DEFAULT_RECENT = 8;
+
+// Matching key only; stored paths keep the caller's spelling.
+export function normalizePath(p) {
+  let s = p.normalize("NFC").replaceAll("/", "\\");
+  if (/^\\\\\?\\unc\\/i.test(s)) s = "\\\\" + s.slice(8);
+  else if (s.startsWith("\\\\?\\")) s = s.slice(4);
+  return s.toLowerCase();
+}
+
+const titleOf = (path) => path.normalize("NFC").split(/[\\/]/).pop().replace(/\.(md|markdown)$/i, "");
+
+export function togglePin(settings, path, now) {
+  const key = normalizePath(path);
+  const pinned = settings.pinned ?? [];
+  const rest = pinned.filter((r) => normalizePath(r.path) !== key);
+  return { ...settings, pinned: rest.length < pinned.length ? rest : [...pinned, { path, pinnedAt: now }] };
+}
+
+export function touchRecent(settings, path, now) {
+  const key = normalizePath(path);
+  const rest = (settings.recent ?? []).filter((r) => normalizePath(r.path) !== key);
+  return { ...settings, recent: [{ path, openedAt: now }, ...rest].slice(0, MAX_RECENT) };
+}
+
+// Newest first by `at`, unique normalized paths, not in `skip`, existing only.
+function rows(list, at, exists, skip = new Set()) {
+  const seen = new Set(skip);
+  const out = [];
+  for (const r of [...(list ?? [])].sort((a, b) => b[at] - a[at])) {
+    const key = normalizePath(r.path);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (exists(r.path)) out.push({ path: r.path, title: titleOf(r.path) });
+  }
+  return out;
+}
+
+export const pinnedRows = (settings, exists) => rows(settings.pinned, "pinnedAt", exists);
+
+export function recentRows(settings, exists) {
+  const n = settings.recentCount;
+  const count = Number.isFinite(n) ? Math.min(MAX_RECENT, Math.max(0, Math.trunc(n))) : DEFAULT_RECENT;
+  const pinned = new Set((settings.pinned ?? []).map((r) => normalizePath(r.path)));
+  return rows(settings.recent, "openedAt", exists, pinned).slice(0, count);
+}
