@@ -1,3 +1,42 @@
+# Kissmark 2.3.32 (48)
+
+## 한국어
+
+처음으로 Windows판을 Mac판과 같은 버전으로 함께 배포합니다. Mac 앱은 2.3.31과 기능이 같고 버전 번호만 올렸습니다.
+
+### 변경 사항
+
+- Windows용 설치 파일 `Kissmark-2.3.32-windows-x64-setup-<커밋>.exe`를 이 릴리스에 함께 올렸습니다. 관리자 권한 없이 현재 사용자에게만 설치되고, `.md` 파일 연결은 바꾸지 않습니다. 읽기와 편집, 코드 보기, 새 문서, 문서 정보, 문서 안 찾기, 문서 검색, 고정됨과 최근 문서를 쓸 수 있습니다.
+- 공개 저장소에 Windows판 소스(`windows/`)와 Windows 빌드 워크플로(`.github/workflows/windows.yml`)를 추가했습니다.
+- Mac 앱은 2.3.31과 같은 소스로 만들었고, 버전만 2.3.32 (48)로 바뀌었습니다.
+
+### Windows판 제한
+
+- 설치 파일에 서명하지 않았습니다. 처음 실행할 때 SmartScreen 경고가 나오고(**추가 정보** → **실행**), 스마트 앱 컨트롤이 켜진 PC에서는 설치가 차단됩니다.
+- 업데이트 확인 기능이 없습니다. 새 버전은 릴리스 페이지에서 직접 받아 이전 버전 위에 설치합니다.
+- WebView2 런타임이 없는 PC에서는 설치 중에 내려받으므로 인터넷 연결이 필요합니다.
+- UTF-8 Markdown만 엽니다. CP949나 EUC-KR 파일은 열 수 없습니다.
+- MCP 연결(에이전트 연결), 검토 카드와 코멘트, 변경 표시, 열어 본 문서(기록) 검색, 테마와 글꼴·글자 크기 설정, 텍스트 정리, 보관, 미러, 설정 창은 없고, 화면은 한국어로만 나옵니다.
+- 실제 실행 검증은 Windows 11 x64(빌드 26300, WebView2 158) 한 대에서만 했습니다. Windows 10, WebView2가 없는 PC, OneDrive 폴더 안의 문서, 다른 사용자 계정에서 본 설치 화면, 레이아웃 수정 뒤의 150% 배율, 스마트 앱 컨트롤이 켜진 PC에서의 차단은 확인하지 않았습니다.
+
+### 설치와 지원 범위
+
+Mac은 [설치 안내](INSTALL.md)를 따라 앱만 교체하세요. 문서, 설정, 검토 기록이나 에이전트 연결 설정을 초기화할 필요가 없습니다. Mac 빌드는 ad-hoc 서명이고 공증(notarization)되지 않았습니다. Claude Desktop을 사용하면 앱에 포함된 새 `Contents/Resources/kissmark.mcpb`를 다시 설치하세요. Windows는 설치 안내의 Windows 절을 따르고, 실행 전에 `SHA256SUMS`로 설치 파일의 체크섬을 확인하세요.
+
+## English
+
+This is the first release that ships a Windows build next to the Mac build, with the same version. The Mac app has the same features as 2.3.31; only its version changed.
+
+- Added the Windows installer `Kissmark-2.3.32-windows-x64-setup-<commit>.exe` to this release. It installs for the current user without administrator rights and does not change the `.md` association. It offers reading and editing, source view, new documents, document info, find in document, document search, and pinned and recent documents.
+- The public repository now carries the Windows sources (`windows/`) and the Windows build workflow (`.github/workflows/windows.yml`).
+- The Mac app is built from the same source as 2.3.31; only its version is now 2.3.32 (48).
+
+Windows limits: the installer is unsigned, so SmartScreen warns on first run (**More info** → **Run anyway**) and Smart App Control blocks it outright. There is no update check; download new versions from the release page and install them over the old one. On a PC without the WebView2 runtime the installer downloads it, which needs an internet connection. Only UTF-8 Markdown opens (not CP949 or EUC-KR). There is no MCP (agent) integration, review cards or comments, change display, Opened Documents (Memory) search, themes or font and text-size settings, text cleanup, archive, mirror or settings window, and the screens are Korean only. Runtime verification was done on one Windows 11 x64 PC (build 26300, WebView2 158) only; Windows 10, a PC without WebView2, documents inside a OneDrive folder, the installer screens seen from another user account, 150% scaling after the layout fix, and the Smart App Control block on a PC that has it on were not checked.
+
+On the Mac, follow [INSTALL.md](INSTALL.md) to replace only the app. You do not need to reset documents, settings, review history or agent connection settings. The Mac build is ad-hoc signed and not notarized. Reinstall the bundled `Contents/Resources/kissmark.mcpb` in Claude Desktop because Desktop keeps its own copied extension. On Windows, follow the Windows section of INSTALL.md and check the installer against `SHA256SUMS` before running it.
+
+---
+
 # Kissmark 2.3.31 (47)
 
 ## 한국어

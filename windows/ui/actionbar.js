@@ -1,0 +1,276 @@
+// Action bar: the 28 px outlined Lucide buttons in the Mac window toolbar's slot order for v1.
+// Tokens come from shell.css; nothing here knows a pixel value. Node can import this file:
+// `document` is only touched inside functions.
+
+/** A Lucide glyph as a CSS mask, so it takes currentColor. The SVGs are the ones sync-editor.mjs copies to dist/editor/. */
+export function icon(name, cls = "") {
+  const s = document.createElement("span");
+  s.className = `km-ico ${cls}`.trim();
+  s.dataset.glyph = name;
+  s.style.setProperty("--km-mask", `url("editor/${name}.svg")`);
+  s.setAttribute("aria-hidden", "true");
+  return s;
+}
+
+/** Reads the layout tokens (px numbers) from the computed style of `el`. */
+export function readTokens(el = document.documentElement) {
+  const cs = getComputedStyle(el);
+  const n = (v) => parseFloat(cs.getPropertyValue(v));
+  return {
+    btn: n("--km-toolbar-btn"), gap: n("--km-toolbar-gap"), trailing: n("--km-toolbar-trailing"),
+    titleMin: n("--km-toolbar-title-min"), titleCompact: n("--km-toolbar-title-compact-min"),
+    inset: n("--km-sidebar-inset"), iconLabelGap: n("--km-icon-label-gap"),
+    dividerWidth: n("--km-sidebar-divider-w"), dividerInset: n("--km-sidebar-divider-inset"),
+    autoCollapse: n("--km-auto-collapse-w"),
+    sidebarMin: n("--km-sidebar-min"), sidebarIdeal: n("--km-sidebar-ideal"), sidebarMax: n("--km-sidebar-max"),
+  };
+}
+
+/** Port of KissmarkMetrics.macHeaderWidth: content width of the bar. `sidebarWidth` null = sidebar hidden. */
+export function headerWidth(t, sidebarWidth, titleMin, buttons) {
+  const leading = sidebarWidth == null
+    ? 2 * t.inset + 2 * t.btn + t.iconLabelGap
+    : sidebarWidth + t.dividerWidth + t.dividerInset;
+  return leading + titleMin + 2 * t.gap + buttons * t.btn + (buttons - 1) * t.gap + t.trailing;
+}
+
+/** v1 keeps four primary actions in the wide bar (the Mac keeps six), plus the `>` button. */
+export const PRIMARY_COUNT = 4;
+
+/** Port of KissmarkSidebarPresentation: the width auto-collapse is temporary and never overrides what the user chose. */
+export class SidebarPresentation {
+  userWantsVisible = true; tempCollapsed = false;
+  constructor(autoCollapse) { this.autoCollapse = autoCollapse; }
+  get isVisible() { return this.userWantsVisible && !this.tempCollapsed; }
+  update(width) { if (width > 0) this.tempCollapsed = this.userWantsVisible && width < this.autoCollapse; }
+  toggle() { this.userWantsVisible = !this.isVisible; this.tempCollapsed = false; }
+}
+
+/** The wide bar needs the window at least `macHeaderWideWidth` wide; `sidebarShown` is the sidebar's actual visibility. */
+export function chooseLayout(t, { windowWidth, sidebarShown, sidebarWidth, primary = PRIMARY_COUNT }) {
+  const wide = windowWidth >= headerWidth(t, sidebarShown ? sidebarWidth : null, t.titleMin, primary + 1);
+  return { sidebar: sidebarShown, wide };
+}
+
+// Slot order of the Mac window toolbar minus what is out of v1. `bar` = sits in the wide bar.
+export const SLOTS = [
+  { id: "new", glyph: "plus", bar: true },
+  { id: "source", glyph: "code", bar: false },
+  { id: "find", glyph: "search", bar: true },
+  { id: "mode", glyph: "pencil", bar: true },
+  { id: "pin", glyph: "pin", bar: true },
+  { id: "close", glyph: "x", bar: false },
+];
+
+/** A Document above this many UTF-8 bytes opens in 코드 보기 and stays there. The Mac holds the same value (`DocumentSession.sourceOnlyByteLimit`). */
+export const SOURCE_ONLY_BYTES = 2 * 1024 * 1024;
+export const SOURCE_ONLY_HINT = "큰 문서는 코드 보기로만 열 수 있습니다";
+export const isSourceOnly = (text) => new TextEncoder().encode(text).length > SOURCE_ONLY_BYTES;
+
+/**
+ * Shows `text` in the title field. A focused field keeps what the user is typing while the same Document stays open
+ * (a refresh, a rename, a Draft saved under another name); when a different Document is shown (`doc` changed), it is
+ * overwritten even if focused, so the blur that follows does not rename the new Document with the old field text.
+ * @param {{ value: string, dataset: Record<string, string> }} field
+ * @param {string} text
+ * @param {boolean} focused
+ * @param {number|string} doc  identity of the shown Document, changed by the shell when another one replaces it
+ */
+export function syncTitleField(field, text, focused, doc) {
+  const changed = String(doc) !== (field.dataset.doc ?? "");
+  field.dataset.doc = String(doc);
+  field.dataset.value = text;
+  if (!focused || changed) field.value = text;
+}
+
+/** Labels, glyph, toggle state and availability of each slot for `s`. Pure. */
+export function describeSlots(s) {
+  const editing = s.mode === "edit";
+  return {
+    new: { title: "새 문서", glyph: "plus", disabled: !s.hasFolder },
+    // A source-only Document keeps the toggle on and disabled; the hint says why.
+    source: { title: s.sourceOnly ? SOURCE_ONLY_HINT : s.viewMode === "source" ? "렌더 보기" : "코드 보기", glyph: "code", on: s.viewMode === "source", disabled: !s.hasDocument || !!s.sourceOnly },
+    // 문서 내 검색 needs a Document; `on` while the find bar is open. Pin needs a saved Document that exists.
+    find: { title: "문서 내 검색", glyph: "search", on: !!s.findShown, disabled: !s.hasDocument },
+    mode: { title: editing ? "저장" : "수정", glyph: editing ? "save" : "pencil", on: editing, disabled: !s.hasDocument },
+    pin: { title: s.pinned ? "고정 해제" : "문서 고정", glyph: "pin", on: !!s.pinned, disabled: !s.canPin },
+    close: { title: "닫기", glyph: "x", disabled: !s.hasDocument },
+  };
+}
+
+/**
+ * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string), new, source, find, mode, pin, close }} handlers
+ * @returns {{ el: HTMLElement, update(state): void, applyLayout({sidebar: boolean, wide: boolean, sidebarWidth: number}): void, focusTitle(): void }}
+ */
+export function buildActionBar(handlers) {
+  const el = document.createElement("header");
+  el.id = "bar";
+  const mk = (tag, cls, parent) => { const e = document.createElement(tag); e.className = cls; parent?.append(e); return e; };
+  const button = (label, glyph, onClick, cls = "km-btn") => {
+    const b = mk("button", cls);
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.dataset.hint = label;
+    b.append(icon(glyph));
+    b.addEventListener("click", onClick);
+    return b;
+  };
+
+  const lane = mk("div", "km-lane", el);
+  const sidebarBtn = button("사이드바 숨기기", "panel-left", () => handlers.toggleSidebar());
+  const searchBtn = button("문서 검색", "file-search", () => handlers.toggleSearch());
+  searchBtn.setAttribute("aria-pressed", "false");
+  const folderCtl = mk("button", "km-folder-ctl", lane);
+  folderCtl.type = "button";
+  folderCtl.addEventListener("click", () => handlers.chooseFolder());
+  const folderName = document.createElement("span");
+  folderName.className = "km-name";
+  folderCtl.append(icon("folder", "lead"), folderName, icon("chevrons-up-down", "switch"));
+  lane.prepend(sidebarBtn, searchBtn);
+
+  const main = mk("div", "km-main-bar", el);
+  const title = mk("input", "km-title", main);
+  title.type = "text";
+  title.placeholder = "문서 없음";
+  title.setAttribute("aria-label", "파일 이름");
+  title.spellcheck = false;
+  title.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); title.blur(); }
+    else if (e.key === "Escape") { title.value = title.dataset.value ?? ""; title.blur(); }
+  });
+  title.addEventListener("blur", () => {
+    if (title.value !== (title.dataset.value ?? "")) handlers.rename(title.value);
+  });
+
+  const cluster = mk("div", "km-cluster", main);
+  const buttons = {};
+  for (const slot of SLOTS) {
+    buttons[slot.id] = button(slot.id, slot.glyph, () => handlers[slot.id]());
+    cluster.append(buttons[slot.id]);
+  }
+  const more = button("더보기", "chevron-right", () => togglePopover(), "km-btn more");
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  cluster.append(more);
+
+  let slots = describeSlots({ hasFolder: false, hasDocument: false, mode: "read", viewMode: "render" });
+  let wide = true;
+  let pop = null;
+  let popSig = "";
+
+  // What the open popover shows; a refresh that leaves it unchanged keeps it open.
+  const shown = () => SLOTS.filter((x) => !wide || !x.bar).map((x) => slots[x.id]);
+  function closePopover() {
+    pop?.remove(); pop = null;
+    more.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onOutside, true);
+    document.removeEventListener("keydown", onPopKey, true);
+    window.removeEventListener("blur", closePopover);
+  }
+  const onOutside = (e) => { if (pop && !pop.contains(e.target) && !more.contains(e.target)) closePopover(); };
+  const onPopKey = (e) => { if (e.key === "Escape") { closePopover(); more.focus(); } };
+
+  function togglePopover() {
+    if (pop) { closePopover(); return; }
+    pop = mk("div", "", document.body);
+    pop.id = "pop";
+    pop.setAttribute("role", "menu");
+    // Wide: only what the bar does not hold. Narrow: every action, in slot order.
+    for (const slot of SLOTS.filter((x) => !wide || !x.bar)) {
+      const d = slots[slot.id];
+      const row = mk("button", "km-pop-row", pop);
+      row.type = "button";
+      row.disabled = !!d.disabled;
+      row.setAttribute("role", "menuitem");
+      const name = document.createElement("span");
+      name.className = "km-name";
+      name.textContent = d.title;
+      row.append(icon(d.glyph), name);
+      if (d.on) row.append(icon("check"));
+      row.addEventListener("click", () => { closePopover(); handlers[slot.id](); });
+    }
+    const r = more.getBoundingClientRect();
+    pop.style.top = `${r.bottom + 4}px`;
+    pop.style.right = `${document.documentElement.clientWidth - r.right}px`;
+    more.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", onOutside, true);
+    document.addEventListener("keydown", onPopKey, true);
+    window.addEventListener("blur", closePopover); // the editor iframe taking focus blurs the shell window
+    popSig = JSON.stringify(shown());
+    pop.querySelector("button:not(:disabled)")?.focus();
+  }
+
+  attachHints(el);
+
+  return {
+    el,
+    update(s) {
+      slots = describeSlots(s);
+      for (const slot of SLOTS) {
+        const d = slots[slot.id], b = buttons[slot.id];
+        b.disabled = !!d.disabled;
+        b.classList.toggle("active", !!d.on);
+        b.setAttribute("aria-label", d.title);
+        b.dataset.hint = d.title;
+        b.replaceChildren(icon(d.glyph));
+        if (d.on !== undefined) b.setAttribute("aria-pressed", String(!!d.on));
+      }
+      folderName.textContent = s.folderName ?? "폴더 선택";
+      folderCtl.setAttribute("aria-label", s.folderName ? `폴더 ${s.folderName}, 다른 폴더 열기` : "폴더 선택");
+      const label = s.sidebarShown ? "사이드바 숨기기" : "사이드바 보기";
+      sidebarBtn.setAttribute("aria-label", label);
+      sidebarBtn.setAttribute("aria-pressed", String(!!s.sidebarShown));
+      sidebarBtn.dataset.hint = label;
+      searchBtn.disabled = !s.hasFolder; // the Folder is the search scope
+      searchBtn.classList.toggle("active", !!s.searchShown);
+      searchBtn.setAttribute("aria-pressed", String(!!s.searchShown));
+      title.disabled = !s.hasDocument;
+      title.readOnly = s.mode !== "edit"; // the Mac's isEditable: mode == .edit
+      syncTitleField(title, s.title ?? "", document.activeElement === title, s.doc ?? "");
+      if (pop && JSON.stringify(shown()) !== popSig) closePopover();
+    },
+    applyLayout(l) {
+      if (pop && l.wide !== wide) closePopover();
+      wide = l.wide;
+      el.classList.toggle("sidebar-hidden", !l.sidebar);
+      lane.classList.toggle("sidebar-hidden", !l.sidebar);
+      folderCtl.hidden = !l.sidebar; // the lane shrinks to the two toggles alone
+      el.classList.toggle("compact", !l.wide);
+      if (l.sidebar) lane.style.setProperty("--km-lane-w", `${l.sidebarWidth}px`);
+      for (const slot of SLOTS) buttons[slot.id].hidden = !(l.wide && slot.bar);
+    },
+    focusTitle() { title.focus(); title.select(); },
+  };
+}
+
+/** macOS-style hover hint: shown after hoverHintDelay (0.1 s), at once when the last one closed under 0.6 s ago. */
+function attachHints(root) {
+  const hint = document.createElement("div");
+  hint.id = "hint";
+  hint.setAttribute("aria-hidden", "true");
+  document.body.append(hint);
+  let timer = null, closedAt = 0;
+  const hide = () => {
+    clearTimeout(timer);
+    if (hint.classList.contains("show")) closedAt = performance.now();
+    hint.classList.remove("show");
+  };
+  root.addEventListener("pointerover", (e) => {
+    const t = e.target instanceof Element ? e.target.closest("[data-hint]") : null;
+    if (!t) return;
+    const show = () => {
+      hint.textContent = t.dataset.hint;
+      const r = t.getBoundingClientRect();
+      const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--km-hint-gap"));
+      hint.style.top = `${r.bottom + gap}px`;
+      hint.style.left = "0px";
+      const w = hint.offsetWidth;
+      hint.style.left = `${Math.max(4, Math.min(r.left + r.width / 2 - w / 2, document.documentElement.clientWidth - w - 4))}px`;
+      hint.classList.add("show");
+    };
+    clearTimeout(timer);
+    timer = setTimeout(show, performance.now() - closedAt < 600 ? 0 : 100);
+  });
+  root.addEventListener("pointerout", (e) => { if (e.target instanceof Element && e.target.closest("[data-hint]")) hide(); });
+  root.addEventListener("pointerdown", hide);
+}

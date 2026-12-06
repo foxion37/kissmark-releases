@@ -1,0 +1,354 @@
+/* Shell tokens and layout. The token block carries KissmarkMetrics values by role;
+   tokens.test.mjs fails when one drifts. JS reads values from here, never from its own literals.
+   No url() in this file: esbuild would try to resolve it. Icons are masks set from JS (actionbar.js icon()). */
+:root {
+  /* layout, KissmarkMetrics.swift */
+  --km-win-min-w: 430px;       --km-win-min-h: 600px;
+  --km-sidebar-min: 220px;     --km-sidebar-ideal: 260px;   --km-sidebar-max: 360px;
+  --km-sidebar-inset: 12px;    --km-sidebar-section-gap: 8px;
+  --km-sidebar-divider-w: 1px; --km-sidebar-divider-hit: 8px; --km-sidebar-divider-highlight: 2px;
+  --km-sidebar-divider-inset: 24px;  --km-sidebar-header-h: 44px;
+  --km-header-content-gap: 12px;
+  --km-auto-collapse-w: 580px; /* sidebarAutoCollapseWidth */
+  /* action bar */
+  --km-toolbar-btn: 28px;      --km-toolbar-gap: 12px;      --km-toolbar-trailing: 12px;
+  --km-toolbar-icon: 15px;
+  --km-toolbar-title-min: 180px;  --km-toolbar-title-compact-min: 120px;
+  --km-toolbar-overflow-min: 180px;
+  --km-icon-outline: 1px;      --km-icon-outline-opacity: .35;  --km-icon-hover-outline-opacity: .7;
+  --km-icon-hover-opacity: .16;  --km-pressed-scale: .92;  --km-pressed-wide-scale: .98;
+  /* per-glyph optical scales (KissmarkMetrics toolbar*OpticalScale) */
+  --km-optical-plus: 1.1;  --km-optical-archive: .9;  --km-optical-x: 1.1;  --km-optical-mode: .9;
+  --km-optical-pin: .95;   --km-optical-settings: .9; --km-optical-copy: .9; --km-optical-folder: .9;
+  --km-optical-panel: .95; --km-optical-chevron: 1.1;
+  /* tree */
+  --km-tree-row-h: 28px;       --km-tree-inline: 4px;       --km-tree-indent: 16px;
+  --km-disclosure-slot: 16px;  --km-disclosure-glyph: 12px; --km-tree-icon: 16px;
+  --km-disclosure-icon-gap: 4px;
+  --km-icon-label-gap: 8px;    --km-tree-radius: 6px;
+  --km-tree-hover-opacity: .055;  --km-tree-selected-opacity: .18;
+  /* folder control, hover hint */
+  --km-folder-ctl-h: 28px;     --km-folder-ctl-inline: 12px;  --km-folder-ctl-radius: 8px;
+  --km-folder-ctl-icon: 16px;  --km-folder-ctl-switch-icon: 14px;
+  --km-hint-gap: 4px;          --km-hint-inline: 8px;  --km-hint-block: 4px;  --km-hint-radius: 6px;
+  /* empty state */
+  --km-empty-icon: 32px;       --km-empty-max-text: 360px;
+  --km-empty-icon-title-gap: 12px;  --km-empty-title-body-gap: 8px;  --km-empty-body-action-gap: 20px;
+  /* document column */
+  --km-doc-pad: 32px;          --km-doc-measure: 720px;
+  /* 문서 검색 sheet: KissmarkMetrics.settingsMinimumSize and settingsSheetInset */
+  --km-sheet-w: 560px;         --km-sheet-h: 440px;         --km-sheet-inset: 20px;
+  /* motion, KissmarkMotion (seconds) */
+  --km-dur-quick: .16s;  --km-dur-standard: .24s;  --km-dur-spatial: .38s;
+  --km-ease-out: cubic-bezier(.23, 1, .32, 1);
+  /* shell-only (no KissmarkMetrics counterpart): chrome type and the disabled dim */
+  --km-chrome-font: "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", sans-serif;
+  --km-chrome-size: 13px;  --km-title-size: 15px;  --km-caption-size: 12px;
+  --km-disabled-opacity: .4;
+  /* set by main.js */
+  --km-sidebar-w: 260px;
+}
+/* Color tokens, light then dark; same names reader.css reads */
+:root { --km-bg:#FCFCFB; --km-bg-elevated:#F2F0E5; --km-text:#100F0F; --km-muted:#6F6E69;
+        --km-border:#DAD8CE; --km-accent:#205EA6; --km-danger:#AF3029; --km-success:#66800B; }
+@media (prefers-color-scheme: dark) {
+  :root { --km-bg:#100F0F; --km-bg-elevated:#1C1B1A; --km-text:#CECDC3; --km-muted:#878580;
+          --km-border:#343331; --km-accent:#4385BE; --km-danger:#D14D41; --km-success:#879A39; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --km-dur-quick: .12s; --km-dur-standard: .12s; --km-dur-spatial: .12s; }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--km-bg); color: var(--km-text); overflow: hidden;
+  font: var(--km-chrome-size) / 1.4 var(--km-chrome-font);
+  -webkit-font-smoothing: antialiased; user-select: none;
+}
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: default; }
+:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 2px; }
+:focus:not(:focus-visible) { outline: none; }
+.km-row:focus-visible, .km-pop-row:focus-visible { outline-offset: -2px; }
+
+#app { display: grid; grid-template-rows: var(--km-sidebar-header-h) auto minmax(0, 1fr); height: 100%; }
+/* Rows are named so the hidden find bar (an empty `auto` row) never moves the body up. */
+#bar { grid-row: 1; }
+#findbar { grid-row: 2; }
+#body { grid-row: 3; }
+
+/* ---- glyphs: Lucide SVGs as masks, so they take currentColor ---- */
+.km-ico {
+  display: inline-block; flex: none; background: currentColor;
+  width: var(--km-i, var(--km-toolbar-icon)); height: var(--km-i, var(--km-toolbar-icon));
+  -webkit-mask: var(--km-mask) center / contain no-repeat; mask: var(--km-mask) center / contain no-repeat;
+  transform: scale(var(--km-optical, 1));
+}
+.km-ico[data-glyph="plus"] { --km-optical: var(--km-optical-plus); }
+.km-ico[data-glyph="x"] { --km-optical: var(--km-optical-x); }
+.km-ico[data-glyph="pencil"], .km-ico[data-glyph="save"] { --km-optical: var(--km-optical-mode); }
+.km-ico[data-glyph="pin"] { --km-optical: var(--km-optical-pin); }
+.km-ico[data-glyph="panel-left"] { --km-optical: var(--km-optical-panel); }
+.km-ico[data-glyph="chevron-right"] { --km-optical: var(--km-optical-chevron); }
+.km-ico[data-glyph="folder"], .km-ico[data-glyph="folder-open"] { --km-optical: var(--km-optical-folder); }
+
+/* ---- action bar ---- */
+#bar {
+  display: flex; align-items: center; min-width: 0; overflow: hidden;
+  border-top: 1px solid var(--km-border); background: var(--km-bg);
+}
+.km-lane {
+  display: flex; align-items: center; gap: var(--km-icon-label-gap); flex: none;
+  padding-inline: var(--km-sidebar-inset);
+  width: var(--km-lane-w, auto);
+}
+.km-lane.sidebar-hidden { width: auto; }
+.km-main-bar {
+  display: flex; align-items: center; gap: var(--km-toolbar-gap); flex: 1 1 0; min-width: 0;
+  padding-right: var(--km-toolbar-trailing);
+}
+#bar:not(.sidebar-hidden) .km-main-bar {
+  padding-left: calc(var(--km-sidebar-divider-w) + var(--km-sidebar-divider-inset));
+}
+.km-title {
+  flex: 1 1 var(--km-toolbar-title-min); min-width: var(--km-toolbar-title-min);
+  height: var(--km-toolbar-btn); padding: 0 4px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; font-size: var(--km-title-size); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; user-select: text;
+}
+#bar.compact .km-title { min-width: var(--km-toolbar-title-compact-min); flex-basis: var(--km-toolbar-title-compact-min); }
+.km-title::placeholder { color: var(--km-muted); opacity: 1; }
+.km-title:disabled { color: var(--km-muted); opacity: 1; }
+.km-title:not(:disabled):not(:read-only):hover { border-color: color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent); }
+.km-cluster { display: flex; align-items: center; gap: var(--km-toolbar-gap); flex: none; }
+
+.km-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: var(--km-toolbar-btn); height: var(--km-toolbar-btn); border-radius: 50%;
+  color: var(--km-text); background: var(--km-bg-elevated); /* flat fill, no glass */
+  border: var(--km-icon-outline) solid color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent);
+  transition: transform var(--km-dur-quick) var(--km-ease-out), border-color var(--km-dur-quick) var(--km-ease-out);
+}
+.km-btn[hidden] { display: none; }
+.km-btn::before, .km-folder-ctl::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--km-text);
+  opacity: 0; transition: opacity var(--km-dur-quick) var(--km-ease-out); pointer-events: none;
+}
+.km-btn:not(:disabled):hover::before, .km-folder-ctl:not(:disabled):hover::before { opacity: var(--km-icon-hover-opacity); }
+.km-btn:not(:disabled):hover, .km-folder-ctl:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--km-muted) calc(var(--km-icon-hover-outline-opacity) * 100%), transparent);
+}
+.km-btn:not(:disabled):active { transform: scale(var(--km-pressed-scale)); }
+.km-btn.active { color: var(--km-accent); border-color: var(--km-accent); }
+.km-btn:disabled, .km-folder-ctl:disabled { opacity: var(--km-disabled-opacity); }
+.km-btn .km-ico { transition: transform var(--km-dur-standard) var(--km-ease-out); }
+.km-btn.more[aria-expanded="true"] .km-ico { transform: rotate(90deg) scale(var(--km-optical, 1)); }
+
+.km-folder-ctl[hidden] { display: none; }
+.km-folder-ctl {
+  position: relative; display: flex; align-items: center; gap: var(--km-icon-label-gap);
+  flex: 1 1 0; min-width: 0; height: var(--km-folder-ctl-h); padding-inline: var(--km-folder-ctl-inline);
+  border-radius: var(--km-folder-ctl-radius); background: var(--km-bg-elevated); text-align: left;
+  border: var(--km-icon-outline) solid color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent);
+  transition: transform var(--km-dur-quick) var(--km-ease-out), border-color var(--km-dur-quick) var(--km-ease-out);
+}
+.km-folder-ctl:not(:disabled):active { transform: scale(var(--km-pressed-wide-scale)); }
+.km-folder-ctl .km-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.km-folder-ctl .km-ico.lead { --km-i: var(--km-folder-ctl-icon); }
+.km-folder-ctl .km-ico.switch { --km-i: var(--km-folder-ctl-switch-icon); color: var(--km-muted); }
+
+/* ---- hover hint and overflow popover ---- */
+#hint {
+  position: fixed; z-index: 30; pointer-events: none; opacity: 0; white-space: nowrap;
+  padding: var(--km-hint-block) var(--km-hint-inline); border-radius: var(--km-hint-radius);
+  background: var(--km-bg-elevated); border: 1px solid var(--km-border); font-size: var(--km-caption-size);
+  transition: opacity var(--km-dur-quick) var(--km-ease-out);
+}
+#hint.show { opacity: 1; }
+#pop {
+  position: fixed; z-index: 20; min-width: var(--km-toolbar-overflow-min); padding: 4px;
+  border-radius: calc(var(--km-tree-radius) + 4px); background: var(--km-bg-elevated); border: 1px solid var(--km-border);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--km-text) 14%, transparent);
+  transform-origin: top right; animation: km-pop var(--km-dur-standard) var(--km-ease-out);
+}
+@keyframes km-pop { from { opacity: 0; transform: scale(.96); } }
+.km-pop-row {
+  display: flex; align-items: center; gap: var(--km-icon-label-gap); width: 100%;
+  height: var(--km-tree-row-h); padding-inline: 8px; border-radius: var(--km-tree-radius); text-align: left;
+}
+.km-pop-row .km-name { flex: 1 1 auto; white-space: nowrap; }
+.km-pop-row:not(:disabled):hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), transparent); }
+.km-pop-row:disabled { opacity: var(--km-disabled-opacity); }
+.km-pop-row .km-ico { --km-i: var(--km-toolbar-icon); }
+
+/* ---- sidebar and tree ---- */
+#body { display: grid; grid-template-columns: var(--km-sidebar-w) var(--km-sidebar-divider-w) minmax(0, 1fr); min-height: 0; transition: grid-template-columns var(--km-dur-spatial) var(--km-ease-out); }
+#body.km-resizing { transition: none; }
+#body.sidebar-hidden { grid-template-columns: 0 0 minmax(0, 1fr); }
+#sidebar { min-width: 0; overflow-x: hidden; overflow-y: auto; padding-top: var(--km-header-content-gap); }
+#body.sidebar-hidden #sidebar { visibility: hidden; }
+#sections { padding: 0 var(--km-sidebar-inset); }
+#sections[hidden] { display: none; }
+#tree { padding: 0 var(--km-sidebar-inset) var(--km-sidebar-inset); }
+#divider { position: relative; background: var(--km-border); }
+#body.sidebar-hidden #divider { visibility: hidden; }
+#divider::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--km-sidebar-divider-hit) / -2 + var(--km-sidebar-divider-w) / 2);
+  width: var(--km-sidebar-divider-hit); cursor: col-resize; z-index: 5;
+}
+#divider:hover::after, #divider.drag::after {
+  background: linear-gradient(to right, transparent calc(50% - var(--km-sidebar-divider-highlight) / 2), var(--km-accent) 0, var(--km-accent) calc(50% + var(--km-sidebar-divider-highlight) / 2), transparent 0);
+}
+.km-row {
+  display: flex; align-items: center; height: var(--km-tree-row-h); border-radius: var(--km-tree-radius);
+  padding-left: calc(var(--km-tree-inline) + var(--depth, 0) * var(--km-tree-indent)); padding-right: var(--km-tree-inline);
+  white-space: nowrap; cursor: default;
+}
+.km-row:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-tree-hover-opacity) * 100%), transparent); }
+.km-row[aria-selected="true"] { background: color-mix(in srgb, var(--km-accent) calc(var(--km-tree-selected-opacity) * 100%), transparent); }
+.km-row .km-disc { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--km-disclosure-slot); height: var(--km-disclosure-slot); margin-right: var(--km-disclosure-icon-gap); color: var(--km-muted); }
+.km-row .km-disc .km-ico { --km-i: var(--km-disclosure-glyph); transition: transform var(--km-dur-standard) var(--km-ease-out); }
+.km-row[aria-expanded="true"] .km-disc .km-ico { transform: rotate(90deg); }
+.km-row > .km-ico { --km-i: var(--km-tree-icon); margin-right: var(--km-icon-label-gap); }
+.km-row .km-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.km-row.error { color: var(--km-danger); font-size: var(--km-caption-size); }
+.km-rule { height: var(--km-sidebar-divider-w); margin: var(--km-sidebar-section-gap) 0; background: var(--km-border); }
+.km-row.km-section { color: var(--km-muted); font-size: var(--km-caption-size); }
+
+/* ---- document area ---- */
+#main { position: relative; min-width: 0; min-height: 0; background: var(--km-bg); }
+#doc {
+  position: absolute; inset: var(--km-header-content-gap) 0 0 0; width: 100%; height: calc(100% - var(--km-header-content-gap));
+  border: 0; opacity: 0; transition: opacity var(--km-dur-quick) var(--km-ease-out);
+}
+#doc.gone { display: none; }
+#empty, #doc-error {
+  position: absolute; inset: var(--km-header-content-gap) 0 0 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center; padding: var(--km-doc-pad);
+}
+#empty[hidden], #doc-error[hidden] { display: none; }
+#empty-icon .km-ico { --km-i: var(--km-empty-icon); color: var(--km-muted); }
+#empty h2 { margin: var(--km-empty-icon-title-gap) 0 0; font-size: var(--km-title-size); font-weight: 600; max-width: var(--km-empty-max-text); }
+#empty p { margin: var(--km-empty-title-body-gap) 0 0; max-width: var(--km-empty-max-text); color: var(--km-muted); }
+#empty .km-action { margin-top: var(--km-empty-body-action-gap); }
+.km-action {
+  display: inline-flex; align-items: center; gap: var(--km-icon-label-gap); height: var(--km-toolbar-btn); padding-inline: var(--km-folder-ctl-inline);
+  border-radius: var(--km-tree-radius); background: var(--km-bg-elevated); border: 1px solid var(--km-border);
+}
+.km-action:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), var(--km-bg-elevated)); }
+.km-action .km-ico { --km-i: var(--km-tree-icon); }
+#doc-error { color: var(--km-danger); }
+#notice {
+  position: absolute; z-index: 10; top: var(--km-header-content-gap); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: var(--km-toolbar-gap); max-width: min(100% - 2 * var(--km-sidebar-inset), var(--km-empty-max-text));
+  padding: 8px var(--km-sidebar-inset); border-radius: var(--km-folder-ctl-radius);
+  background: var(--km-bg-elevated); border: 1px solid var(--km-danger);
+}
+#notice[hidden] { display: none; }
+#notice button { flex: none; padding: 2px 8px; border-radius: var(--km-tree-radius); }
+#notice button:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), transparent); }
+
+/* ---- 문서 내 검색 bar: below the action bar, elevated fill, bottom divider ---- */
+#findbar {
+  display: flex; flex-direction: column; gap: var(--km-icon-label-gap); min-width: 0;
+  padding: var(--km-icon-label-gap) var(--km-sidebar-inset);
+  background: var(--km-bg-elevated); border-top: 1px solid var(--km-border); border-bottom: 1px solid var(--km-border);
+}
+#findbar[hidden] { display: none; }
+.km-find-heading { margin: 0; font-size: var(--km-title-size); font-weight: 600; }
+.km-find-row { display: flex; align-items: center; gap: var(--km-icon-label-gap); min-width: 0; }
+.km-find-query, .km-sheet-query {
+  flex: 1 1 0; min-width: 0; height: var(--km-toolbar-btn); padding: 0 var(--km-hint-inline);
+  border-radius: var(--km-tree-radius); border: 1px solid var(--km-border); background: var(--km-bg); user-select: text;
+}
+/* The sheet stacks its children in a column, where the row's `flex: 1 1 0` made the one-line field share the
+   height with the results list (about 270 px tall). */
+.km-sheet-query { flex: none; }
+.km-find-query:focus, .km-sheet-query:focus { border-color: var(--km-accent); }
+.km-find-status {
+  flex: none; min-width: 5ch; text-align: right; white-space: nowrap;
+  color: var(--km-muted); font-size: var(--km-caption-size); font-variant-numeric: tabular-nums;
+}
+.km-find-status.error { color: var(--km-danger); }
+.km-find-spacer { flex: 1 1 0; }
+.km-chip {
+  height: var(--km-toolbar-btn); padding-inline: var(--km-hint-inline); border-radius: var(--km-tree-radius);
+  background: var(--km-bg); border: 1px solid var(--km-border); font-size: var(--km-caption-size);
+}
+.km-chip:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), var(--km-bg)); }
+.km-chip.on { color: var(--km-accent); border-color: var(--km-accent); }
+.km-action:disabled { opacity: var(--km-disabled-opacity); }
+
+/* ---- sidebar 문서 검색 field: a capsule like FolderControl, revealed beside the sidebar toggle's magnifier ---- */
+#sfield { padding: var(--km-sidebar-section-gap) var(--km-sidebar-inset); }
+#sfield[hidden] { display: none; }
+.km-sfield {
+  display: flex; align-items: center; height: var(--km-folder-ctl-h); padding-left: var(--km-folder-ctl-inline);
+  border-radius: var(--km-folder-ctl-radius); background: var(--km-bg-elevated);
+  border: var(--km-icon-outline) solid color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent);
+}
+.km-sfield:focus-within { border-color: var(--km-accent); }
+.km-sfield input { flex: 1 1 0; min-width: 0; height: 100%; border: 0; background: transparent; outline: none; user-select: text; }
+.km-sfield input::placeholder { color: var(--km-muted); opacity: 1; }
+.km-sfield button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: var(--km-folder-ctl-h); height: 100%; color: var(--km-muted);
+}
+.km-sfield button:hover { color: var(--km-text); }
+.km-sfield button .km-ico { --km-i: var(--km-folder-ctl-icon); }
+
+/* ---- 문서 검색 sheet: modal over the shell ---- */
+#search-sheet, #dialog {
+  position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--km-text) 18%, transparent);
+}
+#search-sheet[hidden], #dialog[hidden] { display: none; }
+.km-sheet {
+  display: flex; flex-direction: column; gap: var(--km-sidebar-section-gap);
+  width: min(var(--km-sheet-w), 100% - 2 * var(--km-sidebar-inset));
+  height: calc(100% - 2 * var(--km-doc-pad)); max-height: calc(var(--km-sheet-h) * 1.5);
+  padding: var(--km-sheet-inset); background: var(--km-bg); border: 1px solid var(--km-border);
+  border-radius: calc(var(--km-tree-radius) + 4px);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--km-text) 14%, transparent);
+}
+.km-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--km-icon-label-gap); }
+.km-sheet-head h2 { margin: 0; font-size: var(--km-title-size); font-weight: 600; }
+.km-sheet-status { flex: none; color: var(--km-muted); font-size: var(--km-caption-size); }
+.km-sheet-status[data-kind="failed"], .km-sheet-status[data-kind="partial"] { color: var(--km-text); }
+.km-sheet-results { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+
+/* ---- confirmation dialog (Draft replace, failed write at close, recovery offer): same modal idiom ---- */
+.km-dialog {
+  display: flex; flex-direction: column; gap: var(--km-sidebar-section-gap);
+  width: min(var(--km-empty-max-text), 100% - 2 * var(--km-sidebar-inset));
+  padding: var(--km-sheet-inset); background: var(--km-bg); border: 1px solid var(--km-border);
+  border-radius: calc(var(--km-tree-radius) + 4px);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--km-text) 14%, transparent);
+}
+.km-dialog h2 { margin: 0; font-size: var(--km-title-size); font-weight: 600; }
+.km-dialog p { margin: 0; color: var(--km-muted); overflow-wrap: anywhere; }
+.km-dialog p[hidden] { display: none; }
+.km-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--km-toolbar-gap); margin-top: var(--km-sidebar-section-gap); }
+.km-action.danger { color: var(--km-danger); }
+.km-hit {
+  display: flex; flex-direction: column; gap: var(--km-hint-gap); min-width: 0;
+  padding: var(--km-sidebar-section-gap) var(--km-folder-ctl-inline); border-radius: var(--km-tree-radius); cursor: default;
+}
+.km-hit:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-tree-hover-opacity) * 100%), transparent); }
+.km-hit.selected { background: color-mix(in srgb, var(--km-accent) calc(var(--km-tree-selected-opacity) * 100%), transparent); }
+.km-hit-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.km-hit-snippet, .km-hit-path { font-size: var(--km-caption-size); }
+.km-hit-snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.km-hit-path { color: var(--km-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Reduce Motion: nothing travels, scales or rotates; opacity fades only. Last, so it wins. */
+@media (prefers-reduced-motion: reduce) {
+  #body { transition: none; }
+  .km-btn, .km-folder-ctl { transition: border-color var(--km-dur-quick) var(--km-ease-out); }
+  .km-btn:not(:disabled):active, .km-folder-ctl:not(:disabled):active { transform: none; }
+  .km-btn .km-ico, .km-row .km-disc .km-ico { transition: none; }
+  .km-btn.more[aria-expanded="true"] .km-ico, .km-row[aria-expanded="true"] .km-disc .km-ico { transform: scale(var(--km-optical, 1)); }
+  #pop { animation-name: km-pop-fade; }
+}
+@keyframes km-pop-fade { from { opacity: 0; } }

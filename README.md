@@ -1,8 +1,8 @@
 # Kissmark
 
-AI 에이전트가 만든 Markdown 문서를 열고 편집하고 검토하는 macOS 앱입니다. 일반 Markdown 파일을 그대로 사용하며, 에이전트 연결은 함께 제공하는 MCP 도구를 통해 이뤄집니다.
+AI 에이전트가 만든 Markdown 문서를 열고 편집하고 검토하는 macOS 앱입니다. 일반 Markdown 파일을 그대로 사용하며, 에이전트 연결은 함께 제공하는 MCP 도구를 통해 이뤄집니다. 2.3.32부터 같은 버전의 Windows판도 함께 배포합니다(아래 Windows 절).
 
-Kissmark is a macOS app for opening, editing, and reviewing Markdown documents from AI agents. It uses ordinary Markdown files and connects to agents through its bundled MCP helper.
+Kissmark is a macOS app for opening, editing, and reviewing Markdown documents from AI agents. It uses ordinary Markdown files and connects to agents through its bundled MCP helper. From 2.3.32 a Windows build of the same version ships with each release (see Windows below).
 
 ## 설치 / Install
 
@@ -15,6 +15,30 @@ The app targets macOS 14 or later and includes Apple Silicon and Intel binaries.
 현재 배포물은 ad-hoc 서명이며 Apple 공증은 없습니다. 처음 실행할 때는 배포 페이지의 보안 승인 안내를 따르세요. 앱 내장 iCloud 폴더 기능은 제외되어 있지만, Finder의 iCloud Drive 폴더를 직접 선택해 사용할 수 있습니다.
 
 Current releases are ad-hoc signed and not notarized by Apple. Follow the release page's security-approval instructions on first launch. The built-in iCloud folder is unavailable, but you can select an iCloud Drive folder through Finder.
+
+## Windows
+
+같은 릴리스에 서명하지 않은 Windows 설치 파일 `Kissmark-<버전>-windows-x64-setup-<커밋>.exe`가 함께 올라갑니다. 현재 사용자에게만 설치되고 관리자 권한이 필요 없으며 `.md` 파일 연결은 바꾸지 않습니다. 설치 방법은 [설치 안내](INSTALL.md)의 Windows 절에 있습니다.
+
+- 서명하지 않았기 때문에 처음 실행할 때 SmartScreen 경고가 나오고, 스마트 앱 컨트롤이 켜진 PC에서는 설치가 차단됩니다.
+- 업데이트 확인 기능이 없습니다. 새 버전은 릴리스 페이지에서 직접 받아 이전 버전 위에 설치합니다.
+- WebView2 런타임이 없는 PC에서는 설치 중에 내려받으므로 인터넷 연결이 필요합니다.
+- UTF-8 Markdown만 엽니다. CP949나 EUC-KR 파일은 열 수 없습니다.
+- 읽기와 편집, 코드 보기, 새 문서, 문서 정보, 문서 안 찾기, 문서 검색, 고정됨과 최근 문서를 제공합니다. MCP 연결(에이전트 연결), 검토 카드와 코멘트, 변경 표시, 열어 본 문서(기록) 검색, 테마와 글꼴·글자 크기 설정, 텍스트 정리, 보관, 미러, 설정 창은 없고, 화면은 한국어로만 나옵니다.
+- 실제 실행 검증은 Windows 11 x64(빌드 26300, WebView2 158) 한 대에서만 했습니다. Windows 10, WebView2가 없는 PC, OneDrive 폴더 안의 문서, 다른 사용자 계정에서 본 설치 화면, 레이아웃 수정 뒤의 150% 배율, 스마트 앱 컨트롤이 켜진 PC에서의 차단은 확인하지 않았습니다.
+
+Each release also carries an unsigned Windows installer, `Kissmark-<version>-windows-x64-setup-<commit>.exe`. It installs for the current user without administrator rights and does not change the `.md` association. See the Windows section of [INSTALL.md](INSTALL.md).
+
+- Being unsigned, it triggers a SmartScreen warning on first run, and Smart App Control blocks it outright.
+- There is no update check; download new versions from the release page and install them over the old one.
+- On a PC without the WebView2 runtime the installer downloads it, so it needs an internet connection.
+- Only UTF-8 Markdown opens; CP949 and EUC-KR files do not.
+- It offers reading and editing, source view, new documents, document info, find in document, document search, and pinned and recent documents. It has no MCP (agent) integration, review cards or comments, change display, Opened Documents (Memory) search, themes or font and text-size settings, text cleanup, archive, mirror or settings window, and its screens are Korean only.
+- Runtime verification was done on one Windows 11 x64 PC (build 26300, WebView2 158) only. Windows 10, a PC without WebView2, documents inside a OneDrive folder, the installer screens seen from another user account, 150% scaling after the layout fix, and the Smart App Control block on a PC that has it on were not checked.
+
+Windows 빌드는 Windows에서 저장소 루트의 `pwsh windows/scripts/check.ps1`로 합니다. 에디터 테스트, 셸 테스트, `cargo test --locked`, `tauri build`를 차례로 실행하고 설치 파일의 경로와 SHA-256을 출력합니다. PowerShell 7(`pwsh`), Node 24, Rust 1.92 이상(MSVC)과 Git이 필요하고, 저장소는 `core.autocrlf=false`로 받아야 합니다(`git clone -c core.autocrlf=false …`).
+
+To build for Windows, run `pwsh windows/scripts/check.ps1` from the repository root on Windows. It runs the editor tests, the shell tests, `cargo test --locked` and `tauri build` in order and prints the installer path and SHA-256. It needs PowerShell 7 (`pwsh`), Node 24, Rust 1.92 or later (MSVC) and Git, and the repository must be cloned with `core.autocrlf=false` (`git clone -c core.autocrlf=false …`).
 
 ## 주요 기능 / Features
 

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Kissmark</title>
+  <link rel="stylesheet" href="shell.css">
+</head>
+<body>
+  <div id="app">
+    <div id="body" class="km-resizing">
+      <aside id="sidebar"><div id="tree"></div></aside>
+      <div id="divider" role="separator" aria-orientation="vertical"></div>
+      <main id="main">
+        <iframe id="doc" class="gone" title="문서"></iframe>
+        <div id="empty" hidden>
+          <span id="empty-icon"></span>
+          <h2 id="empty-title"></h2>
+          <p id="empty-body"></p>
+          <button id="empty-action" class="km-action" type="button"></button>
+        </div>
+        <div id="doc-error" role="alert" hidden></div>
+        <div id="notice" role="alert" hidden><span></span><button type="button">확인</button></div>
+      </main>
+    </div>
+  </div>
+  <script src="shell.js"></script>
+</body>
+</html>
