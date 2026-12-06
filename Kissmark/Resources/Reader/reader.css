@@ -170,7 +170,7 @@
   --km-spring: linear(0, 0.079, 0.236, 0.403, 0.551, 0.672, 0.764, 0.833, 0.884, 0.919, 0.945, 0.962, 0.974, 0.983, 0.988, 0.992, 0.995, 0.997, 0.998, 0.998, 1);
   --km-dur-pulse: 900ms; /* the 저장 중 dot breathes while a save runs */
   --km-spring-snappy: linear(0, 0.075, 0.234, 0.412, 0.574, 0.708, 0.811, 0.885, 0.935, 0.968, 0.988, 0.999, 1.004, 1.006, 1.006, 1.005, 1.004, 1.003, 1.002, 1.002, 1);
-  --km-stagger: 40ms;
+  --km-stagger-doc: 20ms; /* Document body arrival; SwiftUI's empty state keeps staggerDelay 40ms */
   --km-rise: 6px;
   --km-blur: 4px;
   --km-pop-scale: 0.96;
@@ -347,7 +347,7 @@ body {
     --km-dur-snappy: 0s;
     --km-dur-spring: 0s;
     --km-dur-theme: 120ms;
-    --km-stagger: 0ms;
+    --km-stagger-doc: 0ms;
     --km-rise: 0px;
     --km-blur: 0px;
     --km-pop-scale: 1;
@@ -1453,6 +1453,20 @@ html[data-km-scheme="dark"] {
 #docinfo .km-di-value,
 #frontmatter .km-fm-value { min-width: 0; color: var(--km-text); }
 #frontmatter .km-fm-raw { grid-column: 1 / -1; color: var(--km-muted); }
+
+/* A narrow column (a narrow window with the sidebar open): the label column
+   and gutter left the values a few pixels, so dates wrapped one character per
+   line, and the save state squeezed the title to an ellipsis. Below 16em the
+   save state takes its own line under the title, and each value sits under
+   its label. The query container is #docinfo, so the width is the card's. */
+#docinfo { container-type: inline-size; }
+@container (max-width: 16em) {
+  #docinfo .km-di-head { flex-wrap: wrap; }
+  #docinfo .km-di-summary { white-space: normal; }
+  #docinfo .km-di-save { order: 1; flex-basis: 100%; }
+  #docinfo .km-di-grid { grid-template-columns: minmax(0, 1fr); }
+  #docinfo .km-di-label { min-width: 0; }
+}
 
 /* Source view: CodeMirror 6 over the raw Markdown, frontmatter included.
    It shares the document column, type tokens and Jetendard with the rendered

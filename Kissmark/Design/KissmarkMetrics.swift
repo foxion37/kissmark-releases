@@ -326,7 +326,7 @@ enum KissmarkMotion {
     static let hoverHintDelay: Double = 0.1
     /// After a hint closes, the next control within this window explains itself at once.
     static let hoverHintWarmWindow: Double = 0.6
-    /// Gap between staggered siblings entering together (empty state, Document blocks).
+    /// Gap between staggered siblings entering together (the empty state; the Document body uses `--km-stagger-doc`).
     static let staggerDelay: Double = 0.04
     /// Distance an entering element rises from, and the blur it resolves from.
     static let entranceRise: CGFloat = 6
