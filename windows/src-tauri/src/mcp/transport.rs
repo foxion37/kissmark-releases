@@ -22,7 +22,8 @@
 //!   sees `ERROR_BROKEN_PIPE`.
 //!
 //! Status for callers (`io::Error::raw_os_error`): `is_not_running` is `ERROR_FILE_NOT_FOUND`
-//! (no app listening); `is_busy` is `ERROR_PIPE_BUSY` (all instances in use);
+//! (no app listening); `is_busy` is `ERROR_PIPE_BUSY` (no instance could be opened within
+//! `BUSY_WAIT`, the last attempt still busy);
 //! `ErrorKind::TimedOut` is a missed deadline;
 //! `ErrorKind::PermissionDenied` is a peer that is not this user in this session;
 //! `ErrorKind::InvalidData` is an oversize or empty frame from the peer.
@@ -72,7 +73,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
     SetNamedPipeHandleState, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_MESSAGE, PIPE_WAIT,
+    PIPE_TYPE_MESSAGE, PIPE_WAIT, WaitNamedPipeW,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken, WaitForSingleObject, INFINITE,
@@ -92,6 +93,9 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(3600);
 const MAX_INSTANCES: u32 = 4;
 /// Presence connections are long-lived, so the bound is larger than the open pipe's.
 const MAX_PRESENCE_INSTANCES: u32 = 32;
+/// Client: wait for a free instance while all are busy, e.g. in the gap between another client
+/// connecting and the server creating its next listener.
+const BUSY_WAIT: Duration = Duration::from_secs(2);
 const ACK: u8 = 0x06;
 
 pub(crate) fn is_not_running(e: &io::Error) -> bool {
@@ -373,18 +377,31 @@ fn connect_instance(pipe: HANDLE) -> io::Result<()> {
 
 fn connect_to(name: &str, me: &Identity) -> io::Result<Connection> {
     let name = wide(name);
-    let h = unsafe {
-        CreateFileW(
-            name.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            0,
-            null(),
-            OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
-            null_mut(),
-        )
+    let deadline = deadline_in(BUSY_WAIT);
+    let pipe = loop {
+        let h = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                null_mut(),
+            )
+        };
+        match Handle::checked(h, INVALID_HANDLE_VALUE) {
+            Err(e) if is_busy(&e) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(e);
+                }
+                // 0 would mean the pipe's default timeout; the next CreateFileW reports the outcome.
+                unsafe { WaitNamedPipeW(name.as_ptr(), left.as_millis().clamp(1, u32::MAX as u128) as u32) };
+            }
+            other => break other?,
+        }
     };
-    let pipe = Handle::checked(h, INVALID_HANDLE_VALUE)?;
     let mut pid = 0u32;
     check(unsafe { GetNamedPipeServerProcessId(pipe.0, &mut pid) })?;
     verify_peer(pid, me)?;
@@ -801,15 +818,34 @@ pub(crate) mod tests {
     fn silent_client_cannot_delay_another_clients_reply() {
         let name = start(|req| Some(req.to_vec()));
         let _silent = client(&name).unwrap();
-        let end = Instant::now() + T;
-        let second = loop {
-            match client(&name) {
-                Ok(client) => break client,
-                Err(error) if is_busy(&error) && Instant::now() < end => thread::sleep(Duration::from_millis(5)),
-                Err(error) => panic!("could not connect to the spare listener: {error}"),
-            }
-        };
+        let second = client(&name).unwrap();
         assert_eq!(second.exchange(b"hi", Duration::from_secs(2)).unwrap(), b"hi");
+    }
+
+    #[test]
+    fn busy_client_waits_for_the_next_listener_and_gives_up_after_the_wait() {
+        let me = Identity::current().unwrap();
+        let name = unique_name();
+        let wide_name = wide(&name);
+        let sa = SecurityAttributes::only(&me).unwrap();
+        let _first_instance = create_instance(&wide_name, &sa, 2, true).unwrap();
+        let _first = client(&name).unwrap();
+        // The second instance appears only after the second client found every instance busy.
+        let listener = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            let next = create_instance(&wide_name, &sa, 2, false).unwrap();
+            connect_instance(next.0).unwrap();
+            next
+        });
+        let _second = client(&name).unwrap();
+        let _second_instance = listener.join().unwrap();
+
+        let started = Instant::now();
+        let err = client(&name).err().unwrap();
+        assert!(is_busy(&err), "{err}");
+        let waited = started.elapsed();
+        assert!(waited >= BUSY_WAIT - Duration::from_millis(100), "{waited:?}");
+        assert!(waited < BUSY_WAIT + Duration::from_secs(2), "{waited:?}");
     }
 
     #[test]
@@ -932,11 +968,15 @@ pub(crate) mod tests {
     #[test]
     fn closing_presence_cancels_an_outstanding_read_without_waiting_for_its_deadline() {
         let (eof, observed) = std::sync::mpsc::channel();
+        let (serving, served) = std::sync::mpsc::channel();
         let name = start_presence(move |pipe, _| {
+            serving.send(()).unwrap();
             assert!(pipe.receive(None).is_err());
             eof.send(()).unwrap();
         });
         let c = client(&name).unwrap();
+        // A client gone before the server verified it never reaches the handler.
+        served.recv_timeout(T).unwrap();
         let (submitted, pending) = std::sync::mpsc::channel();
         thread::scope(|scope| {
             let pipe = &c;
