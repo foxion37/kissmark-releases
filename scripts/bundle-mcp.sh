@@ -30,6 +30,8 @@ trap cleanup EXIT
 mkdir -p "$bundle_dir/server"
 ditto "$app/Contents/Helpers/kissmark-mcp" "$bundle_dir/server/kissmark-mcp"
 ditto "$repo_root/LICENSE" "$bundle_dir/LICENSE"
+# Claude Desktop shows this in its extension list; it is the 512 px macOS app icon.
+ditto "$repo_root/Kissmark/Assets.xcassets/AppIcon.appiconset/AppIcon-mac-512.png" "$bundle_dir/icon.png"
 cat > "$bundle_dir/manifest.json" <<JSON
 {
   "manifest_version": "0.3",
@@ -37,6 +39,7 @@ cat > "$bundle_dir/manifest.json" <<JSON
   "display_name": "Kissmark",
   "version": "$version",
   "description": "Open and review local Markdown documents in Kissmark.",
+  "icon": "icon.png",
   "author": { "name": "Kissmark" },
   "license": "MIT",
   "server": {

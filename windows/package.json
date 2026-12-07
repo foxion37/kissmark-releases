@@ -1,7 +1,7 @@
 {
   "name": "kissmark-windows",
   "private": true,
-  "version": "2.3.33",
+  "version": "2.3.34",
   "type": "module",
   "scripts": {
     "sync": "node scripts/gen-strings.mjs && node scripts/sync-editor.mjs",
