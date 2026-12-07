@@ -1,3 +1,21 @@
+# Kissmark 2.3.34 (50)
+
+## 한국어
+
+- **Claude Desktop 확장**에 Kissmark 로고가 표시됩니다. 확장 목록과 설치 화면에서 알아보기 쉬워졌습니다.
+- **Windows 에이전트 연결**에서 여러 에이전트가 거의 동시에 문서를 열 때 잠깐 '사용 중'으로 거절되던 문제를 고쳤습니다. 연결이 비면 최대 2초 기다렸다가 엽니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 내려받습니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. Claude Desktop을 사용한다면 새 앱에 포함된 MCPB를 다시 설치하세요. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+- **The Claude Desktop extension** now shows the Kissmark logo in the extension list and during installation.
+- **Windows agent connections** no longer refuse a document as busy when several agents open documents at almost the same time. The helper waits up to 2 seconds for a free connection.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. Setup downloads WebView2 if it is missing. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. Claude Desktop users should reinstall the MCPB from the new app. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.33 (49)
 
 ## 한국어
