@@ -1,3 +1,29 @@
+# Kissmark 2.3.33 (49)
+
+## 한국어
+
+- **Windows 읽기와 편집**은 문서 확대·축소(50~300%), 문서 새로고침(Ctrl+R 또는 F5), 사이드바의 고정 버튼과 우클릭 메뉴를 지원합니다. 사이드바 표시 단축키는 설정에서 지정할 수 있습니다.
+- **Windows 설정**에서 테마와 글꼴, 한국어 또는 영어, Markdown 기본 앱을 설정할 수 있습니다. 언어는 다시 실행하면 적용되며 설치 화면도 한국어와 영어를 지원합니다.
+- **Windows 문서 관리**에 텍스트 정리, 보관 폴더로 복사, 미러로 보내기가 추가됐습니다. 미러에서 직접 수정한 복사본은 덮어쓰지 않습니다.
+- **Windows 검토와 에이전트 연결**에서 검토 카드와 본문 표시, 에이전트의 검토 요청과 결과 조회를 지원합니다. 설치에 포함된 MCP 헬퍼를 Claude Code, Codex, OMP에 등록할 수 있습니다. Codex의 실행 중인 세션 검색과 MCP 기록 검색 도구는 Windows에서 지원하지 않습니다.
+- **Windows 업데이트 확인**은 새 버전을 알려 주고 브라우저에서 릴리스 페이지를 엽니다. 새 설치 파일은 사용자가 내려받아 실행합니다.
+- **macOS**에서는 상단 작업 막대와 본문 사이의 간격을 20pt로 늘렸습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 내려받습니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. Claude Desktop을 사용한다면 새 앱에 포함된 MCPB를 다시 설치하세요. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+- **Windows reading and editing** now supports document zoom (50–300%), reload (Ctrl+R or F5), and pin buttons and context menus in the sidebar. You can assign a shortcut to toggle the sidebar in Settings.
+- **Windows Settings** includes themes, typography, Korean and English, and a link to choose the default Markdown app. Restart to apply the display language. The installer also supports Korean and English.
+- **Windows document management** adds text cleanup, copying to an archive folder, and mirroring. Copying to a mirror preserves files edited directly in the mirror.
+- **Windows review and agent connections** support review cards and text highlights, agent review requests, and review status. Register the bundled MCP helper with Claude Code, Codex, or OMP. Windows does not support discovery of running Codex sessions or MCP document-history search tools.
+- **Windows update checks** show a notice and open the release page in the browser. Download and run the new installer yourself.
+- **macOS** increases the gap below the top action bar to 20 pt.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. Setup downloads WebView2 if it is missing. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. Claude Desktop users should reinstall the MCPB from the new app. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.32 (48)
 
 ## 한국어

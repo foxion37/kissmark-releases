@@ -1,4 +1,5 @@
-import { icon } from "./actionbar.js";
+import { icon, popMove } from "./actionbar.js";
+import { t } from "./i18n.js";
 import { normalizePath, pinnedRows, recentRows } from "./settings.js";
 
 /**
@@ -58,8 +59,127 @@ export class FolderTree {
   }
 }
 
-const LIST_ERROR = { notFound: "폴더를 찾을 수 없습니다", outsideFolder: "열 수 없는 위치입니다" };
-export const listErrorText = (code) => LIST_ERROR[code] ?? "목록을 읽지 못했습니다";
+export function listErrorText(code) {
+  if (code === "notFound") return t("폴더를 찾을 수 없습니다");
+  if (code === "outsideFolder") return t("열 수 없는 위치입니다");
+  return t("목록을 읽지 못했습니다");
+}
+
+const pinLabel = (pinned) => pinned ? t("고정 해제") : t("문서 고정");
+
+export function rowMenuItems({ kind, pinned, expanded }) {
+  if (kind === "folder") {
+    return [{ id: "toggle", label: expanded ? t("폴더 접기") : t("폴더 펼치기"), glyph: expanded ? "folder" : "folder-open" }];
+  }
+  if (kind !== "document") return [];
+  return [
+    { id: "pin", label: pinLabel(pinned), glyph: "pin" },
+    { id: "open", label: t("문서 열기"), glyph: "file-text" },
+    { id: "archive", label: t("보관"), glyph: "archive" },
+    { id: "copyPath", label: t("경로 복사"), glyph: "copy" },
+    { id: "reveal", label: t("탐색기에서 열기"), glyph: "folder-open" },
+    { id: "rename", label: t("이름 바꾸기"), glyph: "pencil" },
+  ];
+}
+
+function addRowPin(row, { pinned, pin }) {
+  const isPinned = pinned(row.dataset.path);
+  const button = document.createElement("button");
+  button.className = "km-row-pin";
+  button.type = "button";
+  button.tabIndex = -1; // the focused tree row's Tab leads here without adding a stop for every Document
+  button.title = pinLabel(isPinned);
+  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-pressed", String(isPinned));
+  button.append(icon("pin"));
+  button.addEventListener("click", (event) => { event.stopPropagation(); pin(row.dataset.path); });
+  row.append(button);
+}
+
+const rowOf = (event) => (event.target instanceof Element ? event.target.closest(".km-row[role=treeitem]") : null);
+const rowPin = (row) => row.querySelector(".km-row-pin");
+
+function showRowMenu(event, row, actions) {
+  const path = row.dataset.path;
+  if (!path || event.target.closest(".km-row-menu")) return;
+  event.preventDefault();
+  const isFolder = row.hasAttribute("aria-expanded");
+  const items = rowMenuItems({
+    kind: isFolder ? "folder" : "document",
+    expanded: row.getAttribute("aria-expanded") === "true",
+    pinned: !isFolder && actions.pinned(path),
+  });
+  const anchor = row.getBoundingClientRect();
+  const pointer = event.type === "contextmenu" && (event.clientX || event.clientY);
+  const menu = document.createElement("div");
+  menu.className = "km-row-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", row.getAttribute("aria-label"));
+  menu.popover = "auto";
+  const close = () => { if (menu.matches(":popover-open")) menu.hidePopover(); };
+  const buttons = items.map(({ id, label, glyph }) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.tabIndex = -1;
+    button.className = "km-pop-row";
+    button.setAttribute("role", "menuitem");
+    button.append(icon(glyph), label);
+    button.addEventListener("click", (e) => {
+      e.stopPropagation();
+      close();
+      row.focus({ preventScroll: true });
+      actions[id](path);
+    });
+    return button;
+  });
+  menu.append(...buttons);
+  menu.addEventListener("pointerdown", (e) => { if (e.target === menu) e.preventDefault(); });
+  menu.addEventListener("click", (e) => e.stopPropagation());
+  menu.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      e.preventDefault();
+      close();
+      row.focus({ preventScroll: true });
+      return;
+    }
+    const next = popMove(e.key, buttons.length, buttons.indexOf(document.activeElement));
+    if (next === null) return;
+    e.stopPropagation();
+    e.preventDefault();
+    buttons[next].focus();
+  });
+  menu.addEventListener("focusout", (e) => { if (!menu.contains(e.relatedTarget)) close(); });
+  menu.addEventListener("toggle", () => { if (!menu.matches(":popover-open")) menu.remove(); });
+  row.append(menu);
+  menu.showPopover();
+  const { clientWidth, clientHeight } = document.documentElement;
+  menu.style.left = `${Math.max(0, Math.min(pointer ? event.clientX : anchor.left, clientWidth - menu.offsetWidth))}px`;
+  menu.style.top = `${Math.max(0, Math.min(pointer ? event.clientY : anchor.bottom, clientHeight - menu.offsetHeight))}px`;
+  buttons[0].focus();
+}
+
+function wireRowMenu(container, actions) {
+  container.oncontextmenu = (event) => {
+    const row = rowOf(event);
+    if (row) showRowMenu(event, row, actions);
+  };
+}
+
+// Return true for keys owned by the menu or the trailing button, leaving the row's navigation alone.
+function rowActionKey(event, row, actions) {
+  if (event.target.closest(".km-row-menu")) return true;
+  if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+    showRowMenu(event, row, actions);
+    return true;
+  }
+  const pin = rowPin(row);
+  if (event.key === "Tab" && pin) {
+    const target = event.target === row && !event.shiftKey ? pin : event.target === pin && event.shiftKey ? row : null;
+    if (target) { event.preventDefault(); target.focus(); }
+  }
+  return event.target === pin;
+}
 
 /**
  * Renders `tree.rows()` into `container` as a Finder-style tree (the Mac sidebar rows, FolderBrowserTree.swift):
@@ -68,10 +188,12 @@ export const listErrorText = (code) => LIST_ERROR[code] ?? "목록을 읽지 못
  * Call again after every tree change; focus stays on the same path.
  * @param {HTMLElement} container
  * @param {FolderTree} tree
- * @param {{ open(path: string): void, toggle(path: string): void }} handlers
+ * @param {object} actions Row action callbacks and `pinned(path)`.
  */
-export function renderTree(container, tree, { open, toggle }) {
-  const active = container.contains(document.activeElement) ? document.activeElement.dataset.path : null;
+export function renderTree(container, tree, actions) {
+  const { open, toggle } = actions;
+  const focused = document.activeElement;
+  const active = container.contains(focused) ? focused.closest(".km-row")?.dataset.path : null;
   const rows = tree.rows();
   const stop = rows.find((r) => r.selected) ?? rows.find((r) => r.kind !== "error");
   container.setAttribute("role", "tree");
@@ -93,6 +215,7 @@ export function renderTree(container, tree, { open, toggle }) {
     el.setAttribute("aria-level", String(r.depth + 1));
     el.tabIndex = r === stop ? 0 : -1;
     name.textContent = r.name;
+    el.setAttribute("aria-label", r.name);
     name.title = r.path;
     const disc = document.createElement("span");
     disc.className = "km-disc";
@@ -103,6 +226,7 @@ export function renderTree(container, tree, { open, toggle }) {
       el.setAttribute("aria-selected", String(r.selected));
     }
     el.append(disc, icon(r.kind === "folder" ? (r.expanded ? "folder-open" : "folder") : "file-text"), name);
+    if (r.kind === "document") addRowPin(el, actions);
     return el;
   }));
   const at = (p) => [...container.children].find((c) => c.dataset.path === p);
@@ -114,14 +238,18 @@ export function renderTree(container, tree, { open, toggle }) {
     rule.setAttribute("role", "separator");
     container.insertBefore(rule, at(firstDoc.path));
   }
-  if (active) at(active)?.focus({ preventScroll: true });
+  if (active) {
+    const row = at(active);
+    (focused.classList.contains("km-row-pin") && row ? rowPin(row) : row)?.focus({ preventScroll: true });
+  }
+  wireRowMenu(container, actions);
 
-  const rowOf = (e) => (e.target instanceof Element ? e.target.closest(".km-row[role=treeitem]") : null);
   const act = (el) => (el.hasAttribute("aria-expanded") ? toggle : open)(el.dataset.path);
   container.onclick = (e) => { const el = rowOf(e); if (el) act(el); };
   container.onkeydown = (e) => {
     const el = rowOf(e);
     if (!el || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (rowActionKey(e, el, actions)) return;
     const items = [...container.children].filter((c) => c.getAttribute("role") === "treeitem");
     const i = items.indexOf(el);
     const go = (n) => { if (n) { n.focus(); e.preventDefault(); } };
@@ -212,10 +340,12 @@ export async function buildSections(settings, existing, extra = []) {
  * hidden while it has no rows, Document rows under it, a rule after an expanded section. Call again after every change.
  * @param {HTMLElement} container
  * @param {{ sections: { id: string, title: string, rows: { path: string, title: string }[], expanded: boolean }[], selected: string | null }} model
- * @param {{ open(path: string): void, toggle(id: string): void }} handlers
+ * @param {object} actions Row action callbacks and `pinned(path)`.
  */
-export function renderSections(container, { sections, selected }, { open, toggle }) {
-  const active = container.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+export function renderSections(container, { sections, selected }, actions) {
+  const { open, toggle } = actions;
+  const focused = document.activeElement;
+  const active = container.contains(focused) ? focused.closest(".km-row") : null;
   const sel = selected ? normalizePath(selected) : null;
   const items = [];
   const mk = (cls, key) => {
@@ -242,6 +372,7 @@ export function renderSections(container, { sections, selected }, { open, toggle
       const el = mk("km-row", `p:${s.id}:${r.path}`);
       el.dataset.path = r.path;
       el.setAttribute("aria-selected", String(sel !== null && normalizePath(r.path) === sel));
+      el.setAttribute("aria-label", r.title);
       const slot = document.createElement("span");
       slot.className = "km-disc";
       const name = document.createElement("span");
@@ -249,6 +380,7 @@ export function renderSections(container, { sections, selected }, { open, toggle
       name.textContent = r.title;
       name.title = r.path;
       el.append(slot, icon("file-text"), name);
+      addRowPin(el, actions);
       out.push(el);
     }
     const rule = document.createElement("div");
@@ -260,14 +392,18 @@ export function renderSections(container, { sections, selected }, { open, toggle
   container.setAttribute("role", "tree");
   container.hidden = out.length === 0;
   container.replaceChildren(...out);
-  if (active) items.find((e) => e.dataset.key === active)?.focus({ preventScroll: true });
+  if (active) {
+    const row = items.find((e) => e.dataset.key === active.dataset.key) ?? items[0];
+    (focused.classList.contains("km-row-pin") && row ? rowPin(row) ?? row : row)?.focus({ preventScroll: true });
+  }
+  wireRowMenu(container, actions);
 
-  const rowOf = (e) => (e.target instanceof Element ? e.target.closest(".km-row[role=treeitem]") : null);
   const act = (el) => (el.classList.contains("km-section") ? toggle(el.dataset.key.slice(2)) : open(el.dataset.path));
   container.onclick = (e) => { const el = rowOf(e); if (el) act(el); };
   container.onkeydown = (e) => {
     const el = rowOf(e);
     if (!el || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (rowActionKey(e, el, actions)) return;
     const i = items.indexOf(el);
     const go = (n) => { if (n) { n.focus(); e.preventDefault(); } };
     if (e.key === "ArrowDown") go(items[i + 1]);
@@ -290,12 +426,12 @@ export function buildSearchField({ onInput, onSubmit }) {
   box.className = "km-sfield";
   const input = document.createElement("input");
   input.type = "text";
-  input.placeholder = "문서 검색…";
-  input.setAttribute("aria-label", "문서 검색");
+  input.placeholder = t("문서 검색…");
+  input.setAttribute("aria-label", t("문서 검색"));
   input.spellcheck = false;
   const go = document.createElement("button");
   go.type = "button";
-  go.setAttribute("aria-label", "문서 검색");
+  go.setAttribute("aria-label", t("문서 검색"));
   go.append(icon("file-search"));
   box.append(input, go);
   el.append(box);

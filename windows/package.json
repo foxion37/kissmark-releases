@@ -1,10 +1,10 @@
 {
   "name": "kissmark-windows",
   "private": true,
-  "version": "2.3.32",
+  "version": "2.3.33",
   "type": "module",
   "scripts": {
-    "sync": "node scripts/sync-editor.mjs",
+    "sync": "node scripts/gen-strings.mjs && node scripts/sync-editor.mjs",
     "build:ui": "node ../_editor-build/node_modules/esbuild/bin/esbuild shell=ui/main.js index=ui/index.html --bundle --outdir=dist --loader:.html=copy --target=chrome110",
     "tauri": "tauri",
     "test": "node --test ui/*.test.mjs"

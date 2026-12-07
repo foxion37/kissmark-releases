@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SettingsStore, buildSections, clampRecentCount, movePath } from "./sidebar.js";
-import { describeSlots, isSourceOnly, syncTitleField, SOURCE_ONLY_BYTES, SOURCE_ONLY_HINT } from "./actionbar.js";
+import { describeSlots, isSourceOnly, popMove, popRole, syncTitleField, SOURCE_ONLY_BYTES, sourceOnlyHint } from "./actionbar.js";
 
 const base = () => ({
   version: 1, folder: null, sidebarWidth: 260, sidebar: { pinnedExpanded: false, recentsExpanded: true },
@@ -147,8 +147,8 @@ test("source-only: the limit is 2 MB of UTF-8 bytes, and the 코드 보기 slot 
     [false, "렌더 보기"],
   );
   const large = describeSlots({ ...s, sourceOnly: true }).source;
-  assert.deepEqual([large.disabled, large.on, large.title], [true, true, SOURCE_ONLY_HINT]);
-  assert.equal(SOURCE_ONLY_HINT, "큰 문서는 코드 보기로만 열 수 있습니다"); // same Korean as the Mac string catalogue
+  assert.deepEqual([large.disabled, large.on, large.title], [true, true, sourceOnlyHint()]);
+  assert.equal(sourceOnlyHint(), "큰 문서는 코드 보기로만 열 수 있습니다"); // same Korean as the Mac string catalogue
 });
 
 test("title field: a Document switch while focused overwrites the field, so the later blur renames nothing", () => {
@@ -182,4 +182,37 @@ test("title field: while the same Document stays open, a focused field keeps wha
 
   syncTitleField(field, "other", false, 2); // unfocused: always follows
   assert.equal(field.value, "other");
+});
+
+test("copyPath and reveal need a saved file; 변경 표시 needs a Document; 설정 is always available", () => {
+  const none = describeSlots({ hasFolder: false, hasDocument: false, mode: "read", viewMode: "render" });
+  assert.deepEqual([none.changes.disabled, none.copyPath.disabled, none.reveal.disabled, none.settings.disabled], [true, true, true, undefined]);
+  const draft = describeSlots({ hasFolder: true, hasDocument: true, hasFile: false, mode: "edit", viewMode: "render" });
+  assert.deepEqual([draft.changes.disabled, draft.copyPath.disabled, draft.reveal.disabled], [false, true, true]);
+  const saved = describeSlots({ hasFolder: true, hasDocument: true, hasFile: true, mode: "read", viewMode: "render", showsChanges: true });
+  assert.deepEqual([saved.copyPath.disabled, saved.reveal.disabled, saved.changes.on], [false, false, true]);
+  // the Mac's Korean hover hints (Localizable.xcstrings), with Explorer for Finder
+  assert.deepEqual([saved.changes.title, saved.copyPath.title, saved.reveal.title, saved.settings.title], ["변경 표시", "경로 복사", "탐색기에서 열기", "설정"]);
+});
+
+test("archive is available for drafts and saved documents and disabled with no document", () => {
+  const slot = (hasDocument, hasFile) => describeSlots({ hasDocument, hasFile }).archive;
+  assert.equal(slot(false, false).disabled, true);
+  assert.equal(slot(true, false).disabled, false);
+  assert.equal(slot(true, true).disabled, false);
+  assert.equal(popRole(slot(true, true)), "menuitem");
+});
+
+test("popover rows: toggles are menuitemcheckbox, the rest menuitem", () => {
+  const d = describeSlots({ hasFolder: true, hasDocument: true, hasFile: true, mode: "read", viewMode: "render", showsChanges: true });
+  assert.deepEqual([d.changes, d.source, d.pin, d.mode, d.find].map(popRole), Array(5).fill("menuitemcheckbox"));
+  assert.deepEqual([d.new, d.copyPath, d.reveal, d.settings, d.close].map(popRole), Array(5).fill("menuitem"));
+});
+
+test("popover keys: arrows wrap over the enabled rows, Home and End jump, other keys are left alone", () => {
+  assert.deepEqual([-1, 0, 1, 2].map((at) => popMove("ArrowDown", 3, at)), [0, 1, 2, 0]);
+  assert.deepEqual([-1, 0, 1, 2].map((at) => popMove("ArrowUp", 3, at)), [2, 2, 0, 1]);
+  assert.deepEqual([popMove("Home", 3, 2), popMove("End", 3, 0)], [0, 2]);
+  assert.equal(popMove("a", 3, 0), null);
+  assert.equal(popMove("ArrowDown", 0, -1), null, "every row disabled");
 });

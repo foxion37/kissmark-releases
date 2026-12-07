@@ -114,9 +114,13 @@ enum KissmarkMetrics {
     /// Inset on both sides of the sidebar/main vertical separator: twice
     /// `sidebarInset`, so the separator gets air (Q 2026-12-03).
     static let sidebarDividerInset = KissmarkSpacing.space24
+    #if os(macOS)
     /// Air between the action bar and the content below it, which no longer have
     /// a hairline between them.
+    static let headerContentGap = KissmarkSpacing.space20
+    #else
     static let headerContentGap = KissmarkSpacing.space12
+    #endif
     static let treeRowInlineInset = KissmarkSpacing.space4
     static let treeIndent = KissmarkSpacing.space16
     static let disclosureSlotSize: CGFloat = 16

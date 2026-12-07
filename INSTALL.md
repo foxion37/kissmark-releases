@@ -46,15 +46,36 @@ Windows용은 서명하지 않은 설치 파일 `Kissmark-<버전>-windows-x64-s
    Get-FileHash -Algorithm SHA256 .\Kissmark-<버전>-windows-x64-setup-<커밋>.exe
    ```
 
-3. 설치 파일을 실행합니다. 설치 화면은 한국어입니다. 마지막 화면에서 **Kissmark 실행하기**와 **바탕화면 바로가기 만들기**를 고를 수 있습니다.
+3. 설치 파일을 실행합니다. 설치 화면은 한국어와 영어를 지원합니다. 마지막 화면에서 **Kissmark 실행하기**와 **바탕화면 바로가기 만들기**를 고를 수 있습니다. 설치 폴더에 `kissmark.exe`와 `kissmark-mcp.exe`가 함께 설치됩니다.
    - **SmartScreen이 "Windows의 PC 보호"를 띄우는 경우**: 유료 인증서로 서명하지 않아서 처음 실행할 때 나옵니다. **추가 정보**를 누른 뒤 **실행**을 누릅니다.
    - **스마트 앱 컨트롤(Smart App Control)이 켜져 있는 경우**: 서명하지 않은 설치 파일은 차단되고 계속할 방법이 없습니다. Windows 보안 설정에서 스마트 앱 컨트롤을 끈 뒤에만 설치할 수 있습니다.
    - **WebView2**: Kissmark는 Microsoft Edge WebView2 런타임을 씁니다. 최신 Windows 11에는 이미 있고, 없는 PC에서는 설치 중에 내려받으므로 그때 인터넷 연결이 필요합니다.
-4. **새 버전으로 올리기**: Windows판에는 업데이트 확인 기능이 없습니다. 새 버전은 릴리스 페이지(`releases/latest`)에서 직접 확인하고(GitHub 저장소의 Watch에서 Releases를 고르면 알림을 받습니다) 같은 방법으로 이전 버전 위에 설치합니다. 설치 전에 Kissmark를 닫습니다. 실행 중이면 안내가 나오고, **확인**을 누르면 앱이 저장하지 않고 바로 종료되어 기존 문서에 방금 입력한 내용을 잃을 수 있습니다. "이미 설치되어 있습니다" 화면에서는 기본 선택인 **설치하기 전에 제거하기**로 진행하고, 이어지는 제거 화면의 **애플리케이션 데이터 삭제하기**는 선택하지 않아야 설정, 고정한 문서, 최근 문서와 복구 파일이 남습니다.
-5. **지원하는 파일**: UTF-8로 저장된 Markdown 파일(`.md`, `.markdown`)만 엽니다. CP949나 EUC-KR 같은 옛 한글 인코딩 파일은 열 수 없다는 안내만 나오고, 파일은 바꾸지 않습니다.
-6. **삭제**: Windows 설정의 **앱** → **설치된 앱**에서 Kissmark를 제거합니다. **애플리케이션 데이터 삭제하기**를 고르면 설정과 복구 파일도 지워지고, 고르지 않으면 남습니다. 폴더의 Markdown 문서는 어느 쪽이든 건드리지 않습니다.
+4. **새 버전으로 올리기**. 기본적으로 앱을 열 때 한 번 새 버전을 확인합니다. **설정 → 일반 → 업데이트 확인**에서 끌 수 있습니다. 새 버전 알림에서 **업데이트**를 누르면 브라우저에 릴리스 페이지가 열립니다. 설치 파일을 내려받은 뒤 편집 중인 문서를 저장하고 Kissmark를 닫으세요. 설치 프로그램이 실행 중인 Kissmark를 닫으면 저장하지 않은 편집 내용이 사라질 수 있습니다. **이미 설치되어 있습니다** 화면에서 **제거하지 않기**를 선택하면 같은 폴더에 덮어씁니다. 먼저 제거하려면 헬퍼를 쓰는 에이전트 세션을 닫고 **애플리케이션 데이터 삭제하기**는 선택하지 마세요. 같은 버전을 다시 설치하려면 **컴포넌트 추가 및 재설치**를 선택합니다.
+5. **지원하는 파일**. UTF-8로 저장된 Markdown 파일(`.md`, `.markdown`)을 엽니다. CP949나 EUC-KR 같은 인코딩을 사용한 파일에는 열 수 없다는 안내가 표시됩니다.
+6. **제거**. 에이전트 등록을 해제하려면 아래 등록 명령에서 `install`을 `uninstall`로 바꾸고 같은 클라이언트와 범위, 프로젝트 경로를 사용하세요. Kissmark와 헬퍼를 사용 중인 세션을 닫고 Windows 설정의 **앱 → 설치된 앱**에서 Kissmark를 제거합니다. **애플리케이션 데이터 삭제하기**를 선택하면 설정, 복구 파일, 검토 기록, 연결 목록이 지워집니다. 작업 폴더의 Markdown 문서는 계속 사용할 수 있습니다.
 
-Windows판에는 MCP 연결(에이전트 연결), 검토 카드와 코멘트, 변경 표시, 열어 본 문서(기록) 검색, 테마와 글꼴·글자 크기 설정, 텍스트 정리, 보관, 미러, 설정 창이 없고, 화면은 한국어로만 나옵니다. 실제 실행 검증은 Windows 11 x64(빌드 26300, WebView2 158) 한 대에서만 했고, Windows 10, WebView2가 없는 PC의 설치, OneDrive 폴더 안의 문서, 다른 사용자 계정에서 본 설치 화면, 레이아웃 수정 뒤의 150% 화면 배율, 스마트 앱 컨트롤이 켜진 PC에서의 차단은 확인하지 않았습니다. 확인한 항목과 확인하지 않은 항목은 릴리스의 `validation.json`에 있습니다.
+#### Windows 에이전트 연결 등록
+
+PowerShell에서 필요한 명령만 실행하고 안내를 확인한 뒤 `yes`를 입력합니다. `--dry-run`을 붙이면 변경을 미리 볼 수 있습니다. 등록 후에는 에이전트 세션을 다시 시작합니다. Codex에 헬퍼를 등록할 수 있으며 Windows에서 실행 중인 Codex 세션 검색은 지원하지 않습니다.
+
+```powershell
+$helper = "$env:LOCALAPPDATA\Kissmark\kissmark-mcp.exe"
+& $helper install --client claude-code --scope user
+& $helper install --client codex --scope user
+& $helper install --client omp --scope user
+```
+
+프로젝트에 등록할 때는 `$project`를 실제 프로젝트의 전체 경로로 바꿉니다.
+
+```powershell
+$helper = "$env:LOCALAPPDATA\Kissmark\kissmark-mcp.exe"
+$project = 'C:\Projects\MyProject'
+& $helper install --client claude-code --scope project --project $project
+& $helper install --client codex --scope project --project $project
+& $helper install --client omp --scope project --project $project
+```
+
+Windows 11 x64 한 대를 기준으로 검증합니다. Windows 10, WebView2가 없는 PC, 다른 표준 사용자, 그래픽 설치·제거 화면, 로그인한 데스크톱에서 시험 설치본 실행, 기존 설치 위 업그레이드, SmartScreen 경고와 스마트 앱 컨트롤 차단, 150% 배율, 물리 키보드와 한글 IME, SMB·FAT·exFAT, OneDrive 등 실제 클라우드 저장소, 실제 Claude Code·Codex·OMP 설정 등록, 두 번째 사용자와의 MCP 연결은 이번 릴리스의 검증 범위 밖입니다. 실행 환경과 결과는 `validation.json`에 기록합니다.
 
 ### 지원 범위와 고지
 
@@ -109,15 +130,36 @@ The Windows build is an unsigned installer, `Kissmark-<version>-windows-x64-setu
    Get-FileHash -Algorithm SHA256 .\Kissmark-<version>-windows-x64-setup-<commit>.exe
    ```
 
-3. Run the installer. Its screens are in Korean. The last screen offers to launch Kissmark and to create a desktop shortcut.
+3. Run the installer. It supports Korean and English and offers to launch Kissmark or create a desktop shortcut. Setup places `kissmark.exe` and `kissmark-mcp.exe` in the install folder.
    - **SmartScreen shows "Windows protected your PC"**: the installer is not signed with a paid certificate, so this appears on first run. Click **More info**, then **Run anyway**.
    - **Smart App Control is on**: unsigned installers are blocked with no way to continue. Installing requires turning Smart App Control off in Windows Security.
    - **WebView2**: Kissmark uses the Microsoft Edge WebView2 runtime. Current Windows 11 already has it; on a PC without it the installer downloads it, which needs an internet connection at that time.
-4. **Upgrading**: the Windows build has no update check. Look for new versions on the release page (`releases/latest`; choosing Releases under Watch on the GitHub repository sends notifications) and install the new version over the old one the same way. Close Kissmark first. If it is running the installer says so, and **OK** ends the app at once without saving, so text just typed into an existing document can be lost. On the "already installed" screen keep the default (uninstall before installing), and leave the uninstall screen's delete-application-data box unticked to keep settings, pinned and recent documents and recovery files.
-5. **Supported files**: only UTF-8 Markdown files (`.md`, `.markdown`) open. Legacy Korean encodings such as CP949 or EUC-KR show a cannot-open message, and the file is not changed.
-6. **Uninstall**: remove Kissmark in Windows Settings → **Apps** → **Installed apps**. Ticking the delete-application-data box also removes settings and recovery files; leaving it unticked keeps them. Markdown documents in your folders are never touched.
+4. **Upgrading**. Kissmark checks for a new version once at launch by default. Use **Settings → General → Check for Updates** to turn it off. The update button opens the release page in your browser. Download the installer, save your documents, and close Kissmark. If the installer closes a running copy of Kissmark, unsaved edits can be lost. If setup says the app is already installed, choose **Do not uninstall** to install over the same folder. If you uninstall first, close agent sessions using the helper and leave **Delete the application data** unchecked. To reinstall the same version, choose **Add/Reinstall components**.
+5. **Supported files**. Kissmark opens UTF-8 Markdown files (`.md`, `.markdown`). It shows a message for files using legacy encodings such as CP949 or EUC-KR.
+6. **Uninstall**. To remove an agent registration, run its registration command below with `uninstall` in place of `install`, using the same client, scope and project path. Close Kissmark and agent sessions using the helper, then remove Kissmark from Windows **Settings → Apps → Installed apps**. **Delete the application data** removes settings, recovery files, review history and the managed connections list. Your Markdown files stay in their folders.
 
-The Windows build has no MCP (agent) integration, review cards or comments, change display, Opened Documents (Memory) search, themes or font and text-size settings, text cleanup, archive, mirror or settings window, and its screens are Korean only. Runtime verification was done on one Windows 11 x64 PC (build 26300, WebView2 158) only; Windows 10, installing on a PC without WebView2, documents inside a OneDrive folder, the installer screens seen from another user account, 150% display scaling after the layout fix, and the Smart App Control block on a PC that has it on were not checked. The release's `validation.json` lists what was and was not checked.
+#### Register the Windows MCP helper
+
+Run only the command you need in PowerShell. Review the changes and enter `yes` to proceed. Add `--dry-run` to preview them. Restart the agent session afterward. Windows supports Codex MCP registration. Discovery of running Codex sessions is unsupported.
+
+```powershell
+$helper = "$env:LOCALAPPDATA\Kissmark\kissmark-mcp.exe"
+& $helper install --client claude-code --scope user
+& $helper install --client codex --scope user
+& $helper install --client omp --scope user
+```
+
+For project registration, set `$project` to the full path of your project.
+
+```powershell
+$helper = "$env:LOCALAPPDATA\Kissmark\kissmark-mcp.exe"
+$project = 'C:\Projects\MyProject'
+& $helper install --client claude-code --scope project --project $project
+& $helper install --client codex --scope project --project $project
+& $helper install --client omp --scope project --project $project
+```
+
+Validation targets one Windows 11 x64 PC. Windows 10, a PC without WebView2, a second standard user, graphical install and uninstall screens, launching the test copy on the signed-in desktop, upgrading an existing installation, SmartScreen and Smart App Control prompts or blocks, 150% scaling, physical keyboard input and Hangul IME, SMB/FAT/exFAT, real cloud storage such as OneDrive, real Claude Code/Codex/OMP configuration registration, and cross-user MCP connections are outside this release's verification scope. See `validation.json` for the runtime and results.
 
 ### Support and notices
 

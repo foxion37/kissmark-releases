@@ -8,7 +8,8 @@
   --km-sidebar-inset: 12px;    --km-sidebar-section-gap: 8px;
   --km-sidebar-divider-w: 1px; --km-sidebar-divider-hit: 8px; --km-sidebar-divider-highlight: 2px;
   --km-sidebar-divider-inset: 24px;  --km-sidebar-header-h: 44px;
-  --km-header-content-gap: 12px;
+  --km-header-content-gap: 20px;
+  --km-settings-row-gap: 12px;
   --km-auto-collapse-w: 580px; /* sidebarAutoCollapseWidth */
   /* action bar */
   --km-toolbar-btn: 28px;      --km-toolbar-gap: 12px;      --km-toolbar-trailing: 12px;
@@ -41,20 +42,27 @@
   /* motion, KissmarkMotion (seconds) */
   --km-dur-quick: .16s;  --km-dur-standard: .24s;  --km-dur-spatial: .38s;
   --km-ease-out: cubic-bezier(.23, 1, .32, 1);
-  /* shell-only (no KissmarkMetrics counterpart): chrome type and the disabled dim */
+  /* shell-only (no KissmarkMetrics counterpart): chrome type, the glass fill, the tertiary mix, the empty state title */
   --km-chrome-font: "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", sans-serif;
-  --km-chrome-size: 13px;  --km-title-size: 15px;  --km-caption-size: 12px;
-  --km-disabled-opacity: .4;
+  --km-chrome-size: 13px;  --km-title-size: 15px;  --km-caption-size: 13px; /* KissmarkType.captionSize */
+  --km-empty-title-size: 17px; /* KissmarkType title2, the empty state title */
+  --km-glass-opacity: .06;  --km-tertiary-mix: .5;
   /* set by main.js */
   --km-sidebar-w: 260px;
 }
-/* Color tokens, light then dark; same names reader.css reads */
-:root { --km-bg:#FCFCFB; --km-bg-elevated:#F2F0E5; --km-text:#100F0F; --km-muted:#6F6E69;
-        --km-border:#DAD8CE; --km-accent:#205EA6; --km-danger:#AF3029; --km-success:#66800B; }
-@media (prefers-color-scheme: dark) {
-  :root { --km-bg:#100F0F; --km-bg-elevated:#1C1B1A; --km-text:#CECDC3; --km-muted:#878580;
-          --km-border:#343331; --km-accent:#4385BE; --km-danger:#D14D41; --km-success:#879A39; }
+/* Chrome colors. The defaults are the Windows system colors (CSS system-color keywords, so light and dark follow
+   Windows; the accent is the WebView default until the shell supplies the system one). A theme overrides these
+   properties on :root; no other rule in this file names a color except the danger and success pair, which Windows has
+   no system color for. Same names reader.css reads. */
+:root {
+  --km-bg: Canvas;  --km-text: CanvasText;  --km-muted: GrayText;  --km-accent: AccentColor;  --km-accent-text: AccentColorText;
+  --km-bg-elevated: color-mix(in srgb, var(--km-text) calc(var(--km-tree-hover-opacity) * 100%), var(--km-bg));
+  --km-tertiary: color-mix(in srgb, var(--km-muted) calc(var(--km-tertiary-mix) * 100%), var(--km-bg));
+  --km-border: color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent);
+  --km-glass: color-mix(in srgb, var(--km-text) calc(var(--km-glass-opacity) * 100%), transparent);
+  --km-danger: #AF3029;  --km-success: #66800B;
 }
+@media (prefers-color-scheme: dark) { :root { --km-danger: #D14D41;  --km-success: #879A39; } }
 @media (prefers-reduced-motion: reduce) {
   :root { --km-dur-quick: .12s; --km-dur-standard: .12s; --km-dur-spatial: .12s; }
 }
@@ -92,10 +100,14 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 .km-ico[data-glyph="panel-left"] { --km-optical: var(--km-optical-panel); }
 .km-ico[data-glyph="chevron-right"] { --km-optical: var(--km-optical-chevron); }
 .km-ico[data-glyph="folder"], .km-ico[data-glyph="folder-open"] { --km-optical: var(--km-optical-folder); }
+.km-ico[data-glyph="copy"] { --km-optical: var(--km-optical-copy); }
+.km-ico[data-glyph="archive"] { --km-optical: var(--km-optical-archive); }
+.km-archive-folder-path { overflow-wrap: anywhere; }
+.km-ico[data-glyph="settings"] { --km-optical: var(--km-optical-settings); }
 
 /* ---- action bar ---- */
 #bar {
-  display: flex; align-items: center; min-width: 0; overflow: hidden;
+  display: flex; align-items: stretch; min-width: 0; overflow: hidden;
   border-top: 1px solid var(--km-border); background: var(--km-bg);
 }
 .km-lane {
@@ -106,11 +118,25 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 .km-lane.sidebar-hidden { width: auto; }
 .km-main-bar {
   display: flex; align-items: center; gap: var(--km-toolbar-gap); flex: 1 1 0; min-width: 0;
-  padding-right: var(--km-toolbar-trailing);
+  padding-right: var(--km-toolbar-trailing); position: relative;
 }
 #bar:not(.sidebar-hidden) .km-main-bar {
   padding-left: calc(var(--km-sidebar-divider-w) + var(--km-sidebar-divider-inset));
 }
+/* The sidebar divider runs up through the action bar to the hairline above it (the Mac header's Divider). */
+#bar:not(.sidebar-hidden) .km-main-bar::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: var(--km-sidebar-divider-w); background: var(--km-border);
+}
+/* Both halves reveal the same highlight without moving the 1px layout line. */
+#bar:not(.sidebar-hidden) .km-main-bar::before, #divider::before {
+  content: ""; position: absolute; inset-block: 0;
+  left: calc((var(--km-sidebar-divider-w) - var(--km-sidebar-divider-highlight)) / 2);
+  width: var(--km-sidebar-divider-highlight); background: var(--km-accent);
+  opacity: 0; transition: opacity var(--km-dur-quick) var(--km-ease-out);
+  pointer-events: none; z-index: 5;
+}
+#app:has(#divider:is(:hover, .drag)) #bar:not(.sidebar-hidden) .km-main-bar::before,
+#divider:is(:hover, .drag)::before { opacity: 1; }
 .km-title {
   flex: 1 1 var(--km-toolbar-title-min); min-width: var(--km-toolbar-title-min);
   height: var(--km-toolbar-btn); padding: 0 4px; border: 1px solid transparent; border-radius: 6px;
@@ -119,14 +145,15 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 }
 #bar.compact .km-title { min-width: var(--km-toolbar-title-compact-min); flex-basis: var(--km-toolbar-title-compact-min); }
 .km-title::placeholder { color: var(--km-muted); opacity: 1; }
-.km-title:disabled { color: var(--km-muted); opacity: 1; }
+.km-title:disabled::placeholder { color: var(--km-text); }
+.km-title:disabled { color: var(--km-text); opacity: 1; }
 .km-title:not(:disabled):not(:read-only):hover { border-color: color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent); }
 .km-cluster { display: flex; align-items: center; gap: var(--km-toolbar-gap); flex: none; }
 
 .km-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: var(--km-toolbar-btn); height: var(--km-toolbar-btn); border-radius: 50%;
-  color: var(--km-text); background: var(--km-bg-elevated); /* flat fill, no glass */
+  color: var(--km-text); background: var(--km-glass); /* translucent and colorless, the Mac's glass */
   border: var(--km-icon-outline) solid color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent);
   transition: transform var(--km-dur-quick) var(--km-ease-out), border-color var(--km-dur-quick) var(--km-ease-out);
 }
@@ -141,7 +168,7 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 }
 .km-btn:not(:disabled):active { transform: scale(var(--km-pressed-scale)); }
 .km-btn.active { color: var(--km-accent); border-color: var(--km-accent); }
-.km-btn:disabled, .km-folder-ctl:disabled { opacity: var(--km-disabled-opacity); }
+.km-btn:disabled, .km-folder-ctl:disabled { color: var(--km-tertiary); border-color: var(--km-tertiary); }
 .km-btn .km-ico { transition: transform var(--km-dur-standard) var(--km-ease-out); }
 .km-btn.more[aria-expanded="true"] .km-ico { transform: rotate(90deg) scale(var(--km-optical, 1)); }
 
@@ -149,14 +176,14 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 .km-folder-ctl {
   position: relative; display: flex; align-items: center; gap: var(--km-icon-label-gap);
   flex: 1 1 0; min-width: 0; height: var(--km-folder-ctl-h); padding-inline: var(--km-folder-ctl-inline);
-  border-radius: var(--km-folder-ctl-radius); background: var(--km-bg-elevated); text-align: left;
+  border-radius: calc(var(--km-folder-ctl-h) / 2); background: var(--km-glass); text-align: left;
   border: var(--km-icon-outline) solid color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent);
   transition: transform var(--km-dur-quick) var(--km-ease-out), border-color var(--km-dur-quick) var(--km-ease-out);
 }
 .km-folder-ctl:not(:disabled):active { transform: scale(var(--km-pressed-wide-scale)); }
 .km-folder-ctl .km-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .km-folder-ctl .km-ico.lead { --km-i: var(--km-folder-ctl-icon); }
-.km-folder-ctl .km-ico.switch { --km-i: var(--km-folder-ctl-switch-icon); color: var(--km-muted); }
+.km-folder-ctl .km-ico.switch { --km-i: var(--km-folder-ctl-switch-icon); }
 
 /* ---- hover hint and overflow popover ---- */
 #hint {
@@ -179,7 +206,7 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 }
 .km-pop-row .km-name { flex: 1 1 auto; white-space: nowrap; }
 .km-pop-row:not(:disabled):hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), transparent); }
-.km-pop-row:disabled { opacity: var(--km-disabled-opacity); }
+.km-pop-row:disabled { color: var(--km-tertiary); }
 .km-pop-row .km-ico { --km-i: var(--km-toolbar-icon); }
 
 /* ---- sidebar and tree ---- */
@@ -196,9 +223,6 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 #divider::after {
   content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--km-sidebar-divider-hit) / -2 + var(--km-sidebar-divider-w) / 2);
   width: var(--km-sidebar-divider-hit); cursor: col-resize; z-index: 5;
-}
-#divider:hover::after, #divider.drag::after {
-  background: linear-gradient(to right, transparent calc(50% - var(--km-sidebar-divider-highlight) / 2), var(--km-accent) 0, var(--km-accent) calc(50% + var(--km-sidebar-divider-highlight) / 2), transparent 0);
 }
 .km-row {
   display: flex; align-items: center; height: var(--km-tree-row-h); border-radius: var(--km-tree-radius);
@@ -229,9 +253,11 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 }
 #empty[hidden], #doc-error[hidden] { display: none; }
 #empty-icon .km-ico { --km-i: var(--km-empty-icon); color: var(--km-muted); }
-#empty h2 { margin: var(--km-empty-icon-title-gap) 0 0; font-size: var(--km-title-size); font-weight: 600; max-width: var(--km-empty-max-text); }
+#empty h2 { margin: var(--km-empty-icon-title-gap) 0 0; font-size: var(--km-empty-title-size); font-weight: 600; max-width: var(--km-empty-max-text); }
 #empty p { margin: var(--km-empty-title-body-gap) 0 0; max-width: var(--km-empty-max-text); color: var(--km-muted); }
 #empty .km-action { margin-top: var(--km-empty-body-action-gap); }
+#empty .km-action { background: var(--km-accent); color: var(--km-accent-text); border-color: transparent; }
+#empty .km-action:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), var(--km-accent)); }
 .km-action {
   display: inline-flex; align-items: center; gap: var(--km-icon-label-gap); height: var(--km-toolbar-btn); padding-inline: var(--km-folder-ctl-inline);
   border-radius: var(--km-tree-radius); background: var(--km-bg-elevated); border: 1px solid var(--km-border);
@@ -245,8 +271,10 @@ button { background: none; border: 0; padding: 0; cursor: default; }
   padding: 8px var(--km-sidebar-inset); border-radius: var(--km-folder-ctl-radius);
   background: var(--km-bg-elevated); border: 1px solid var(--km-danger);
 }
+#notice.ok { border-color: var(--km-border); }
 #notice[hidden] { display: none; }
-#notice button { flex: none; padding: 2px 8px; border-radius: var(--km-tree-radius); }
+/* Actions in the accent ink, so 업데이트 and 확인 read as buttons beside the message text. */
+#notice button { flex: none; padding: 2px 8px; border-radius: var(--km-tree-radius); color: var(--km-accent); font-weight: 500; }
 #notice button:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), transparent); }
 
 /* ---- 문서 내 검색 bar: below the action bar, elevated fill, bottom divider ---- */
@@ -278,14 +306,14 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 }
 .km-chip:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), var(--km-bg)); }
 .km-chip.on { color: var(--km-accent); border-color: var(--km-accent); }
-.km-action:disabled { opacity: var(--km-disabled-opacity); }
+.km-action:disabled { color: var(--km-tertiary); border-color: var(--km-tertiary); }
 
-/* ---- sidebar 문서 검색 field: a capsule like FolderControl, revealed beside the sidebar toggle's magnifier ---- */
+/* ---- sidebar 문서 검색 field: a rounded rectangle (the Mac's DocumentSearchField), revealed beside the sidebar toggle's magnifier ---- */
 #sfield { padding: var(--km-sidebar-section-gap) var(--km-sidebar-inset); }
 #sfield[hidden] { display: none; }
 .km-sfield {
   display: flex; align-items: center; height: var(--km-folder-ctl-h); padding-left: var(--km-folder-ctl-inline);
-  border-radius: var(--km-folder-ctl-radius); background: var(--km-bg-elevated);
+  border-radius: var(--km-folder-ctl-radius); background: var(--km-glass);
   border: var(--km-icon-outline) solid color-mix(in srgb, var(--km-muted) calc(var(--km-icon-outline-opacity) * 100%), transparent);
 }
 .km-sfield:focus-within { border-color: var(--km-accent); }
@@ -352,3 +380,39 @@ button { background: none; border: 0; padding: 0; cursor: default; }
   #pop { animation-name: km-pop-fade; }
 }
 @keyframes km-pop-fade { from { opacity: 0; } }
+
+/* ---- Document row pin and context menu ---- */
+:root {
+  --km-tree-action-icon: 13px; /* KissmarkMetrics.treeRowActionIconSize */
+  --km-tree-action-slot: 22px; /* treeRowActionSlotSize */
+  --km-tree-action-reserve: 24px; /* treeRowActionTrailingReserve */
+  --km-tree-action-muted-opacity: .55; /* treeRowActionMutedOpacity */
+  --km-row-menu-shadow: 0 4px 16px color-mix(in srgb, var(--km-text) 14%, transparent); /* same elevation as #pop */
+}
+.km-row:has(> .km-row-pin) { position: relative; }
+.km-row:has(> .km-row-pin):is(:hover, :focus-within, :has(> .km-row-pin[aria-pressed="true"])) {
+  padding-right: var(--km-tree-action-reserve);
+}
+.km-row-pin {
+  position: absolute; right: var(--km-tree-inline);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--km-tree-action-slot); height: var(--km-tree-action-slot);
+  border-radius: var(--km-tree-radius); color: var(--km-muted);
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--km-dur-quick) var(--km-ease-out);
+}
+.km-row:is(:hover, :focus-within) > .km-row-pin, .km-row-pin[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
+.km-row-pin .km-ico { --km-i: var(--km-tree-action-icon); --km-optical: 1; opacity: var(--km-tree-action-muted-opacity); }
+.km-row-pin[aria-pressed="true"] { color: var(--km-accent); }
+.km-row-pin:is(:hover, :focus-visible, [aria-pressed="true"]) .km-ico { opacity: 1; }
+.km-row-menu {
+  position: fixed; inset: auto; margin: 0; min-width: var(--km-toolbar-overflow-min); padding: var(--km-tree-inline);
+  border-radius: calc(var(--km-tree-radius) + var(--km-tree-inline));
+  color: var(--km-text); background: var(--km-bg-elevated); border: var(--km-icon-outline) solid var(--km-border);
+  box-shadow: var(--km-row-menu-shadow);
+  transform-origin: top left; animation: km-pop var(--km-dur-standard) var(--km-ease-out);
+}
+.km-row-menu .km-pop-row:focus { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), transparent); }
+@media (prefers-reduced-motion: reduce) {
+  .km-row-menu { animation-name: km-pop-fade; }
+}

@@ -284,3 +284,51 @@ test("recovery writes and deletes reach the disk in the order they were asked", 
   gates[0](); await gone;
   assert.deepEqual(seen, [["save", "x"], ["delete"]]);
 });
+
+test("변경 표시 baseline: text at open, then the text when 수정 last started; 저장 keeps it", async () => {
+  fresh();
+  const { s, editorMode } = setup({ doc: file("one") });
+  assert.equal(s.changeBaseline, "one");
+  s.edit();
+  s.setText("two");
+  assert.equal(s.changeBaseline, "one", "typing does not move it");
+  await s.save();
+  assert.equal(s.mode, "read");
+  assert.equal(s.changeBaseline, "one", "저장 keeps the round for Read Mode");
+  s.edit();
+  assert.equal(s.changeBaseline, "two", "the next 수정 starts a new round");
+  s.edit();
+  s.setText("three");
+  s.edit(); // already editing: not a new round
+  assert.equal(s.changeBaseline, "two");
+  assert.equal(DocumentSession.open(file("x"), { ipc: {}, editorMode, changeBaseline: "old" }).changeBaseline, "old", "a rename carries it");
+});
+
+test("변경 표시 baseline: putting the user back in Edit Mode (rename, aborted leave) keeps the round; 수정 starts a new one", async () => {
+  fresh();
+  const { s, editorMode } = setup({ doc: file("one") });
+  s.edit();
+  s.setText("two");
+  await s.commit(); // leave(): back to Read Mode, text "two" written
+  assert.equal(s.mode, "read");
+  s.edit({ resume: true }); // the folder pick was cancelled: the same round goes on
+  assert.equal(s.mode, "edit");
+  assert.equal(s.changeBaseline, "one");
+  // a rename reopens the file in a new session that carries the baseline; the way back must not overwrite it
+  const renamed = DocumentSession.open(file("two"), { ipc: {}, editorMode, changeBaseline: s.changeBaseline });
+  renamed.edit({ resume: true });
+  assert.equal(renamed.changeBaseline, "one");
+  const again = DocumentSession.open(file("two"), { ipc: {}, editorMode, changeBaseline: "one" });
+  again.edit(); // the user's own 수정
+  assert.equal(again.changeBaseline, "two");
+});
+
+test("변경 표시 baseline of a Draft is empty, also after its first 저장", async () => {
+  fresh();
+  const { ipc, editorMode } = setup();
+  const d = DocumentSession.draft({ ipc, editorMode, dir: "C:\\d", title: "N", text: "hello" });
+  assert.equal(d.changeBaseline, "");
+  assert.equal(await d.save(), true);
+  assert.equal(d.path, "C:\\d\\N.md");
+  assert.equal(d.changeBaseline, "");
+});

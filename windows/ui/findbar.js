@@ -3,6 +3,8 @@
 // matching (`KissmarkEditor.find`); nothing here touches the Markdown text. Node can import this file:
 // `document` is only touched inside functions.
 
+import { formatNumber, t } from "./i18n.js";
+
 /** Next active index after `step` (wraps both ways); -1 when nothing matches. Same rule as the editor's `stepIndex`. */
 export function stepIndex(active, total, step) {
   if (total <= 0) return -1;
@@ -90,8 +92,8 @@ export class FindModel {
 /** The status next to the query: "", "결과 없음", "n/total" or the regex error. */
 export function findStatus(m) {
   if (!m.query) return "";
-  if (m.invalidRegex) return "올바르지 않은 정규식";
-  return m.active < 0 ? "결과 없음" : `${m.active + 1}/${m.total}`;
+  if (m.invalidRegex) return t("올바르지 않은 정규식");
+  return m.active < 0 ? t("결과 없음") : t("%lld/%lld", formatNumber(m.active + 1), formatNumber(m.total));
 }
 
 /**
@@ -106,22 +108,22 @@ export function buildFindBar({ model, send, close }) {
   const el = mk("section", "");
   el.id = "findbar";
   el.hidden = true;
-  el.setAttribute("aria-label", "문서 내 검색");
+  el.setAttribute("aria-label", t("문서 내 검색"));
   const heading = mk("h2", "km-find-heading", el);
-  heading.textContent = "문서 내 검색";
+  heading.textContent = t("문서 내 검색");
 
   const top = mk("div", "km-find-row", el);
   const query = mk("input", "km-find-query", top);
   query.type = "text";
-  query.placeholder = "문서에서 찾기";
-  query.setAttribute("aria-label", "문서에서 찾기");
+  query.placeholder = t("문서에서 찾기");
+  query.setAttribute("aria-label", t("문서에서 찾기"));
   query.spellcheck = false;
   const status = mk("span", "km-find-status", top);
   status.setAttribute("role", "status");
   const closeBtn = mk("button", "km-action", top);
   closeBtn.type = "button";
-  closeBtn.textContent = "닫기";
-  closeBtn.setAttribute("aria-label", "찾기 닫기");
+  closeBtn.textContent = t("닫기");
+  closeBtn.setAttribute("aria-label", t("찾기 닫기"));
   closeBtn.addEventListener("click", () => close());
 
   const opts = mk("div", "km-find-row", el);
@@ -133,17 +135,17 @@ export function buildFindBar({ model, send, close }) {
     b.addEventListener("click", () => { model[key] = !model[key]; send(model.search()); refresh(); });
     return [b, key];
   };
-  const chips = [toggle("Aa", "대소문자 구분", "caseSensitive"), toggle("단어", "단어 단위", "wholeWord"), toggle(".*", "정규식", "regex")];
+  const chips = [toggle("Aa", t("대소문자 구분"), "caseSensitive"), toggle(t("단어"), t("단어 단위"), "wholeWord"), toggle(".*", t("정규식"), "regex")];
   mk("span", "km-find-spacer", opts);
   const prev = mk("button", "km-action", opts);
   prev.type = "button";
-  prev.textContent = "이전";
-  prev.setAttribute("aria-label", "이전 결과");
+  prev.textContent = t("이전");
+  prev.setAttribute("aria-label", t("이전 결과"));
   prev.addEventListener("click", () => { send(model.previous()); refresh(); });
   const next = mk("button", "km-action", opts);
   next.type = "button";
-  next.textContent = "다음";
-  next.setAttribute("aria-label", "다음 결과");
+  next.textContent = t("다음");
+  next.setAttribute("aria-label", t("다음 결과"));
   next.addEventListener("click", () => { send(model.next()); refresh(); });
 
   query.addEventListener("input", () => { model.query = query.value; send(model.search()); refresh(); });

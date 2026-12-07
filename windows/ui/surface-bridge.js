@@ -1,19 +1,27 @@
-// Port of Kissmark/Features/Document/SurfaceBridge.swift (no style, review, changes, terminate paths).
+// Port of Kissmark/Features/Document/SurfaceBridge.swift (without WebKit termination handling).
+import { isReviewMessage } from "./review.js";
 // Modes: "read" | "edit". View modes: "render" | "source".
+import { formatNumber, t } from "./i18n.js";
+
 const READY_TIMEOUT_SECONDS = 5;
+const NO_CHANGES = { enabled: false, baseline: "" }; // what a freshly loaded page shows
 
 export class SurfaceBridge {
-  #commands; #onTextChange; #onError; #onReady;
+  #commands; #onTextChange; #onError; #onReady; #onReview;
   #isReady = false;
   #lastPushed = null; #lastMode = null; #lastViewMode = "render"; #lastInfo = null;
   #suppressNextPush = false;
   #pendingText = ""; #pendingMode = "read"; #pendingViewMode = "render"; #pendingInfo = null;
+  #lastStyle = null; #pendingStyle = null;
+  #lastChanges = NO_CHANGES; #pendingChanges = NO_CHANGES;
+  #pendingReview = null;
 
-  constructor({ commands, onTextChange, onError, onReady }) {
+  constructor({ commands, onTextChange, onError, onReady, onReview }) {
     this.#commands = commands;
     this.#onTextChange = onTextChange;
     this.#onError = onError;
     this.#onReady = onReady;
+    this.#onReview = onReview;
   }
 
   get isReady() { return this.#isReady; }
@@ -25,6 +33,8 @@ export class SurfaceBridge {
     this.#lastMode = null;
     this.#lastViewMode = viewMode;
     this.#lastInfo = null;
+    this.#lastStyle = null;
+    this.#lastChanges = NO_CHANGES;
     this.#suppressNextPush = false;
   }
 
@@ -40,6 +50,24 @@ export class SurfaceBridge {
     if (this.#isReady) this.#pushIfNeeded();
   }
 
+  updateReview(review) {
+    this.#pendingReview = review;
+    if (this.#isReady) this.#commands.setReview?.(review);
+  }
+
+  // 변경 표시: a snapshot of { enabled, baseline }, like `updateInfo`. It is sent when `enabled` flips (turning off sends the
+  // current baseline too) and when the baseline changes while on; a baseline change while staying off is not sent.
+  updateChanges({ enabled, baseline }) {
+    this.#pendingChanges = { enabled: !!enabled, baseline };
+    if (this.#isReady) this.#pushIfNeeded();
+  }
+
+  // The caller sends a fresh style snapshot. This path never touches text echo suppression.
+  updateStyle(variables) {
+    this.#pendingStyle = variables;
+    if (this.#isReady) this.#pushStyle();
+  }
+
   receive(msg) {
     switch (msg.type) {
       case "ready":
@@ -47,7 +75,9 @@ export class SurfaceBridge {
         this.#onError(null);
         if (msg.markdown != null) this.#lastPushed = msg.markdown;
         if (msg.mode != null) this.#lastMode = msg.mode;
+        this.#pushStyle();
         this.#pushIfNeeded();
+        this.#commands.setReview?.(this.#pendingReview);
         this.#onReady?.();
         break;
       case "change":
@@ -58,14 +88,30 @@ export class SurfaceBridge {
         this.#onTextChange(msg.markdown);
         break;
       case "error":
-        this.#onError(msg.message);
+        console.error("editor error:", msg.message); // detail stays in the log; the UI gets localized text
+        this.#onError(t("편집기 오류"));
         break;
+      default:
+        if (this.#isReady && isReviewMessage(msg)) this.#onReview?.(msg);
     }
   }
 
   readyTimedOut() {
     if (this.#isReady) return;
-    this.#onError(`편집기가 ${READY_TIMEOUT_SECONDS}초 안에 준비되지 않았습니다.`);
+    this.#onError(t("편집기가 %lld초 안에 준비되지 않았습니다.", formatNumber(READY_TIMEOUT_SECONDS)));
+  }
+
+  #pushStyle() {
+    const next = this.#pendingStyle;
+    if (!next) return;
+    const previous = this.#lastStyle ?? {};
+    const removed = Object.keys(previous).filter((key) => !Object.hasOwn(next, key));
+    const changed = Object.keys(next).filter((key) => previous[key] !== next[key]);
+    if (!changed.length && !removed.length) return;
+    const colorKey = (key) => key.startsWith("--km-theme-") || key.endsWith("-color");
+    const crossfade = this.#lastStyle !== null && (changed.some(colorKey) || removed.some(colorKey));
+    this.#lastStyle = next;
+    this.#commands.setStyle(next, removed, crossfade);
   }
 
   #pushIfNeeded() {
@@ -81,6 +127,11 @@ export class SurfaceBridge {
     if (info !== null && info !== this.#lastInfo) {
       this.#lastInfo = info; // a snapshot: the caller may mutate and resend the same object
       this.#commands.setDocumentInfo(this.#pendingInfo);
+    }
+    const c = this.#pendingChanges, l = this.#lastChanges;
+    if (c.enabled !== l.enabled || (c.enabled && c.baseline !== l.baseline)) {
+      this.#lastChanges = c;
+      this.#commands.setChanges(c);
     }
     if (this.#suppressNextPush) {
       this.#suppressNextPush = false;

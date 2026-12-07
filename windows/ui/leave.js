@@ -1,5 +1,6 @@
 // Leaving the open Document: the 저장 / 저장 안 함 / 취소 and 다시 시도 / 변경 내용 버리고 닫기 / 취소 decisions,
 // the window close and the launch recovery offer. No DOM: every collaborator comes in through `createLeave`.
+import { t } from "./i18n.js";
 
 /**
  * @param {{
@@ -40,8 +41,8 @@ export function createLeave(d) {
 
   async function draftDecision(session) {
     const a = await d.dialog.ask({
-      title: "새 문서를 저장할까요?", body: "저장하지 않으면 새 문서의 내용이 사라집니다.",
-      buttons: [{ label: "저장", value: "save" }, { label: "저장 안 함", value: "discard", danger: true }, { label: "취소", value: "cancel" }],
+      title: t("새 문서를 저장할까요?"), body: t("저장하지 않으면 새 문서의 내용이 사라집니다."),
+      buttons: [{ label: t("저장"), value: "save" }, { label: t("저장 안 함"), value: "discard", danger: true }, { label: t("취소"), value: "cancel" }],
       escape: "cancel",
     });
     if (a === "discard") { await discarded(session); return true; }
@@ -63,9 +64,9 @@ export function createLeave(d) {
     for (;;) {
       d.refresh();
       const a = await d.dialog.ask({
-        title: "문서를 저장하지 못했습니다",
-        body: d.failReasons[session.saveError] ?? "파일이 읽기 전용이거나 다른 프로그램이 사용 중일 수 있습니다.",
-        buttons: [{ label: "다시 시도", value: "retry" }, { label: "변경 내용 버리고 닫기", value: "discard", danger: true }, { label: "취소", value: "cancel" }],
+        title: t("문서를 저장하지 못했습니다"),
+        body: d.failReasons[session.saveError] ?? t("파일이 읽기 전용이거나 다른 프로그램이 사용 중일 수 있습니다."),
+        buttons: [{ label: t("다시 시도"), value: "retry" }, { label: t("변경 내용 버리고 닫기"), value: "discard", danger: true }, { label: t("취소"), value: "cancel" }],
         escape: "cancel",
       });
       if (a === "discard") { await discarded(session); return true; }
@@ -86,13 +87,13 @@ export function createLeave(d) {
         const r = self.leftovers[0];
         offering = true;
         const a = await d.dialog.ask({
-          title: "복구할 문서가 있습니다",
-          body: r.originalPath ? `저장되지 않은 채 남은 내용입니다. 원래 문서: ${r.originalPath}` : "저장되지 않은 채 남은 새 문서의 내용입니다.",
-          buttons: [{ label: "열기", value: "open" }, { label: "버리기", value: "discard", danger: true }],
+          title: t("복구할 문서가 있습니다"),
+          body: r.originalPath ? t("저장되지 않은 채 남은 내용입니다. 원래 문서: %@", r.originalPath) : t("저장되지 않은 채 남은 새 문서의 내용입니다."),
+          buttons: [{ label: t("열기"), value: "open" }, { label: t("버리기"), value: "discard", danger: true }],
         }).finally(() => { offering = false; }); // no Escape: the file goes only on 버리기, or stays for the next launch
         const drop = () => { if (self.leftovers[0] === r) self.leftovers.shift(); };
         if (a === "discard") {
-          try { await d.ipc.deleteDraftRecovery(r.id); } catch { d.notice("복구 파일을 지우지 못했습니다."); }
+          try { await d.ipc.deleteDraftRecovery(r.id); } catch { d.notice(t("복구 파일을 지우지 못했습니다.")); }
           drop();
         } else if (a === "open") {
           if (!(await leave())) return;

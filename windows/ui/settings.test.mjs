@@ -1,9 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizePath, togglePin, touchRecent, pinnedRows, recentRows } from "./settings.js";
+import { normalizePath, togglePin, touchRecent, pinnedRows, recentRows, sanitizeSidebarShortcut, textLintEnabled } from "./settings.js";
 
 const all = () => true;
 const nfd = (s) => s.normalize("NFD");
+
+test("the sidebar shortcut defaults to empty and keeps only valid, unused combinations", () => {
+  for (const value of [undefined, null, "", 7, {}, "KeyK", "Ctrl+Alt+", "Ctrl+KeyQ\n", "F25", "F5", "Ctrl+KeyS"]) {
+    assert.equal(sanitizeSidebarShortcut(value), null);
+  }
+  assert.equal(sanitizeSidebarShortcut("Ctrl+Alt+Shift+KeyK"), "Ctrl+Alt+Shift+KeyK");
+  assert.equal(sanitizeSidebarShortcut("F8"), "F8");
+});
+
+test("text cleanup defaults on and honors a saved opt-out", () => {
+  assert.equal(textLintEnabled(JSON.parse('{}')), true);
+  assert.equal(textLintEnabled(JSON.parse('{"textLintEnabled":false}')), false);
+  assert.equal(textLintEnabled(JSON.parse('{"textLintEnabled":true}')), true);
+});
 
 test("normalizePath: case and separators", () => {
   assert.equal(normalizePath("c:\\A\\b.md"), normalizePath("C:/a/B.md"));
