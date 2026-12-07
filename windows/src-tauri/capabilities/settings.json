@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "The Settings window reaches the app commands load_preferences, save_preferences, show_settings, system_appearance, open_release_page, list_connection_instances, probe_connection_instance, discover_connection_clients, load_connection_selections, set_connection_selection, connection_helper_path and pick_connection_project (main.rs allows nothing else). Its only plugin commands are the two window state reads the connections tab needs to probe only while it is visible",
+  "windows": ["settings"],
+  "permissions": ["core:window:allow-is-visible", "core:window:allow-is-minimized"]
+}

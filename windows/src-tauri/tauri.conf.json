@@ -20,10 +20,25 @@
         "dragDropEnabled": false,
         "browserAcceleratorKeys": false,
         "scrollBarStyle": "fluentOverlay"
+      },
+      {
+        "label": "settings",
+        "url": "index.html?settings",
+        "visible": false,
+        "create": false,
+        "center": true,
+        "resizable": true,
+        "width": 680,
+        "height": 600,
+        "minWidth": 560,
+        "minHeight": 440,
+        "dragDropEnabled": false,
+        "browserAcceleratorKeys": false,
+        "scrollBarStyle": "fluentOverlay"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost https://api.github.com; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
@@ -36,7 +51,8 @@
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Korean"]
+        "languages": ["Korean", "English"],
+        "installerHooks": "nsis/installer-hooks.nsh"
       }
     }
   }

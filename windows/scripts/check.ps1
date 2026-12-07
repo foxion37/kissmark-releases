@@ -57,6 +57,11 @@ try {
         Step "tauri build" { npx tauri build }
     } finally { Pop-Location }
 
+    # Cargo tests and Tauri's release build both include the second [[bin]].
+    $helper = Join-Path $target "release\kissmark-mcp.exe"
+    if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) { throw "missing MCP helper: $helper" }
+    Write-Host "MCP helper: $helper"
+
     Write-Host "==> installer folder: $nsis"
     $files = @(Get-ChildItem -File $nsis)
     $files | ForEach-Object { Write-Host ("{0}  {1} bytes  sha256 {2}" -f $_.Name, $_.Length, (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()) }

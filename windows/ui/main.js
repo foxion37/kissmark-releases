@@ -7,13 +7,29 @@ import { SurfaceBridge } from "./surface-bridge.js";
 import { DocumentSession } from "./session.js";
 import * as realIpc from "./ipc.js";
 import { buildSections, buildSearchField, FolderTree, listErrorText, movePath, renderSections, renderTree, SettingsStore } from "./sidebar.js";
-import { normalizePath, togglePin, touchRecent } from "./settings.js";
+import { normalizePath, sanitizeSidebarShortcut, textLintEnabled, togglePin, touchRecent } from "./settings.js";
 import { routeKey } from "./keys.js";
+import { DocumentZoom } from "./zoom.js";
 import { buildActionBar, chooseLayout, icon, isSourceOnly, readTokens, SidebarPresentation } from "./actionbar.js";
 import { buildFindBar, FindModel } from "./findbar.js";
 import { buildDialog } from "./dialog.js";
 import { buildSearchSheet, SearchModel } from "./search.js";
 import { createLeave } from "./leave.js";
+import { mountSettings } from "./settings-window.js";
+import { createMirrorQueue, failureNotice } from "./mirror.js";
+import { applyChrome, documentStyle, effectiveScheme, resolveSystemPalette, setEditorStyle, watchSystemAppearance } from "./style.js";
+import { createUpdateChecker, newVersionText, openReleaseFailedText, openReleasePage } from "./update.js";
+import { initI18n, t } from "./i18n.js";
+import { Review } from "./review.js";
+
+// Both Tauri windows use the same bundled entry. Only the main window starts the document shell.
+if (new URLSearchParams(location.search).has("settings")) {
+  mountSettings();
+} else {
+  void mountMain().catch(console.error);
+}
+
+async function mountMain() {
 
 const $ = (id) => document.getElementById(id);
 const tokens = readTokens();
@@ -25,6 +41,7 @@ let shownDoc = 0;               // bumped when a different Document (or Draft) r
 let shellMode = "read";         // what the editor was last told; the session's mode lags it inside commit()
 let viewMode = "render";
 let sourceOnly = false;         // the open Document is above the size limit: 코드 보기 only, the toggle is disabled
+let showsChanges = false;       // 변경 표시 of the open Document; a newly opened Document starts off
 const sidebarPres = new SidebarPresentation(tokens.autoCollapse);
 sidebarPres.update(window.innerWidth);
 let relative = null;            // the open Document's path inside the Folder, from the read / create / rename result
@@ -36,6 +53,9 @@ const log = [];                 // editor messages (newest 500), for the CDP che
 // ---- one queue for every action that can leave or replace the open Document ----
 let queue = Promise.resolve();
 const serial = (fn) => (...a) => (queue = queue.then(() => fn(...a)).then(() => flow.offerRecovery()).catch((e) => console.error(e)));
+// Waits for what is queued (a rename the title field's blur just scheduled) without joining the queue: a clipboard write
+// that hangs on a permission prompt must not hold up every other action.
+const afterQueue = (fn) => async (...args) => { await queue; return fn(...args); };
 
 // ---- settings (shape: `Settings` in src-tauri/src/settings.rs): one chained save queue; a failed load starts from these ----
 const store = new SettingsStore({
@@ -46,6 +66,11 @@ const store = new SettingsStore({
     recentCount: 8, infoExpanded: true, pinned: [], recent: [],
   },
 });
+const startupSettings = await store.init();
+const language = initI18n(startupSettings.language);
+window.__kissmarkLocalization = { language, t };
+$("doc").title = t("문서");
+$("notice").lastElementChild.textContent = t("확인");
 let model = { pinned: [], recents: [] };  // 고정됨 / 최근 rows from the last buildSections
 let known = new Map();                    // normalized path -> file exists, same call
 let sectionSeq = 0;
@@ -55,12 +80,13 @@ sectionsEl.hidden = true;
 $("sidebar").prepend(sectionsEl);
 
 // ---- document info (DocumentEditorScreen.info) ----
-const date = (ms) => (ms == null ? "없음" : new Intl.DateTimeFormat("ko-KR", { dateStyle: "long", timeStyle: "short" }).format(ms));
-const SAVE_LABEL = { saved: "저장됨", saving: "저장 중", failed: "저장 실패", unsaved: "저장 안 됨" };
+const dateFormat = new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" });
+const date = (ms) => (ms == null ? t("없음") : dateFormat.format(ms));
+const SAVE_LABEL = { saved: t("저장됨"), saving: t("저장 중"), failed: t("저장 실패"), unsaved: t("저장 안 됨") };
 function info() {
   if (!session) return null;
   if (session.path === null) {
-    return { path: "새 문서", saveState: "unsaved", saveLabel: SAVE_LABEL.unsaved, modified: "없음", created: "없음", expanded: store.value.infoExpanded };
+    return { path: t("새 문서"), saveState: "unsaved", saveLabel: SAVE_LABEL.unsaved, modified: date(null), created: date(null), expanded: store.value.infoExpanded };
   }
   const saveState = session.saveError ? "failed" : session.isDirty && session.mode === "edit" ? "saving" : "saved";
   return {
@@ -71,6 +97,11 @@ function info() {
 
 // ---- editor + bridge ----
 const surface = new Surface($("doc"));
+const zoom = new DocumentZoom(window.localStorage);
+surface.setZoom(zoom.level);
+function applyZoom(command) {
+  if (zoom.perform(command)) surface.setZoom(zoom.level);
+}
 const edit = () => surface.editor;
 const bridge = new SurfaceBridge({
   commands: {
@@ -78,6 +109,9 @@ const bridge = new SurfaceBridge({
     setViewMode: (m) => edit()?.setViewMode(m),
     setMarkdown: (t) => edit()?.setMarkdown(t),
     setDocumentInfo: (i) => edit()?.setDocumentInfo(i),
+    setChanges: (c) => edit()?.setChanges(c),
+    setReview: (payload) => edit()?.setReview(payload),
+    setStyle: (variables, removed, crossfade) => setEditorStyle($("doc"), variables, removed, crossfade),
   },
   // Order matters: bridge.update({ text }) first, any info push after it, or the info push consumes
   // the pending echo suppression and the next push sends stale text.
@@ -93,7 +127,32 @@ const bridge = new SurfaceBridge({
     el.hidden = !message;
   },
   onReady: () => { clearTimeout(readyTimer); resendFind(); },
+  onReview: (message) => review.receive(message, reviewText),
 });
+const review = new Review({
+  ipc: realIpc,
+  storage: window.localStorage,
+  push: (payload) => bridge.updateReview(payload),
+  enqueue: (job) => serial(job)(),
+  onError: (kind) => notice(kind === "open" ? t("검토 기록을 불러오지 못했습니다.") : t("검토 기록을 저장하지 못했습니다.")),
+  formatDate: (ms) => new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: "long", timeStyle: "short" }).format(ms),
+});
+function reviewText() {
+  return shellMode === "edit" ? edit()?.getMarkdown() ?? session.text : session.text;
+}
+const osScheme = matchMedia("(prefers-color-scheme: dark)");
+let preferences = {};
+let sidebarShortcut = null;
+function applyAppearance() {
+  const root = document.documentElement;
+  const scheme = effectiveScheme(preferences.appearance, osScheme.matches);
+  const palette = applyChrome(root, preferences, scheme, resolveSystemPalette(root, scheme));
+  bridge.updateStyle(documentStyle(preferences.typography, scheme, palette));
+}
+osScheme.addEventListener("change", applyAppearance);
+window.addEventListener("focus", applyAppearance);
+const appVersion = watchSystemAppearance(applyAppearance);
+const runUpdateCheck = createUpdateChecker();
 const current = (text = session.text) => ({ text, mode: shellMode, viewMode });
 
 surface.onMessage = (m) => {
@@ -112,12 +171,19 @@ const editorMode = {
   toEdit: async () => { shellMode = "edit"; bridge.update(current()); surface.focus(); },
 };
 // The session has no change event: after a write or create settles (and the session has taken its result), refresh.
+const mirrorQueue = createMirrorQueue(realIpc.mirrorDocument);
 const ipc = {
   ...realIpc,
+  mirrorDocument: mirrorQueue.enqueue, // returns at once; saves never wait for the mirror
   async writeDocument(...a) { try { return await realIpc.writeDocument(...a); } finally { setTimeout(refresh, 0); } },
   async createDocument(...a) {
-    try { const f = await realIpc.createDocument(...a); relative = f.relative; touch(f.path); return f; }
-    finally { setTimeout(() => { reloadTree(session?.path); refresh(); }, 0); }
+    try {
+      const f = await realIpc.createDocument(...a);
+      relative = f.relative;
+      touch(f.path);
+      await review.open(f);
+      return f;
+    } finally { setTimeout(() => { reloadTree(session?.path); refresh(); }, 0); }
   },
 };
 
@@ -125,14 +191,22 @@ function loadSurface() {
   bridge.didStartLoading(viewMode);
   bridge.update(current());
   bridge.updateInfo(info());
+  pushChanges();
   $("doc").classList.remove("gone");
   surface.load({ text: session.text, mode: shellMode, viewMode });
   clearTimeout(readyTimer);
   readyTimer = setTimeout(() => bridge.readyTimedOut(), READY_TIMEOUT_MS);
 }
 
-function unload() {
-  session = null; shownDoc++; shellMode = "read"; viewMode = "render"; sourceOnly = false; relative = null;
+// The baseline lives in the session (the text when 수정 last started); the bridge resends it after every load.
+function pushChanges() {
+  bridge.updateChanges({ enabled: showsChanges && !!session, baseline: session?.changeBaseline ?? "" });
+}
+
+async function unload() {
+  if (session?.path != null) await realIpc.closeDocument();
+  review.clear();
+  session = null; shownDoc++; shellMode = "read"; viewMode = "render"; sourceOnly = false; showsChanges = false; relative = null;
   clearTimeout(readyTimer);
   bridge.didStartLoading();
   $("doc-error").hidden = true;
@@ -141,40 +215,92 @@ function unload() {
 }
 
 // ---- notices ----
-function notice(text) {
+function notice(text, ok = false) {
   const n = $("notice");
   n.firstElementChild.textContent = text;
+  n.setAttribute("role", ok ? "status" : "alert");
+  n.classList.toggle("ok", ok);
   n.hidden = false;
 }
 $("notice").lastElementChild.addEventListener("click", () => { $("notice").hidden = true; });
-const READ_ERROR = { notUtf8: "UTF-8 문서만 열 수 있습니다.", notFound: "문서를 찾을 수 없습니다.", outsideFolder: "선택한 폴더 밖의 문서입니다." };
+
+let archiveMirrorFailures = null;
+function reportMirrorFailures(paths) {
+  if (archiveMirrorFailures && Array.isArray(paths)) {
+    paths.forEach((path) => archiveMirrorFailures.add(path));
+    return;
+  }
+  const text = failureNotice(paths);
+  if (!text) return;
+  const n = $("notice");
+  const existing = n.hidden ? "" : n.firstElementChild.textContent;
+  if (!existing.split("\n").includes(text)) notice(existing ? `${existing}\n${text}` : text);
+}
+
+function showUpdateNotice(version) {
+  const n = $("notice");
+  if (!n.hidden) return; // Leave any active document notice visible.
+  notice(newVersionText(version), true); // news, not an error: the neutral status notice
+  const action = document.createElement("button");
+  action.type = "button";
+  action.textContent = t("업데이트");
+  action.addEventListener("click", async () => {
+    try {
+      await openReleasePage();
+      if (action.isConnected) n.hidden = true;
+    } catch {
+      if (action.isConnected) { notice(openReleaseFailedText()); n.lastElementChild.focus(); } // the button is gone: keep focus in the notice
+    }
+  });
+  n.firstElementChild.append(" ", action);
+  setTimeout(() => {
+    if (action.isConnected && !n.contains(document.activeElement) && !n.matches(":hover")) n.hidden = true;
+  }, 10_000);
+}
+
+async function checkForUpdateAtLaunch() {
+  if (!preferences.updates) return; // settings did not load: the user's 업데이트 확인 choice is unknown, so do not ask GitHub
+  const result = await runUpdateCheck(await appVersion, preferences.updates.enabled);
+  if (result?.latest && preferences.updates?.enabled !== false) showUpdateNotice(result.latest);
+}
+const READ_ERROR = {
+  notUtf8: t("UTF-8 문서만 열 수 있습니다."),
+  notFound: t("문서를 찾을 수 없습니다."),
+  outsideFolder: t("선택한 폴더 밖의 문서입니다."),
+};
 const FAIL_REASON = {
-  invalidName: "새 문서 이름을 다시 확인하세요.",
-  changedExternally: "문서가 Kissmark 밖에서 바뀌었습니다. 문서를 다시 열거나, 편집 내용을 다른 곳에 복사해 두세요.",
+  invalidName: t("새 문서 이름을 다시 확인하세요."),
+  changedExternally: [t("문서가 Kissmark 밖에서 바뀌었습니다."), t("문서를 다시 열거나, 편집 내용을 다른 곳에 복사해 두세요.")].join(" "),
 };
 // Why a write failed, for the open session.
 function failureText() {
-  return FAIL_REASON[session.saveError] ?? "문서를 저장하지 못했습니다.";
+  return FAIL_REASON[session.saveError] ?? t("문서를 저장하지 못했습니다.");
 }
 
 // ---- chrome ----
+const toggleSidebar = () => { sidebarPres.toggle(); render(); };
 const bar = buildActionBar({
-  toggleSidebar: () => { sidebarPres.toggle(); render(); },
+  toggleSidebar,
   toggleSearch,
   chooseFolder: serial(chooseFolder),
   rename: serial(rename),
   new: serial(newDocument),
   source: () => { if (!session || sourceOnly) return; viewMode = viewMode === "source" ? "render" : "source"; bridge.update(current()); render(); },
+  changes: toggleChanges,
   find: openFind,
   mode: serial(toggleMode),
   pin: serial(pinDocument),
+  archive: serial(archiveDocument),
+  copyPath: afterQueue(copyPath), // behind a pending rename: the path is the renamed one
+  reveal: afterQueue(revealInExplorer),
+  settings: serial(openSettings),
   close: serial(closeDocument),
 });
 $("app").prepend(bar.el);
 
 function barState() {
   return {
-    hasFolder: !!folder, folderName: folder?.name ?? null, hasDocument: !!session,
+    hasFolder: !!folder, folderName: folder?.name ?? null, hasDocument: !!session, hasFile: session?.path != null, showsChanges,
     canPin: session?.path != null && known.get(normalizePath(session.path)) !== false,
     pinned: session?.path != null && store.value.pinned.some((r) => normalizePath(r.path) === normalizePath(session.path)),
     title: session?.title ?? "", doc: shownDoc, mode: shellMode, viewMode, sourceOnly, sidebarShown: sidebarPres.isVisible,
@@ -188,17 +314,17 @@ function renderEmpty() {
   if (session) return;
   let glyph, title, body, label, action;
   if (!folder) {
-    glyph = "folder-open"; title = "폴더를 여세요"; body = "폴더를 고르면 그 안의 Markdown 문서를 볼 수 있습니다.";
-    label = "열기"; action = "folder"; el.dataset.action = "open";
+    glyph = "folder-open"; title = t("폴더를 여세요"); body = t("폴더를 고르면 그 안의 Markdown 문서를 볼 수 있습니다.");
+    label = t("열기"); action = "folder"; el.dataset.action = "open";
   } else if (folder.tree.rows().length && folder.tree.rows().every((r) => r.kind === "error")) {
-    glyph = "folder-open"; title = "폴더를 열 수 없습니다"; body = listErrorText(folder.tree.rows()[0].name);
-    label = "열기"; action = "folder"; el.dataset.action = "open";
+    glyph = "folder-open"; title = t("폴더를 열 수 없습니다"); body = listErrorText(folder.tree.rows()[0].name);
+    label = t("열기"); action = "folder"; el.dataset.action = "open";
   } else if (!folder.tree.rows().length) {
-    glyph = "file-text"; title = "문서가 없습니다"; body = "이 폴더에는 Markdown 문서가 없습니다. 새로 만드세요.";
-    label = "새 문서"; action = "plus"; el.dataset.action = "new";
+    glyph = "file-text"; title = t("문서가 없습니다"); body = t("이 폴더에는 Markdown 문서가 없습니다. 새로 만드세요.");
+    label = t("새 문서"); action = "plus"; el.dataset.action = "new";
   } else {
-    glyph = "file-text"; title = "문서를 선택하세요"; body = "폴더 트리에서 Markdown 문서를 고르거나, 새로 만드세요.";
-    label = "새 문서"; action = "plus"; el.dataset.action = "new";
+    glyph = "file-text"; title = t("문서를 선택하세요"); body = t("폴더 트리에서 Markdown 문서를 고르거나, 새로 만드세요.");
+    label = t("새 문서"); action = "plus"; el.dataset.action = "new";
   }
   $("empty-icon").replaceChildren(icon(glyph, "empty"));
   $("empty-icon").firstChild.style.setProperty("--km-i", "var(--km-empty-icon)");
@@ -221,7 +347,8 @@ const touch = (path) => changeSettings((s) => touchRecent(s, path, Date.now()));
 
 async function rebuildSections() {
   const seq = ++sectionSeq;
-  const m = await buildSections(store.value, realIpc.existing, session?.path != null ? [session.path] : []);
+  const settings = { ...store.value, recentCount: preferences.recentCount ?? store.value.recentCount };
+  const m = await buildSections(settings, realIpc.existing, session?.path != null ? [session.path] : []);
   if (seq !== sectionSeq) return;
   model = m; known = m.known;
   paintSections();
@@ -238,17 +365,40 @@ function paintSections() {
   const sb = store.value.sidebar;
   renderSections(sectionsEl, {
     sections: [
-      { id: "pinned", title: "고정됨", rows: model.pinned, expanded: sb.pinnedExpanded },
-      { id: "recents", title: "최근", rows: model.recents, expanded: sb.recentsExpanded },
+      { id: "pinned", title: t("고정됨"), rows: model.pinned, expanded: sb.pinnedExpanded },
+      { id: "recents", title: t("최근"), rows: model.recents, expanded: sb.recentsExpanded },
     ],
     selected: session?.path ?? null,
-  }, { open: serial(openDocument), toggle: toggleSection });
+  }, sidebarActions(toggleSection));
+}
+
+const rowActions = {
+  open: serial(openDocument),
+  pin: serial(pinDocument),
+  archive: serial(archiveDocument),
+  copyPath: afterQueue(copyPath),
+  reveal: afterQueue(revealInExplorer),
+  rename: serial(async (path) => {
+    await openDocument(path);
+    if (session?.path == null || normalizePath(session.path) !== normalizePath(path)) return;
+    startEdit();
+    bar.focusTitle();
+  }),
+};
+
+function sidebarActions(toggle) {
+  const pinned = new Set(store.value.pinned.map((row) => normalizePath(row.path)));
+  return { ...rowActions, toggle, pinned: (path) => pinned.has(normalizePath(path)) };
+}
+
+function paintTree() {
+  if (folder) renderTree($("tree"), folder.tree, sidebarActions(toggleFolder));
+  else $("tree").replaceChildren();
 }
 
 function renderSidebar() {
   paintSections();
-  if (folder) renderTree($("tree"), folder.tree, { open: serial(openDocument), toggle: toggleFolder });
-  else $("tree").replaceChildren();
+  paintTree();
 }
 
 // ---- 문서 검색 (sheet + sidebar field) and 문서 내 검색 (find bar) ----
@@ -265,6 +415,8 @@ const searchEvents = listen
     listen("search-done", (e) => searchModel.receiveDone(e.payload)),
   ])
   : Promise.resolve();
+// Rust emits the full target paths whenever new mirror failures arise (saves, archive and rename included).
+void listen?.("mirror-failures", (e) => reportMirrorFailures(e.payload)).catch(console.error);
 const searchModel = new SearchModel({
   searchFolder: async (q, id) => { await searchEvents; return realIpc.searchFolder(q, id); },
   cancelSearch: realIpc.cancelSearch,
@@ -359,6 +511,7 @@ function render() {
 // Info, bar and the title; no tree rebuild (keeps hover and focus while typing).
 function refresh() {
   bridge.updateInfo(info());
+  pushChanges();
   bar.update(barState());
 }
 
@@ -383,6 +536,8 @@ window.addEventListener("resize", () => {
 // Sidebar resize by the divider's hit zone, clamped to the idiom's limits.
 $("divider").addEventListener("pointerdown", (e) => {
   const div = $("divider");
+  if (e.button !== 0 || div.classList.contains("drag")) return;
+  clearTimeout(resizeTimer); // a pending double-click reset must not end km-resizing mid-drag
   div.setPointerCapture(e.pointerId);
   div.classList.add("drag");
   $("body").classList.add("km-resizing");
@@ -391,11 +546,20 @@ $("divider").addEventListener("pointerdown", (e) => {
     div.classList.remove("drag");
     $("body").classList.remove("km-resizing");
     div.removeEventListener("pointermove", move);
-    div.removeEventListener("pointerup", up);
+    div.removeEventListener("lostpointercapture", up);
     store.update((s) => ({ ...s, sidebarWidth }));
   };
   div.addEventListener("pointermove", move);
-  div.addEventListener("pointerup", up);
+  div.addEventListener("lostpointercapture", up);
+});
+// Double-click returns to the default width, without a width animation (a drag has none either).
+$("divider").addEventListener("dblclick", () => {
+  sidebarWidth = tokens.sidebarIdeal;
+  $("body").classList.add("km-resizing");
+  layout();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => $("body").classList.remove("km-resizing"), 150);
+  store.update((s) => ({ ...s, sidebarWidth }));
 });
 
 // ---- tree ----
@@ -424,12 +588,12 @@ const flow = createLeave({
   session: () => session, folder: () => folder, dialog: dlg, ipc: realIpc, notice, refresh,
   updateEditor: () => bridge.update(current()),
   failReasons: FAIL_REASON, openRecovered,
-  settle: () => store.idle(), destroy: () => win.destroy(), serial,
+  settle: () => store.idle(), destroy: async () => { await mirrorQueue.idle(); await win.destroy(); }, serial,
 });
 const leave = flow.leave;
 
 // An action that left the Document and then aborted puts the user back where they were, as rename() does.
-const resume = (wasEditing) => { if (wasEditing) startEdit(); };
+const resume = (wasEditing) => { if (wasEditing) startEdit({ resume: true }); };
 
 // Opens `root` as the Folder (Rust already holds it as the root: pick_folder or the launch-time load_settings).
 async function setFolder(root) {
@@ -443,9 +607,9 @@ async function chooseFolder() {
   const wasEditing = session?.mode === "edit";
   if (!(await leave())) return;
   let picked;
-  try { picked = await realIpc.pickFolder(); } catch { notice("폴더를 선택하지 못했습니다"); return resume(wasEditing); }
+  try { picked = await realIpc.pickFolder(t("폴더 열기")); } catch { notice(t("폴더를 선택하지 못했습니다")); return resume(wasEditing); }
   if (!picked) return resume(wasEditing);
-  unload();
+  await unload();
   await setFolder(picked);
   changeSettings((s) => s); // Rust's root changed: the save writes the new `folder`
 }
@@ -457,29 +621,78 @@ function resetFind() {
   findUI.refresh();
 }
 
-async function openDocument(path) {
-  if (session?.path != null && normalizePath(session.path) === normalizePath(path)) return;
+function mayReloadDocument() {
+  if (shellMode === "edit" && !session.isDirty) {
+    const editor = edit();
+    // Leaving edit in the editor synchronously posts an actual pending change.
+    // Restore it in the same turn, leaving the shell and session in Edit Mode.
+    editor?.setMode("read");
+    editor?.setMode("edit");
+  }
+  const titleField = bar.el.querySelector(".km-title");
+  const pendingTitle = !titleField.readOnly && titleField.value !== titleField.dataset.value;
+  if (!session.isDirty && !pendingTitle) return true;
+  notice(t("저장되지 않은 변경이 있어 새로고침하지 않았습니다."));
+  return false;
+}
+
+async function openDocument(path, { reload = false, load = realIpc.openDocument } = {}) {
+  if (reload) {
+    if (!mayReloadDocument()) return;
+  } else if (load === realIpc.openDocument && session?.path != null) {
+    const currentPath = session.path;
+    // A saved row may use another spelling. Rust decides whether it resolves to the same file.
+    const same = currentPath === path || (normalizePath(currentPath) === normalizePath(path) &&
+      (await realIpc.readDocument(path).catch(() => null))?.path === currentPath);
+    if (same) {
+      await review.open({ path: currentPath, text: reviewText() });
+      return;
+    }
+  }
   const wasEditing = session?.mode === "edit";
-  if (!(await leave())) return;
-  resetFind();
+  if (!reload && !(await leave())) return;
+  if (!reload) resetFind();
+  const reloadText = reload ? session.text : null;
   let file;
-  try { file = await realIpc.readDocument(path); } catch (e) { notice(READ_ERROR[e?.code] ?? "문서를 열지 못했습니다."); return resume(wasEditing); }
+  try {
+    file = await load(path);
+  } catch (e) {
+    notice(READ_ERROR[e?.code] ?? t("문서를 열지 못했습니다"));
+    if (!reload) resume(wasEditing);
+    return;
+  }
+  if (reload) {
+    if (!mayReloadDocument()) return;
+    if (session.text !== reloadText) {
+      notice(t("새로고침하는 동안 편집 내용이 바뀌었습니다."));
+      return;
+    }
+    resetFind();
+  }
   session = DocumentSession.open(file, { ipc, editorMode }); shownDoc++;
   relative = file.relative;
-  sourceOnly = isSourceOnly(file.text);
+  sourceOnly = isSourceOnly(file.text); showsChanges = false;
   shellMode = "read"; viewMode = sourceOnly ? "source" : "render";
   folder?.tree.select(path); // a pinned Document outside the Folder has no tree row
+  const pendingReview = review.open(session);
   loadSurface();
   render();
   touch(file.path);
+  await pendingReview;
+}
+
+function reloadDocument() {
+  if (session?.path != null) return openDocument(session.path, { reload: true });
 }
 
 async function newDocument() {
   if (!folder) return;
   if (!(await leave())) return;
+  if (session?.path != null) await realIpc.closeDocument();
+  review.clear();
   resetFind();
   session = DocumentSession.draft({ ipc, editorMode, dir: folder.root }); shownDoc++;
-  sourceOnly = false;
+  sourceOnly = false; showsChanges = false;
   shellMode = "edit"; viewMode = "render";
   await reloadTree(null);
   loadSurface();
@@ -490,28 +703,33 @@ async function newDocument() {
 // A Draft in Edit Mode that keeps the leftover's file as its mirror. Its 저장 creates a new Document in the Folder
 // root; it never writes to the original path.
 async function openRecovered(r) {
+  if (session?.path != null) await realIpc.closeDocument();
+  review.clear();
   resetFind();
   const title = r.originalPath ? r.originalPath.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "") : undefined;
   session = DocumentSession.draft({ ipc, editorMode, dir: folder.root, title, id: r.id, text: r.text, originalPath: r.originalPath, recovered: true }); shownDoc++;
-  sourceOnly = false;
+  sourceOnly = false; showsChanges = false;
   shellMode = "edit"; viewMode = "render";
   await reloadTree(null);
   loadSurface();
   render();
-  notice(`복구한 내용입니다. ${r.originalPath ? `원래 문서: ${r.originalPath} ` : ""}저장하면 폴더에 새 문서로 만들어집니다.`);
+  notice(r.originalPath
+    ? t("복구한 내용입니다. 원래 문서: %@ 저장하면 폴더에 새 문서로 만들어집니다.", r.originalPath)
+    : t("복구한 내용입니다. 저장하면 폴더에 새 문서로 만들어집니다."));
 }
 
 async function closeDocument() {
   if (!session || !(await leave())) return;
-  unload();
+  if (session.path != null) await mirrorQueue.idle(session.path);
+  await unload();
   await reloadTree(null);
   render();
 }
 
 // 수정: the focus is still on the shell, so it moves into the editor frame.
-function startEdit() {
+function startEdit(opts) {
   if (!session || session.mode === "edit") return;
-  session.edit();
+  session.edit(opts);
   shellMode = "edit";
   bridge.update(current());
   surface.focus();
@@ -531,28 +749,105 @@ async function toggleMode() {
   else startEdit();
 }
 
+// 변경 표시: the baseline is the session's; only the on/off state is the shell's.
+function toggleChanges() {
+  if (!session) return;
+  showsChanges = !showsChanges;
+  refresh();
+}
+
+async function archiveDocument(path = session?.path) {
+  let active = false;
+  let wasEditing = false;
+  const mirrorFailures = new Set();
+  archiveMirrorFailures = mirrorFailures;
+  try {
+    const openPath = session?.path;
+    if (session?.mode === "edit" && path != null && openPath != null && path !== openPath
+        && normalizePath(path) === normalizePath(openPath)) {
+      path = await realIpc.archiveSource(path);
+    }
+    active = !!session && path === openPath;
+    wasEditing = active && session.mode === "edit";
+    if (active && (wasEditing || path === null)) {
+      if (!(await session.save())) { notice(failureText()); return; }
+      path = session.path;
+    }
+    if (path == null) return;
+    let copied = await realIpc.archiveDocument(path);
+    if (copied === null) {
+      if (!(await realIpc.pickArchiveFolder(t("보관 폴더 선택")))) return;
+      copied = await realIpc.archiveDocument(path);
+      if (copied === null) { notice(t("보관 폴더를 찾을 수 없습니다.")); return; }
+    }
+    if (folder && normalizePath(copied).startsWith(normalizePath(folder.root).replace(/\\$/, "") + "\\")) {
+      await reloadTree(session?.path);
+    }
+    notice(t("보관 폴더로 복사했습니다: %@", copied), true);
+  } catch {
+    notice(t("문서를 보관하지 못했습니다."));
+  } finally {
+    archiveMirrorFailures = null;
+    reportMirrorFailures([...mirrorFailures]);
+    if (wasEditing) resume(true);
+    if (active) render();
+  }
+}
+
+// 경로 복사: the Document's file path, and a notice that repeats it (the copy itself is invisible).
+async function copyPath(path = session?.path) {
+  if (path == null) return;
+  try {
+    await navigator.clipboard.writeText(path);
+    notice(t("클립보드에 복사했습니다: %@", path), true);
+  } catch {
+    notice(t("경로를 복사하지 못했습니다."));
+  }
+}
+
+// 탐색기에서 열기: Rust checks the path against the open Folder and the pinned Documents.
+async function revealInExplorer(path = session?.path) {
+  if (path == null) return;
+  try {
+    await window.__TAURI__.core.invoke("reveal_in_explorer", { path });
+  } catch {
+    notice(t("탐색기에서 열지 못했습니다."));
+  }
+}
+
 async function rename(value) {
   if (!session) return;
   const proposed = value.trim();
-  if (session.path === null) { session.title = proposed || "제목 없음"; refresh(); return; }
+  if (session.path === null) { session.title = proposed || t("제목 없음"); refresh(); return; }
   if (!proposed || proposed === session.title) { refresh(); return; }
   const wasEditing = session.mode === "edit";
   if (!(await leave())) return;
   try {
     const from = session.path;
     const file = await realIpc.renameDocument(from, proposed);
-    session = DocumentSession.open(file, { ipc, editorMode });
+    session = DocumentSession.open(file, { ipc, editorMode, changeBaseline: session.changeBaseline });
     relative = file.relative;
     changeSettings((s) => movePath(s, from, file.path));
+    await review.open(session);
     await reloadTree(file.path);
   } catch (e) {
-    notice(`이름을 바꾸지 못했습니다. ${e?.code === "destinationExists" ? "같은 이름의 문서가 이미 있습니다." : "문서 이름을 다시 확인하세요."}`);
+    const reason = e?.code === "destinationExists" ? t("같은 이름의 문서가 이미 있습니다.") : t("문서 이름을 다시 확인하세요.");
+    notice(t("이름을 바꾸지 못했습니다. %@", reason));
   }
-  if (wasEditing) startEdit();
+  if (wasEditing) startEdit({ resume: true });
   render();
 }
 
 // ---- keys: one capture-phase handler on the shell window and on every editor frame ----
+async function openSettings() {
+  try {
+    await preferencesEvents;
+    await window.__TAURI__.core.invoke("open_settings");
+  } catch {
+    notice(t("설정을 열지 못했습니다."));
+  }
+}
+
 const KEY_ACTIONS = {
   openFolder: serial(chooseFolder),
   newDocument: serial(newDocument),
@@ -560,6 +855,14 @@ const KEY_ACTIONS = {
   save: serial(doSave),
   find: openFind,
   searchFolder: () => openSheet(),
+  zoomIn: () => applyZoom("zoomIn"),
+  zoomOut: () => applyZoom("zoomOut"),
+  actualSize: () => applyZoom("actualSize"),
+  toggleChanges,
+  toggleSidebar,
+  cleanTypography: () => { if (textLintEnabled(preferences)) edit()?.cleanTypography(); },
+  reloadDocument: serial(reloadDocument),
+  openSettings: serial(openSettings),
 };
 function onKey(e) {
   const escape = e.key === "Escape" && !e.isComposing;
@@ -569,11 +872,16 @@ function onKey(e) {
     else if (routeKey(e, shellMode) === "searchFolder") { e.preventDefault(); sheet.focus(); }
     return;
   }
+  if (escape && e.target.closest?.(".km-row-menu")) return;
   // Escape closes the find bar wherever the focus is, the editor frame included.
   if (escape && findModel.isPresented) { e.preventDefault(); closeFind(); return; }
-  const action = routeKey(e, shellMode);
+  const action = routeKey(e, shellMode, sidebarShortcut);
   if (!action) return;
   e.preventDefault();
+  if (action === "reloadDocument" || action === "toggleSidebar") {
+    e.stopPropagation();
+    if (e.isComposing) return;
+  }
   if (!e.repeat) KEY_ACTIONS[action]();
 }
 window.addEventListener("keydown", onKey, true);
@@ -581,6 +889,7 @@ surface.onKeyDown = onKey;
 
 // Shell: no default context menu (the editor frame's own rule lives in bridge-shim.js).
 window.addEventListener("contextmenu", (e) => e.preventDefault(), true);
+window.addEventListener("blur", () => document.querySelector(".km-row-menu:popover-open")?.hidePopover());
 
 // Close (X, Alt+F4) runs through leave.js, then destroys the window (needs core:window:allow-destroy). A Draft's text
 // and a failed write's text are mirrored, at most 400 ms behind.
@@ -597,11 +906,22 @@ if (typeof __KM_DEBUG__ !== "undefined" && __KM_DEBUG__) window.__kmShell = {
   store: () => store.value, sections: () => model, find: findModel, search: searchModel, sheet, dialog: dlg, leftovers: () => flow.leftovers,
 };
 
+const preferencesEvents = listen?.("preferences-changed", ({ payload }) => {
+  const rebuild = preferences.recentCount !== payload.recentCount;
+  preferences = payload;
+  sidebarShortcut = sanitizeSidebarShortcut(payload.sidebarShortcut);
+  applyAppearance();
+  if (rebuild) void rebuildSections();
+});
+
 // Launch: settings first. A saved Folder reopens; null (or one that is gone) shows the picker.
 // The sidebar width is applied while `km-resizing` still holds, so it does not animate. Every action queues behind it.
-async function launch() {
+async function launch(s) {
   try {
-    const s = await store.init();
+    preferences = s;
+    sidebarShortcut = sanitizeSidebarShortcut(s.sidebarShortcut);
+    applyAppearance();
+    void checkForUpdateAtLaunch();
     const w = Number(s.sidebarWidth);
     sidebarWidth = Number.isFinite(w) ? Math.round(Math.min(Math.max(w, tokens.sidebarMin), tokens.sidebarMax)) : tokens.sidebarIdeal;
     if (s.folder) await setFolder(s.folder);
@@ -614,11 +934,19 @@ async function launch() {
 }
 layout();
 bar.update(barState());
-serial(launch)();
+serial(launch)(startupSettings);
 
-// 문서 고정: toggles the open saved Document. Rust may drop a pin it does not allow; the written result decides.
-async function pinDocument() {
-  if (session?.path == null) return;
-  const path = session.path;
+// One immediate drain covers a request received before the shell subscribed.
+const onExternalOpen = serial(() => realIpc.dispatchExternalOpen(
+  (path, load) => openDocument(path, { load }),
+  (path, commit) => review.addIncoming(path, reviewText, commit),
+));
+void listen?.("external-open", onExternalOpen).then(onExternalOpen).catch(console.error);
+
+// 문서 고정: the saved settings decide which rows keep their pin.
+async function pinDocument(path = session?.path) {
+  if (path == null) return;
   await changeSettings((s) => togglePin(s, path, Date.now()));
+  paintTree();
+}
 }

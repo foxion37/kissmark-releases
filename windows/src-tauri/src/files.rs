@@ -3,10 +3,9 @@
 // `cargo test` runs without a Tauri runtime; the `#[tauri::command]` functions at the bottom are thin wrappers.
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::HashSet;
 use std::fs;
-use std::io::{self, Read, Write};
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Component, Path, PathBuf, Prefix, PrefixComponent};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -55,19 +54,133 @@ pub struct DirEntry {
     pub kind: Kind,
 }
 
-/// Lowercased, `\`-separated, `\\?\` stripped. ponytail: no NFC (needs a crate); pins come from
-/// `list_dir` paths, which share the file system's spelling.
-pub type NormalizedPath = String;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    volume: u64,
+    index: u128,
+}
 
-pub fn normalize(p: &Path) -> NormalizedPath {
-    dunce::simplified(p).to_string_lossy().replace('/', "\\").to_lowercase()
+#[cfg(windows)]
+fn file_id(file: &fs::File) -> Option<FileId> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO,
+    };
+    let handle = file.as_raw_handle();
+    let mut info = FILE_ID_INFO::default();
+    if unsafe { GetFileInformationByHandleEx(handle, FileIdInfo, (&mut info as *mut FILE_ID_INFO).cast(), size_of::<FILE_ID_INFO>() as u32) } != 0 {
+        let index = u128::from_le_bytes(info.FileId.Identifier);
+        if index != 0 {
+            return Some(FileId { volume: info.VolumeSerialNumber, index });
+        }
+    }
+    // Some file systems only provide the older volume serial and 64-bit file index.
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+        return None;
+    }
+    let index = (u128::from(info.nFileIndexHigh) << 32) | u128::from(info.nFileIndexLow);
+    (index != 0).then_some(FileId { volume: u64::from(info.dwVolumeSerialNumber), index })
+}
+
+#[cfg(not(windows))]
+fn file_id(file: &fs::File) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let m = file.metadata().ok()?;
+    Some(FileId { volume: m.dev(), index: u128::from(m.ino()) })
+}
+
+fn path_id(path: &Path) -> Option<FileId> {
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        // A metadata-only handle with delete sharing, also valid for directories and long paths.
+        fs::OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path).ok()?
+    };
+    #[cfg(not(windows))]
+    let file = fs::File::open(path).ok()?;
+    file_id(&file)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GrantBinding {
+    Pending,
+    CanonicalPath,
+    Parent(FileId),
+}
+
+#[derive(Debug, Clone)]
+pub struct Grant {
+    path: PathBuf,
+    saved_alias: Option<PathBuf>,
+    binding: GrantBinding,
+}
+
+impl Grant {
+    // Windows canonicalization returns the normalized final name with the directory entry's casing.
+    fn from_canonical(path: PathBuf) -> Self {
+        let binding = path.parent().and_then(path_id).map_or(GrantBinding::CanonicalPath, GrantBinding::Parent);
+        Self { path, saved_alias: None, binding }
+    }
+
+    /// A trusted settings entry. Resolve it outside the lock before granting access.
+    pub fn from_saved(path: &Path) -> Option<Self> {
+        if !path.is_absolute() || !is_markdown(path) {
+            return None;
+        }
+        Some(Self { path: path.to_path_buf(), saved_alias: None, binding: GrantBinding::Pending })
+    }
+
+    fn bind(self) -> Option<Self> {
+        let canonical = dunce::canonicalize(&self.path).ok()?;
+        if !is_markdown(&canonical) || !canonical.is_file() {
+            return None;
+        }
+        Some(Self::from_canonical(canonical).with_saved_path(&self.path))
+    }
+
+    fn with_saved_path(mut self, path: &Path) -> Self {
+        self.saved_alias = (self.path != path).then(|| path.to_path_buf());
+        self
+    }
+
+    fn saved_path(&self) -> &Path {
+        self.saved_alias.as_deref().unwrap_or(&self.path)
+    }
+
+    fn is_pending(&self) -> bool {
+        self.binding == GrantBinding::Pending
+    }
+
+    fn same_name(&self, path: &Path) -> bool {
+        self.path.file_name() == path.file_name() && scope(&self.path) == scope(path)
+    }
+
+    fn matches(&self, path: &Path, parent_id: impl FnOnce() -> Option<FileId>) -> bool {
+        match self.binding {
+            GrantBinding::Pending => false,
+            GrantBinding::CanonicalPath => same_canonical_path(&self.path, path),
+            GrantBinding::Parent(id) => self.same_name(path) && parent_id() == Some(id),
+        }
+    }
+
+    pub fn same_pin(&self, other: &Self) -> bool {
+        self.saved_path() == other.saved_path() || same_canonical_path(&self.path, &other.path)
+            || self.matches(&other.path, || match other.binding {
+                GrantBinding::Parent(id) => Some(id),
+                _ => None,
+            })
+    }
 }
 
 #[derive(Default, Debug, Clone)]
 pub struct State {
     pub root: Option<PathBuf>,
-    /// Pinned Documents outside the Folder (settings.rs fills it).
-    pub extra_allowed: HashSet<NormalizedPath>,
+    root_id: Option<FileId>,
+    pub pins: Vec<Grant>,
+    open_document: Option<Grant>,
     /// The Folder settings.json last held, even when it did not exist at launch (a removable or network
     /// drive). `save` falls back to it while no root is set, so a briefly missing Folder is not forgotten.
     pub saved_folder: Option<String>,
@@ -79,43 +192,36 @@ fn lc(s: &std::ffi::OsStr) -> String {
     s.to_string_lossy().to_lowercase()
 }
 
-/// Case-insensitive component list; `\\?\C:` and `C:` agree, `..` pops, a `..` past the anchor is `None`.
-fn key(p: &Path) -> Option<Vec<String>> {
-    let mut v: Vec<String> = Vec::new();
-    let mut anchor = 0;
-    for c in p.components() {
-        match c {
-            Component::Prefix(x) => {
-                v.push(match x.kind() {
-                    Prefix::VerbatimDisk(d) | Prefix::Disk(d) => format!("{}:", (d as char).to_ascii_lowercase()),
-                    Prefix::VerbatimUNC(a, b) | Prefix::UNC(a, b) => format!("\\\\{}\\{}", lc(a), lc(b)),
-                    _ => lc(x.as_os_str()),
-                });
-                anchor += 1;
-            }
-            Component::RootDir => {
-                v.push("\\".into());
-                anchor += 1;
-            }
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if v.len() <= anchor {
-                    return None;
-                }
-                v.pop();
-            }
-            Component::Normal(s) => v.push(lc(s)),
-        }
+/// A drive or share, lowercased: `c:` or `\\srv\share`.
+fn prefix_key(x: PrefixComponent) -> String {
+    match x.kind() {
+        Prefix::VerbatimDisk(d) | Prefix::Disk(d) => format!("{}:", (d as char).to_ascii_lowercase()),
+        Prefix::VerbatimUNC(a, b) | Prefix::UNC(a, b) => format!("\\\\{}\\{}", lc(a), lc(b)),
+        _ => lc(x.as_os_str()),
     }
-    Some(v)
 }
 
-/// `path` is `root` or below it, compared by components, case-insensitively; `..` escapes are refused.
-pub fn contains(root: &Path, path: &Path) -> bool {
-    match (key(root), key(path)) {
-        (Some(r), Some(p)) => p.len() >= r.len() && p[..r.len()] == r[..],
-        _ => false,
+/// The drive or share `p` starts on; empty when it has none (a relative or Unix-style path).
+fn scope(p: &Path) -> String {
+    match p.components().next() {
+        Some(Component::Prefix(x)) => prefix_key(x),
+        _ => String::new(),
     }
+}
+
+/// Select the candidate ancestor at the root's depth. Its identity, checked below, decides membership.
+fn ancestor_at_root_depth<'a>(root: &Path, path: &'a Path) -> Option<&'a Path> {
+    let levels = path.components().count().checked_sub(root.components().count())?;
+    path.ancestors().nth(levels)
+}
+
+fn same_canonical_path(a: &Path, b: &Path) -> bool {
+    dunce::simplified(a) == dunce::simplified(b)
+}
+
+fn same_rename_file(source: &Path, destination: &Path, resolved: &Path) -> bool {
+    same_canonical_path(source, resolved) && source.file_name().zip(destination.file_name())
+        .is_some_and(|(old, new)| old.to_string_lossy().to_uppercase() == new.to_string_lossy().to_uppercase())
 }
 
 fn is_markdown(p: &Path) -> bool {
@@ -239,7 +345,7 @@ pub fn replace_file(target: &Path, bytes: &[u8]) -> Result<(), FileError> {
         use std::os::windows::fs::FileTimesExt;
         let _ = tmp.as_file().set_times(fs::FileTimes::new().set_created(c));
     }
-    let mut tp = tmp.into_temp_path(); // closes the handle; dropping it removes the temp file
+    let mut tp = tmp.into_temp_path();
     for attempt in 0..=3 {
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(100));
@@ -256,31 +362,96 @@ pub fn replace_file(target: &Path, bytes: &[u8]) -> Result<(), FileError> {
 
 impl State {
     pub fn set_root(&mut self, p: &Path) -> Result<String, FileError> {
+        self.set_root_with(p, path_id)
+    }
+
+    fn set_root_with(&mut self, p: &Path, id: impl FnOnce(&Path) -> Option<FileId>) -> Result<String, FileError> {
         let c = dunce::canonicalize(p).map_err(|e| io_err(&e, FileError::NotFound))?;
         if !c.is_dir() {
             return Err(FileError::NotFound);
         }
+        self.root_id = id(&c);
         self.root = Some(c.clone());
         Ok(c.to_string_lossy().into_owned())
     }
 
     fn in_root(&self, p: &Path) -> bool {
-        self.root.as_deref().is_some_and(|r| contains(r, p))
+        self.in_root_with(p, path_id)
+    }
+
+    fn in_root_with(&self, p: &Path, id: impl FnOnce(&Path) -> Option<FileId>) -> bool {
+        let Some(root) = self.root.as_deref() else { return false };
+        scope(root) == scope(p) && ancestor_at_root_depth(root, p).is_some_and(|ancestor| {
+            match self.root_id {
+                Some(root_id) => id(ancestor) == Some(root_id),
+                None => same_canonical_path(root, ancestor),
+            }
+        })
+    }
+
+    fn grants(&self) -> impl Iterator<Item = &Grant> {
+        self.pins.iter().chain(self.open_document.iter())
+    }
+
+    fn rebind_pending_pins(&mut self, rebound: Vec<Grant>) {
+        for bound in rebound {
+            if let Some(pin) = self.pins.iter_mut().find(|p| p.is_pending() && p.saved_path() == bound.saved_path()) {
+                *pin = bound;
+            }
+        }
     }
 
     fn allows(&self, p: &Path) -> bool {
-        self.in_root(p) || self.extra_allowed.contains(&normalize(p))
+        if self.in_root(p) {
+            return true;
+        }
+        let parent_id = std::cell::OnceCell::new();
+        self.grants().any(|g| g.matches(p, || *parent_id.get_or_init(|| p.parent().and_then(path_id))))
+    }
+
+    pub fn pin_grant(&self, path: &str) -> Option<Grant> {
+        let p = Path::new(path);
+        if let Some(grant) = self.pins.iter().find(|g| g.saved_path() == p) {
+            return Some(grant.clone());
+        }
+        let c = self.resolve(path, FileError::NotFound).ok()?;
+        c.is_file().then(|| Grant::from_canonical(c).with_saved_path(p))
+    }
+
+    /// Check the input drive or share before any file system call.
+    fn in_scope(&self, p: &Path, docs: bool) -> bool {
+        if !p.is_absolute() {
+            return false;
+        }
+        let s = scope(p);
+        self.root.as_deref().is_some_and(|r| scope(r) == s)
+            || (docs && self.grants().any(|g| scope(&g.path) == s))
     }
 
     /// Canonical path, checked after symlinks and junctions are resolved. A missing path is `notFound` only
     /// when its spelling is allowed, so the code does not reveal what exists outside the Folder.
     fn canon(&self, p: &Path, docs: bool, other: FileError) -> Result<PathBuf, FileError> {
+        self.canon_with(p, docs, other, |q| dunce::canonicalize(q))
+    }
+
+    fn canon_with(&self, p: &Path, docs: bool, other: FileError, lookup: impl Fn(&Path) -> io::Result<PathBuf>) -> Result<PathBuf, FileError> {
+        if !self.in_scope(p, docs) {
+            return Err(FileError::OutsideFolder);
+        }
         let ok = |q: &Path| if docs { self.allows(q) } else { self.in_root(q) };
-        match dunce::canonicalize(p) {
-            Ok(c) if ok(&c) => Ok(c),
+        match lookup(p) {
+            Ok(c) if self.in_scope(&c, docs) && ok(&c) => Ok(c),
             Ok(_) => Err(FileError::OutsideFolder),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                Err(if ok(p) { FileError::NotFound } else { FileError::OutsideFolder })
+                let granted = docs && self.grants().any(|g| g.saved_path() == p || g.path == p);
+                // Check the nearest existing ancestor, including junction resolution, for a missing child.
+                let mut parents = p.ancestors().skip(1).take_while(|p| self.in_scope(p, docs));
+                let inside = parents.find_map(|parent| match lookup(parent) {
+                    Ok(c) => Some(self.in_scope(&c, false) && self.in_root(&c)),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                    Err(_) => Some(false),
+                });
+                Err(if granted || inside == Some(true) { FileError::NotFound } else { FileError::OutsideFolder })
             }
             Err(_) => Err(other),
         }
@@ -304,13 +475,15 @@ impl State {
     }
 
     fn relative(&self, p: &Path) -> Option<String> {
-        let r = self.root.as_deref().filter(|r| contains(r, p))?;
+        let r = self.root.as_deref()?;
+        if !self.in_root(p) {
+            return None;
+        }
         let n = r.components().count();
         Some(p.components().skip(n).map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("\\"))
     }
 
-    fn read_at(&self, p: &Path) -> Result<DocFile, FileError> {
-        let mut f = fs::File::open(p).map_err(|e| io_err(&e, FileError::NotFound))?;
+    fn read_at(&self, p: &Path, mut f: fs::File) -> Result<DocFile, FileError> {
         let version = version_of(&f.metadata().map_err(|_| FileError::NotFound)?);
         let mut bytes = Vec::with_capacity(version.size as usize);
         f.read_to_end(&mut bytes).map_err(|_| FileError::NotFound)?;
@@ -346,8 +519,30 @@ impl State {
         Ok(out)
     }
 
+    fn read_authorized(&self, path: &str) -> Result<(DocFile, PathBuf), FileError> {
+        let p = self.resolve(path, FileError::NotFound)?;
+        let file = fs::File::open(&p).map_err(|e| io_err(&e, FileError::NotFound))?;
+        let doc = self.read_at(&p, file)?;
+        Ok((doc, p))
+    }
+
     pub fn read_document(&self, path: &str) -> Result<DocFile, FileError> {
-        self.read_at(&self.resolve(path, FileError::NotFound)?)
+        self.read_authorized(path).map(|(doc, _)| doc)
+    }
+
+    pub fn open_document(&mut self, path: &str) -> Result<DocFile, FileError> {
+        let (doc, path) = self.read_authorized(path)?;
+        self.open_document = Some(Grant::from_canonical(path));
+        Ok(doc)
+    }
+
+    pub fn close_document(&mut self) {
+        self.open_document = None;
+    }
+
+    /// The canonical path of the open grant (what `open_document` last returned), no I/O. `None` after `close_document`.
+    pub(crate) fn open_document_path(&self) -> Option<&Path> {
+        self.open_document.as_ref().map(|g| g.path.as_path())
     }
 
     pub fn write_document(&self, path: &str, text: &str, bom: bool, expected: Option<Version>) -> Result<Version, FileError> {
@@ -369,7 +564,7 @@ impl State {
         Ok(version_of(&m))
     }
 
-    pub fn create_document(&self, dir: &str, title: &str, text: &str) -> Result<DocFile, FileError> {
+    pub fn create_document(&mut self, dir: &str, title: &str, text: &str) -> Result<DocFile, FileError> {
         let d = self.resolve_dir(dir)?;
         let base = strip_suffix_ci(title.trim(), ".md");
         if !valid_name(base) {
@@ -378,14 +573,17 @@ impl State {
         for n in 1..=9999 {
             let p = d.join(if n == 1 { format!("{base}.md") } else { format!("{base} {n}.md") });
             // create_new claims the name atomically; NTFS answers AlreadyExists for `T.MD` too.
-            match fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            match fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p) {
                 Ok(mut f) => {
                     if f.write_all(text.as_bytes()).and_then(|_| f.sync_all()).is_err() {
                         drop(f);
                         let _ = fs::remove_file(&p);
                         return Err(FileError::WriteFailed);
                     }
-                    return self.read_at(&p);
+                    f.seek(SeekFrom::Start(0)).map_err(|_| FileError::WriteFailed)?;
+                    let doc = self.read_at(&p, f)?;
+                    self.open_document = Some(Grant::from_canonical(p));
+                    return Ok(doc);
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(_) => return Err(FileError::WriteFailed),
@@ -394,7 +592,7 @@ impl State {
         Err(FileError::WriteFailed)
     }
 
-    pub fn rename_document(&self, path: &str, proposed: &str) -> Result<DocFile, FileError> {
+    pub fn rename_document(&mut self, path: &str, proposed: &str) -> Result<DocFile, FileError> {
         let p = self.resolve(path, FileError::WriteFailed)?;
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("md");
         let base = strip_suffix_ci(proposed.trim(), &format!(".{ext}"));
@@ -403,22 +601,37 @@ impl State {
         }
         let dest = p.with_file_name(format!("{base}.{ext}"));
         if dest.file_name() == p.file_name() {
-            return self.read_at(&p);
+            return self.read_document(path);
         }
         // A case-only change names the same file on NTFS: allowed only when the file system says so
         // (Unicode lowercase is not NTFS's upcase table). Anything else taken is `destinationExists`.
         // ponytail: check then rename, a file created in between is replaced; no-clobber needs MoveFileExW
         // without REPLACE_EXISTING (windows-sys) or hard_link + remove with a FAT/SMB fallback.
-        let same_file = key(&dest) == key(&p) && dunce::canonicalize(&dest).is_ok_and(|c| c == p);
-        if !same_file && fs::symlink_metadata(&dest).is_ok() {
-            return Err(FileError::DestinationExists);
+        if let Ok(entry) = fs::symlink_metadata(&dest) {
+            let same_file = !entry.file_type().is_symlink()
+                && dunce::canonicalize(&dest).is_ok_and(|c| same_rename_file(&p, &dest, &c));
+            if !same_file {
+                return Err(FileError::DestinationExists);
+            }
         }
+        let file = fs::File::open(&p).map_err(|e| io_err(&e, FileError::WriteFailed))?;
+        let parent_id = p.parent().and_then(path_id);
         fs::rename(&p, &dest).map_err(|_| FileError::WriteFailed)?;
-        self.read_at(&dest)
+        for g in self.pins.iter_mut().chain(self.open_document.iter_mut()).filter(|g| g.matches(&p, || parent_id)) {
+            g.path = dest.clone();
+            g.saved_alias = None;
+        }
+        self.read_at(&dest, file)
     }
 
     pub fn existing(&self, paths: &[String]) -> Vec<bool> {
         paths.iter().map(|p| self.resolve(p, FileError::NotFound).is_ok_and(|c| c.is_file())).collect()
+    }
+
+    /// The canonical path of an existing Document `path` that this app may show: the same boundary as `read_document`.
+    pub fn reveal_target(&self, path: &str) -> Result<PathBuf, FileError> {
+        let c = self.resolve(path, FileError::NotFound)?;
+        if c.is_file() { Ok(c) } else { Err(FileError::NotFound) }
     }
 }
 
@@ -428,10 +641,34 @@ fn snap(s: &Mutex<State>) -> State {
     s.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Only trusted saved paths are retried. Look them up outside the app state lock, and never
+/// reinstall a pin removed after the lookup started.
+pub(crate) fn refresh_pending_pins<'a>(s: &Mutex<State>, paths: impl Iterator<Item = &'a str>) {
+    let pending = {
+        let state = s.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = state.pins.iter().filter(|p| p.is_pending()).peekable();
+        if pending.peek().is_none() {
+            return;
+        }
+        let scopes: std::collections::HashSet<_> = paths.map(Path::new)
+            .filter(|p| p.is_absolute() && is_markdown(p)).map(scope).collect();
+        pending.filter(|p| scopes.contains(&scope(&p.path))).cloned().collect::<Vec<_>>()
+    };
+    let rebound: Vec<_> = pending.into_iter().filter_map(Grant::bind).collect();
+    if !rebound.is_empty() {
+        s.lock().unwrap_or_else(|e| e.into_inner()).rebind_pending_pins(rebound);
+    }
+}
+
+fn document_snapshot<'a>(s: &Mutex<State>, paths: impl Iterator<Item = &'a str>) -> State {
+    refresh_pending_pins(s, paths);
+    snap(s)
+}
+
 #[tauri::command]
-pub async fn pick_folder(app: tauri::AppHandle, s: tauri::State<'_, Mutex<State>>) -> Result<Option<String>, FileError> {
+pub async fn pick_folder(title: String, app: tauri::AppHandle, s: tauri::State<'_, Mutex<State>>) -> Result<Option<String>, FileError> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(picked) = app.dialog().file().set_title("폴더 열기").blocking_pick_folder() else {
+    let Some(picked) = app.dialog().file().set_title(title).blocking_pick_folder() else {
         return Ok(None);
     };
     let p = picked.into_path().map_err(|_| FileError::NotFound)?;
@@ -446,7 +683,19 @@ pub async fn list_dir(path: String, s: tauri::State<'_, Mutex<State>>) -> Result
 
 #[tauri::command]
 pub async fn read_document(path: String, s: tauri::State<'_, Mutex<State>>) -> Result<DocFile, FileError> {
-    snap(&s).read_document(&path)
+    document_snapshot(&s, std::iter::once(path.as_str())).read_document(&path)
+}
+
+#[tauri::command]
+pub async fn open_document(path: String, s: tauri::State<'_, Mutex<State>>) -> Result<DocFile, FileError> {
+    refresh_pending_pins(&s, std::iter::once(path.as_str()));
+    s.lock().unwrap_or_else(|e| e.into_inner()).open_document(&path)
+}
+
+#[tauri::command]
+pub async fn close_document(s: tauri::State<'_, Mutex<State>>) -> Result<(), FileError> {
+    s.lock().unwrap_or_else(|e| e.into_inner()).close_document();
+    Ok(())
 }
 
 #[tauri::command]
@@ -462,23 +711,53 @@ pub async fn write_document(
 
 #[tauri::command]
 pub async fn create_document(dir: String, title: String, text: String, s: tauri::State<'_, Mutex<State>>) -> Result<DocFile, FileError> {
-    snap(&s).create_document(&dir, &title, &text)
+    s.lock().unwrap_or_else(|e| e.into_inner()).create_document(&dir, &title, &text)
 }
 
 #[tauri::command]
 pub async fn rename_document(path: String, proposed: String, s: tauri::State<'_, Mutex<State>>) -> Result<DocFile, FileError> {
-    let file = snap(&s).rename_document(&path, &proposed)?;
-    // A pinned Document outside the Folder stays openable under its new name (only the name just written).
-    let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
-    if g.extra_allowed.contains(&normalize(Path::new(&path))) {
-        g.extra_allowed.insert(normalize(Path::new(&file.path)));
-    }
-    Ok(file)
+    s.lock().unwrap_or_else(|e| e.into_inner()).rename_document(&path, &proposed)
 }
 
 #[tauri::command]
 pub async fn existing(paths: Vec<String>, s: tauri::State<'_, Mutex<State>>) -> Result<Vec<bool>, FileError> {
-    Ok(snap(&s).existing(&paths))
+    Ok(document_snapshot(&s, paths.iter().map(String::as_str)).existing(&paths))
+}
+
+/// Opens Explorer with the same Document access check as `read_document`.
+#[tauri::command]
+pub async fn reveal_in_explorer(path: String, s: tauri::State<'_, Mutex<State>>) -> Result<(), FileError> {
+    spawn_explorer(&snap(&s).reveal_target(&path)?)
+}
+
+/// Explorer's own syntax. A Windows path cannot contain `"`, so quoting the whole path is enough; a path that
+/// somehow does is refused here, which is what `raw_arg` below relies on.
+#[cfg(any(windows, test))]
+fn explorer_select_arg(p: &Path) -> Option<String> {
+    let s = p.to_str()?;
+    (!s.contains('"')).then(|| format!("/select,\"{s}\""))
+}
+
+/// `explorer.exe` under the Windows directory, never a name looked up on PATH or in the current directory.
+#[cfg(any(windows, test))]
+fn explorer_exe(windows_dir: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let dir = PathBuf::from(windows_dir.filter(|d| !d.is_empty())?);
+    dir.is_absolute().then(|| dir.join("explorer.exe"))
+}
+
+#[cfg(windows)]
+fn spawn_explorer(p: &Path) -> Result<(), FileError> {
+    use std::os::windows::process::CommandExt;
+    let arg = explorer_select_arg(p).ok_or(FileError::InvalidName)?;
+    let exe = explorer_exe(std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir"))).ok_or(FileError::NotFound)?;
+    // Explorer parses its own command line: the quoted argument must go through unchanged. Its exit code is
+    // not a success signal (it is 1 after a successful select), so only the spawn is checked.
+    std::process::Command::new(exe).raw_arg(arg).spawn().map(|_| ()).map_err(|_| FileError::NotFound)
+}
+
+#[cfg(not(windows))]
+fn spawn_explorer(_: &Path) -> Result<(), FileError> {
+    Err(FileError::NotFound)
 }
 
 // ---------- tests ----------
@@ -539,18 +818,66 @@ mod tests {
         assert_eq!(got[2].path, dunce::canonicalize(t.path()).unwrap().join("2.md").to_string_lossy());
     }
 
+    #[cfg(windows)]
     #[test]
-    fn contains_rules() {
-        let r = Path::new(r"C:\Notes\Root");
-        assert!(contains(r, Path::new(r"c:\notes\root")));
-        assert!(contains(r, Path::new(r"C:/NOTES/root/sub/한글.md")));
-        assert!(contains(r, Path::new(r"\\?\C:\Notes\Root\sub\a.md")));
-        assert!(!contains(r, Path::new(r"C:\Notes\Root2\a.md")));
-        assert!(!contains(r, Path::new(r"C:\Notes")));
-        assert!(!contains(r, Path::new(r"C:\Notes\Root\..\Other\a.md")));
-        assert!(contains(r, Path::new(r"C:\Notes\Root\sub\..\a.md")));
-        assert!(!contains(r, Path::new(r"C:\Notes\Root\..\..\..\Notes\Root\a.md")));
-        assert!(!contains(r, Path::new(r"D:\Notes\Root\a.md")));
+    fn case_sensitive_siblings_have_distinct_folder_and_pin_grants() {
+        let t = tmp();
+        let out = std::process::Command::new("fsutil.exe")
+            .args(["file", "setCaseSensitiveInfo"]).arg(t.path()).arg("enable").output();
+        match out {
+            Ok(out) if out.status.success() => println!("fsutil case sensitivity enabled"),
+            out => {
+                match out {
+                    Ok(out) => println!("fsutil failed ({}): {} {}", out.status,
+                        String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+                    Err(e) => println!("fsutil could not start: {e}"),
+                }
+                let root = t.path().join("Notes");
+                let sibling = t.path().join("notes");
+                let approved = FileId { volume: 1, index: 2 };
+                let other = FileId { volume: 1, index: 3 };
+                let state = State { root: Some(root.clone()), root_id: Some(approved), ..State::default() };
+                let id = |p: &Path| Some(if p == root { approved } else { other });
+                assert!(state.in_root_with(&root.join("a.md"), id));
+                assert!(!state.in_root_with(&sibling.join("a.md"), id));
+                let pin = Grant { path: t.path().join("Pinned.md"), saved_alias: None, binding: GrantBinding::Parent(approved) };
+                assert!(pin.matches(&pin.path, || Some(approved)));
+                assert!(!pin.matches(&t.path().join("pinned.md"), || Some(approved)));
+                assert!(!pin.matches(&sibling.join("Pinned.md"), || Some(other)));
+                return;
+            }
+        }
+        let inside = put(t.path(), r"Notes\a.md", b"allowed");
+        let sibling = put(t.path(), r"notes\a.md", b"other folder");
+        let pinned = put(t.path(), "Pinned.md", b"allowed pin");
+        let other = put(t.path(), "pinned.md", b"other file");
+        let mut s = state(&t.path().join("Notes"));
+        s.pins.push(Grant::from_saved(Path::new(&pinned)).unwrap().bind().unwrap());
+        let mut without_ids = s.clone();
+        without_ids.set_root_with(&t.path().join("Notes"), |_| None).unwrap();
+        without_ids.pins[0].binding = GrantBinding::CanonicalPath;
+        assert_eq!(without_ids.read_document(&inside).unwrap().text, "allowed");
+        assert_eq!(without_ids.read_document(&pinned).unwrap().text, "allowed pin");
+        assert_eq!(without_ids.read_document(&sibling), Err(OutsideFolder));
+        assert_eq!(without_ids.read_document(&other), Err(OutsideFolder));
+
+        assert_eq!(s.read_document(&inside).unwrap().text, "allowed");
+        assert_eq!(s.read_document(&pinned).unwrap().text, "allowed pin");
+        for refused in [&sibling, &other] {
+            assert_eq!(s.reveal_target(refused), Err(OutsideFolder));
+            assert_eq!(s.read_document(refused), Err(OutsideFolder));
+        }
+        assert_eq!(s.rename_document(&pinned, "pinned"), Err(DestinationExists));
+        s.open_document(&pinned).unwrap();
+        s.pins.clear();
+        replace_externally(&pinned, b"replacement");
+        let reloaded = s.read_document(&pinned).unwrap();
+        assert_eq!(reloaded.text, "replacement");
+        s.write_document(&pinned, "saved", false, Some(reloaded.version)).unwrap();
+        assert_eq!(s.read_document(&pinned).unwrap().text, "saved");
+        assert_eq!(s.read_document(&other), Err(OutsideFolder));
+        assert_eq!(s.write_document(&other, "denied", false, None), Err(OutsideFolder));
+        assert_eq!(fs::read(&other).unwrap(), b"other file");
     }
 
     #[test]
@@ -561,7 +888,7 @@ mod tests {
         let outside = put(t.path(), "other.md", b"x");
         let txt = put(&root, "n.txt", b"x");
         let escape = format!("{}\\..\\other.md", root.display());
-        let s = state(&root);
+        let mut s = state(&root);
         for p in [&outside, &txt, &escape] {
             assert_eq!(s.read_document(p).unwrap_err(), OutsideFolder, "{p}");
             assert_eq!(s.write_document(p, "y", false, None).unwrap_err(), OutsideFolder, "{p}");
@@ -610,7 +937,7 @@ mod tests {
     #[test]
     fn create_document_numbers_taken_names() {
         let t = tmp();
-        let s = state(t.path());
+        let mut s = state(t.path());
         let d = t.path().to_str().unwrap();
         let a = s.create_document(d, "T", "one").unwrap();
         let b = s.create_document(d, "T", "two").unwrap();
@@ -755,7 +1082,7 @@ mod tests {
     #[test]
     fn korean_folder_and_document_round_trip() {
         let t = tmp();
-        let s = state(t.path());
+        let mut s = state(t.path());
         let p = put(t.path(), "한글 폴더\\문서.md", "# 안녕\n".as_bytes());
         let top = s.list_dir(t.path().to_str().unwrap()).unwrap();
         assert_eq!(names(&top), ["한글 폴더"]);
@@ -791,7 +1118,7 @@ mod tests {
     #[test]
     fn long_folder_path_behavior() {
         let t = tmp();
-        let s = state(t.path());
+        let mut s = state(t.path());
         let mut dir = t.path().to_path_buf();
         while dir.as_os_str().len() < 300 {
             dir.push("x".repeat(40));
@@ -815,7 +1142,7 @@ mod tests {
     #[test]
     fn rename_rules() {
         let t = tmp();
-        let s = state(t.path());
+        let mut s = state(t.path());
         let a = put(t.path(), "a.md", b"A");
         put(t.path(), "Taken.md", b"T");
         assert_eq!(s.rename_document(&a, "taken").unwrap_err(), DestinationExists); // differs only by case
@@ -854,20 +1181,126 @@ mod tests {
     }
 
     #[test]
-    fn extra_allowed_opens_a_pinned_document_outside_the_folder() {
+    fn a_pinned_document_outside_the_folder_keeps_its_grant_after_save() {
         let t = tmp();
         let root = t.path().join("root");
         fs::create_dir(&root).unwrap();
         let pinned = put(t.path(), "pinned.md", b"p");
         let other = put(t.path(), "other.md", b"o");
         let mut s = state(&root);
-        s.extra_allowed.insert(normalize(Path::new(&pinned)));
+        s.pins.push(Grant::from_saved(Path::new(&pinned)).unwrap().bind().unwrap());
         let f = s.read_document(&pinned).unwrap();
         assert_eq!((f.text.as_str(), f.relative), ("p", None));
         s.write_document(&pinned, "p2", false, Some(f.version)).unwrap();
         assert_eq!(fs::read(&pinned).unwrap(), b"p2");
+        assert_eq!(s.read_document(&pinned).unwrap().text, "p2");
         assert_eq!(s.read_document(&other).unwrap_err(), OutsideFolder);
         assert_eq!(s.list_dir(t.path().to_str().unwrap()).unwrap_err(), OutsideFolder);
+    }
+
+    #[test]
+    fn a_returning_pin_is_bound_for_existing_or_open_without_reloading_settings() {
+        for check_existing_first in [true, false] {
+            let t = tmp();
+            let root = t.path().join("root");
+            fs::create_dir(&root).unwrap();
+            let pinned = t.path().join("Pinned.md").to_string_lossy().into_owned();
+            let mut state = state(&root);
+            state.pins.push(Grant::from_saved(Path::new(&pinned)).unwrap());
+            let state = Mutex::new(state);
+
+            assert_eq!(document_snapshot(&state, std::iter::once(pinned.as_str())).existing(&[pinned.clone()]), [false]);
+            put(t.path(), "Pinned.md", b"returned");
+            if check_existing_first {
+                assert_eq!(document_snapshot(&state, std::iter::once(pinned.as_str())).existing(&[pinned.clone()]), [true]);
+            } else {
+                refresh_pending_pins(&state, std::iter::once(pinned.as_str()));
+                assert_eq!(state.lock().unwrap().open_document(&pinned).unwrap().text, "returned");
+            }
+            assert_eq!(snap(&state).read_document(&pinned).unwrap().text, "returned");
+        }
+    }
+
+    #[test]
+    fn a_completed_rebind_cannot_restore_a_removed_pin() {
+        let t = tmp();
+        let pinned = put(t.path(), "pin.md", b"pin");
+        let rebound = Grant::from_saved(Path::new(&pinned)).unwrap().bind().unwrap();
+        let mut s = State::default(); // the pin was removed while its file was being resolved
+        s.rebind_pending_pins(vec![rebound]);
+        assert_eq!(s.reveal_target(&pinned), Err(OutsideFolder));
+    }
+
+    #[test]
+    fn rename_only_treats_the_same_canonical_entry_with_a_case_change_as_the_source() {
+        let t = tmp();
+        let source = t.path().join("Ä.md");
+        assert!(same_rename_file(&source, &t.path().join("ä.md"), &source));
+        assert!(!same_rename_file(&source, &t.path().join("alias.md"), &source));
+        let distinct = t.path().join("ä.md");
+        assert!(!same_rename_file(&source, &distinct, &distinct));
+    }
+
+    #[test]
+    fn unavailable_ids_allow_canonical_folder_and_document_paths() {
+        let t = tmp();
+        let root = t.path().join("root");
+        let inside = put(&root, "inside.md", b"root");
+        let pinned = put(t.path(), "Pinned.md", b"pin");
+        let peer = put(t.path(), "other.md", b"peer");
+        let mut s = State::default();
+        s.set_root_with(&root, |_| None).unwrap();
+        s.pins.push(Grant {
+            path: dunce::canonicalize(&pinned).unwrap(), saved_alias: None,
+            binding: GrantBinding::CanonicalPath,
+        });
+
+        assert_eq!(s.read_document(&inside).unwrap().text, "root");
+        assert_eq!(s.read_document(&pinned).unwrap().text, "pin");
+        assert_eq!(s.read_document(&peer), Err(OutsideFolder));
+    }
+
+    #[cfg(windows)]
+    fn replace_externally(target: &str, text: &[u8]) {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING};
+
+        let target = Path::new(target);
+        let previous = path_id(target).unwrap();
+        let temporary = put(target.parent().unwrap(), "external.tmp", text);
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+        let temporary = wide(Path::new(&temporary));
+        let destination = wide(target);
+        let moved = unsafe { MoveFileExW(temporary.as_ptr(), destination.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
+        assert_ne!(moved, 0, "{}", io::Error::last_os_error());
+        assert_ne!(path_id(target).unwrap(), previous, "replacement must have a different file ID");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn external_atomic_replace_preserves_open_and_pinned_document_access() {
+        let t = tmp();
+        let root = t.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let pinned = put(t.path(), "Pinned.md", b"before");
+        let same_name = put(t.path(), r"elsewhere\Pinned.md", b"different parent");
+        let mut s = state(&root);
+        s.pins.push(Grant::from_saved(Path::new(&pinned)).unwrap().bind().unwrap());
+        let alternate_case = pinned.to_uppercase();
+        assert_eq!(s.open_document(&alternate_case).unwrap().text, "before");
+        s.pins.clear();
+        replace_externally(&pinned, b"external replacement");
+
+        let reloaded = s.read_document(&alternate_case).unwrap();
+        assert_eq!(reloaded.text, "external replacement");
+        s.write_document(&pinned, "edited after reload", false, Some(reloaded.version)).unwrap();
+        assert_eq!(s.read_document(&pinned).unwrap().text, "edited after reload");
+        assert_eq!(s.read_document(&same_name), Err(OutsideFolder));
+        let grant = s.pin_grant(&pinned).unwrap();
+        s.pins.push(grant);
+        s.close_document();
+        replace_externally(&pinned, b"pinned replacement while closed");
+        assert_eq!(s.read_document(&pinned).unwrap().text, "pinned replacement while closed");
     }
 
     #[test]
@@ -888,5 +1321,71 @@ mod tests {
         let mut v = vec!["b10", "B2", "a", "b1", "b01", "A 2", "a10", "a9"];
         v.sort_by(|x, y| natural_cmp(x, y));
         assert_eq!(v, ["a", "A 2", "a9", "a10", "b01", "b1", "B2", "b10"]);
+    }
+
+    #[test]
+    fn reveal_target_only_for_an_existing_document_inside_the_folder_or_pinned() {
+        let t = tmp();
+        let root = t.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let inside = put(&root, "sub\\a b, c.md", b"x");
+        let outside = put(t.path(), "o.md", b"x");
+        let pinned = put(t.path(), "pinned.md", b"x");
+        let txt = put(&root, "n.txt", b"x");
+        let escape = format!("{}\\..\\o.md", root.display());
+        let mut s = state(&root);
+        assert_eq!(s.reveal_target(&inside).unwrap(), dunce::canonicalize(&inside).unwrap());
+        for p in [&outside, &pinned, &txt, &escape, &root.to_string_lossy().into_owned()] {
+            assert_eq!(s.reveal_target(p).unwrap_err(), OutsideFolder, "{p}");
+        }
+        s.pins.push(Grant::from_saved(Path::new(&pinned)).unwrap().bind().unwrap());
+        assert!(s.reveal_target(&pinned).is_ok(), "a pinned Document outside the Folder is the single-Document case");
+        assert_eq!(s.reveal_target(&format!("{}\\gone.md", root.display())).unwrap_err(), NotFound);
+        assert_eq!(State::default().reveal_target(&inside).unwrap_err(), OutsideFolder, "no Folder open");
+        assert_eq!(explorer_select_arg(Path::new(r"C:\n\a b, c.md")).as_deref(), Some(r#"/select,"C:\n\a b, c.md""#));
+        assert_eq!(explorer_select_arg(Path::new(r#"C:\n\a".md"#)), None, "a quote would end the quoted argument");
+    }
+
+    #[test]
+    fn explorer_runs_from_an_absolute_windows_directory() {
+        for bad in [None, Some("".into()), Some("Windows".into()), Some(r"..\Windows".into())] {
+            assert_eq!(explorer_exe(bad.clone()), None, "{bad:?}");
+        }
+        #[cfg(windows)]
+        assert_eq!(explorer_exe(Some(r"C:\Windows".into())), Some(PathBuf::from(r"C:\Windows\explorer.exe")));
+        #[cfg(not(windows))]
+        assert_eq!(explorer_exe(Some("/win".into())), Some(PathBuf::from("/win/explorer.exe")));
+    }
+
+    #[test]
+    fn a_path_outside_every_approved_drive_or_share_is_never_looked_up() {
+        use std::cell::Cell;
+        let t = tmp();
+        let root = t.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let inside = put(&root, "a.md", b"x");
+        let s = state(&root);
+        let calls = Cell::new(0);
+        let look = |q: &Path| {
+            calls.set(calls.get() + 1);
+            dunce::canonicalize(q)
+        };
+        // The approved drive is looked up, as before.
+        assert!(s.canon_with(Path::new(&inside), true, NotFound, look).is_ok());
+        assert_eq!(calls.get(), 1);
+        #[cfg(windows)]
+        {
+            let other = if scope(&root) == "z:" { r"Y:\x.md" } else { r"Z:\x.md" };
+            for p in [r"\\srv\share\x.md", r"\\?\UNC\srv\share\x.md", other, "x.md"] {
+                assert_eq!(s.canon_with(Path::new(p), true, NotFound, look), Err(OutsideFolder), "{p}");
+            }
+            // A pinned Document on another share makes that share (and only it) approved.
+            let mut s = s.clone();
+            s.pins.push(Grant::from_saved(Path::new(r"\\srv\share\pinned.md")).unwrap());
+            assert!(s.in_scope(Path::new(r"\\SRV\Share\other.md"), true));
+            assert!(!s.in_scope(Path::new(r"\\srv\share\other.md"), false), "folders only come from the root's share");
+            assert!(!s.in_scope(Path::new(r"\\srv\other\x.md"), true));
+            assert_eq!(calls.get(), 1, "refused paths never reached the file system");
+        }
     }
 }

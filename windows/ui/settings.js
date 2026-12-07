@@ -1,5 +1,17 @@
 // Pure pins / recents logic. Settings shape: `Settings` in src-tauri/src/settings.rs.
 // Every function returns new objects; inputs are never mutated.
+import { sidebarShortcutProblem } from "./keys.js";
+
+export function sanitizeSidebarShortcut(value) {
+  return sidebarShortcutProblem(value) ? null : value;
+}
+
+export function languageOverride(value) {
+  return value === "ko" || value === "en" ? value : undefined;
+}
+
+export const textLintEnabled = (preferences) => preferences.textLintEnabled !== false;
+
 const MAX_RECENT = 30;
 const DEFAULT_RECENT = 8;
 

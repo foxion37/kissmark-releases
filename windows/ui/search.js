@@ -4,6 +4,8 @@
 // cancels the running search and bumps the id, so a slow scan can never put results under a newer query.
 // Node can import this file: `document` is only touched inside functions.
 
+import { formatNumber, t } from "./i18n.js";
+
 const nameOf = (p) => p.split(/[\\/]/).pop();
 
 /**
@@ -64,10 +66,11 @@ export class SearchModel {
     if (this.phase !== "pending") return;
     this.phase = "loading";
     const id = this.#id;
-    Promise.resolve(this.#io.searchFolder(this.query.trim(), id)).catch(() => {
+    Promise.resolve(this.#io.searchFolder(this.query.trim(), id)).catch((e) => {
+      console.error(e); // Rust's detail stays in the log; the sheet shows localized text
       if (id !== this.#id) return;
       this.phase = "done";
-      this.error = "검색을 시작하지 못했습니다.";
+      this.error = t("검색을 시작하지 못했습니다.");
       this.#changed();
     });
     this.#changed();
@@ -119,15 +122,15 @@ export class SearchModel {
  * @returns {{ kind: "idle"|"loading"|"none"|"results"|"failed"|"partial", lines: string[] }}
  */
 export function describeSearch(m) {
-  const online = m.skippedOnline ? [`OneDrive에서 내려받지 않은 문서 ${m.skippedOnline}개는 검색하지 않았습니다.`] : [];
-  if (m.phase === "idle") return { kind: "idle", lines: ["검색어를 입력하세요."] };
-  if (m.phase !== "done") return { kind: "loading", lines: ["검색 중…"] };
-  const count = `${m.results.length}개 결과`;
+  const online = m.skippedOnline ? [t("OneDrive에서 내려받지 않은 문서 %lld개는 검색하지 않았습니다.", formatNumber(m.skippedOnline))] : [];
+  if (m.phase === "idle") return { kind: "idle", lines: [t("검색어를 입력하세요.")] };
+  if (m.phase !== "done") return { kind: "loading", lines: [t("검색 중…")] };
+  const count = t("%lld개 결과", formatNumber(m.results.length));
   const failed = m.error != null || m.failures.length > 0;
-  const detail = m.error ?? `읽지 못한 항목 ${m.failures.length}개: ${m.failures.slice(0, 3).map(nameOf).join(", ")}`;
-  if (failed && !m.results.length) return { kind: "failed", lines: ["검색하지 못했습니다.", detail, ...online] };
-  if (failed) return { kind: "partial", lines: ["일부 항목을 읽지 못했습니다.", count, detail, ...online] };
-  if (!m.results.length) return { kind: "none", lines: ["일치하는 문서가 없습니다.", ...online] };
+  const detail = m.error ?? t("읽지 못한 항목 %lld개: %@", formatNumber(m.failures.length), m.failures.slice(0, 3).map(nameOf).join(", "));
+  if (failed && !m.results.length) return { kind: "failed", lines: [t("검색하지 못했습니다."), detail, ...online] };
+  if (failed) return { kind: "partial", lines: [t("일부 항목을 읽지 못했습니다."), count, detail, ...online] };
+  if (!m.results.length) return { kind: "none", lines: [t("일치하는 문서가 없습니다."), ...online] };
   return { kind: "results", lines: [count, ...online] };
 }
 
@@ -145,23 +148,23 @@ export function buildSearchSheet({ model, open, close, rel, onQuery, debounceMs 
   const panel = mk("div", "km-sheet", el);
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-label", "문서 검색");
+  panel.setAttribute("aria-label", t("문서 검색"));
   const head = mk("div", "km-sheet-head", panel);
-  mk("h2", "", head).textContent = "문서 검색";
+  mk("h2", "", head).textContent = t("문서 검색");
   const closeBtn = mk("button", "km-action", head);
   closeBtn.type = "button";
-  closeBtn.textContent = "닫기";
+  closeBtn.textContent = t("닫기");
   closeBtn.addEventListener("click", () => close());
   const input = mk("input", "km-sheet-query", panel);
   input.type = "text";
-  input.placeholder = "제목과 본문 검색";
-  input.setAttribute("aria-label", "제목과 본문 검색");
+  input.placeholder = t("제목과 본문 검색");
+  input.setAttribute("aria-label", t("제목과 본문 검색"));
   input.spellcheck = false;
   const status = mk("div", "km-sheet-status", panel);
   status.setAttribute("role", "status");
   const list = mk("div", "km-sheet-results", panel);
   list.setAttribute("role", "listbox");
-  list.setAttribute("aria-label", "검색 결과");
+  list.setAttribute("aria-label", t("검색 결과"));
 
   let timer = null;
   // What the list shows: the results array it was built from, how many of its entries have rows, and the rows by path.

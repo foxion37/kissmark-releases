@@ -1,6 +1,1162 @@
 {
   "sourceLanguage" : "ko",
   "strings" : {
+    "%@ 기본값으로" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 기본값으로"
+          }
+        }
+      }
+    },
+    "%@ 테마 색으로" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Theme Color for %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 테마 색으로"
+          }
+        }
+      }
+    },
+    "0이면 사이드바에 최근 문서가 표시되지 않습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If 0, no recent Documents are shown in the sidebar."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0이면 사이드바에 최근 문서가 표시되지 않습니다."
+          }
+        }
+      }
+    },
+    "Ctrl+E (편집 중)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ctrl+E (while editing)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ctrl+E (편집 중)"
+          }
+        }
+      }
+    },
+    "Ctrl, Alt 또는 기능 키를 사용하세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Ctrl, Alt, or a function key."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ctrl, Alt 또는 기능 키를 사용하세요."
+          }
+        }
+      }
+    },
+    "OneDrive에서 내려받지 않은 문서 %lld개는 검색하지 않았습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Documents not downloaded from OneDrive were not searched."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive에서 내려받지 않은 문서 %lld개는 검색하지 않았습니다."
+          }
+        }
+      }
+    },
+    "UTF-8 문서만 열 수 있습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only UTF-8 Documents can be opened."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "UTF-8 문서만 열 수 있습니다."
+          }
+        }
+      }
+    },
+    "Windows 기본 앱 설정 열기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Windows Default Apps Settings"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 기본 앱 설정 열기"
+          }
+        }
+      }
+    },
+    "Windows 기본 앱 설정을 열지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t open Windows Default Apps settings."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows 기본 앱 설정을 열지 못했습니다."
+          }
+        }
+      }
+    },
+    "검색 결과" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search Results"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색 결과"
+          }
+        }
+      }
+    },
+    "검색을 시작하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t start the search."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색을 시작하지 못했습니다."
+          }
+        }
+      }
+    },
+    "게시된 버전이 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No version has been published."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게시된 버전이 없습니다."
+          }
+        }
+      }
+    },
+    "경로를 복사하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t copy the path."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "경로를 복사하지 못했습니다."
+          }
+        }
+      }
+    },
+    "글꼴 이름은 설치된 글꼴을 직접 입력하며, 비워 두면 기본 Jetendard를 씁니다. 없는 글자는 Jetendard로 표시됩니다. 행간, 장폭, 자동 줄바꿈은 코드 블록에, 글꼴과 자간은 인라인 코드와 코드 보기에도 적용됩니다. 자동 줄바꿈을 끄면 긴 줄은 가로로 스크롤합니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type the name of an installed font; leave it empty to use the default, Jetendard. Missing characters are shown in Jetendard. Line height, measure, and line wrapping apply to code blocks; font and letter spacing also apply to inline code and Source View. With wrapping off, long lines scroll horizontally."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "글꼴 이름은 설치된 글꼴을 직접 입력하며, 비워 두면 기본 Jetendard를 씁니다. 없는 글자는 Jetendard로 표시됩니다. 행간, 장폭, 자동 줄바꿈은 코드 블록에, 글꼴과 자간은 인라인 코드와 코드 보기에도 적용됩니다. 자동 줄바꿈을 끄면 긴 줄은 가로로 스크롤합니다."
+          }
+        }
+      }
+    },
+    "기본 (Pretendard)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default (Pretendard)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 (Pretendard)"
+          }
+        }
+      }
+    },
+    "다시 시도" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try Again"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 시도"
+          }
+        }
+      }
+    },
+    "릴리스 페이지를 열지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t open the release page."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "릴리스 페이지를 열지 못했습니다."
+          }
+        }
+      }
+    },
+    "목록을 읽지 못했습니다" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t read the list"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "목록을 읽지 못했습니다"
+          }
+        }
+      }
+    },
+    "문서 열기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Document"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서 열기"
+          }
+        }
+      }
+    },
+    "문서가 없습니다" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Documents"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서가 없습니다"
+          }
+        }
+      }
+    },
+    "문서를 저장하지 못했습니다" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the Document"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서를 저장하지 못했습니다"
+          }
+        }
+      }
+    },
+    "문서를 저장하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the Document."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서를 저장하지 못했습니다."
+          }
+        }
+      }
+    },
+    "문서를 찾을 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Document couldn’t be found."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서를 찾을 수 없습니다."
+          }
+        }
+      }
+    },
+    "버리기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "버리기"
+          }
+        }
+      }
+    },
+    "변경 내용 버리고 닫기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard Changes and Close"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경 내용 버리고 닫기"
+          }
+        }
+      }
+    },
+    "변경 사항은 자동으로 저장됩니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes are saved automatically."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경 사항은 자동으로 저장됩니다."
+          }
+        }
+      }
+    },
+    "보관 폴더 선택" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Archive Folder"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관 폴더 선택"
+          }
+        }
+      }
+    },
+    "보관 폴더를 불러오지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t load the Archive Folder."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관 폴더를 불러오지 못했습니다."
+          }
+        }
+      }
+    },
+    "보관 폴더를 찾을 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Archive Folder couldn’t be found."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관 폴더를 찾을 수 없습니다."
+          }
+        }
+      }
+    },
+    "보관은 문서를 보관 폴더로 복사하고 원본은 남깁니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive copies a Document into the Archive Folder and keeps the original."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관은 문서를 보관 폴더로 복사하고 원본은 남깁니다."
+          }
+        }
+      }
+    },
+    "복구 파일을 지우지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t delete the recovery file."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구 파일을 지우지 못했습니다."
+          }
+        }
+      }
+    },
+    "복구한 내용입니다. 원래 문서: %@ 저장하면 폴더에 새 문서로 만들어집니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This text was recovered. Original Document: %@. Saving creates a new Document in the Folder."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구한 내용입니다. 원래 문서: %@ 저장하면 폴더에 새 문서로 만들어집니다."
+          }
+        }
+      }
+    },
+    "복구한 내용입니다. 저장하면 폴더에 새 문서로 만들어집니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This text was recovered. Saving creates a new Document in the Folder."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구한 내용입니다. 저장하면 폴더에 새 문서로 만들어집니다."
+          }
+        }
+      }
+    },
+    "복구할 문서가 있습니다" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Document can be recovered"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구할 문서가 있습니다"
+          }
+        }
+      }
+    },
+    "사이드바 단축키 지우기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear sidebar shortcut"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사이드바 단축키 지우기"
+          }
+        }
+      }
+    },
+    "새로고침하는 동안 편집 내용이 바뀌었습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The edits changed while reloading."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로고침하는 동안 편집 내용이 바뀌었습니다."
+          }
+        }
+      }
+    },
+    "선택한 언어는 앱을 다시 열면 적용됩니다. 글꼴은 타이포그래피에서 고릅니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The selected language takes effect the next time you open the app. Choose the font in Typography."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 언어는 앱을 다시 열면 적용됩니다. 글꼴은 타이포그래피에서 고릅니다."
+          }
+        }
+      }
+    },
+    "선택한 폴더 밖의 문서입니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Document is outside the selected Folder."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 폴더 밖의 문서입니다."
+          }
+        }
+      }
+    },
+    "설정을 불러오는 중…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading settings…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정을 불러오는 중…"
+          }
+        }
+      }
+    },
+    "설정을 불러오지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t load the settings."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정을 불러오지 못했습니다."
+          }
+        }
+      }
+    },
+    "설정을 열지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t open Settings."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정을 열지 못했습니다."
+          }
+        }
+      }
+    },
+    "설정을 저장하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the settings."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정을 저장하지 못했습니다."
+          }
+        }
+      }
+    },
+    "수정 중 Ctrl+Shift+L을 누르면 본문의 긴 대시를 하이픈으로, 가운뎃점을 쉼표로 바꿉니다. 코드는 그대로 유지되며 Ctrl+Z로 실행을 취소할 수 있습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "While editing, press Ctrl+Shift+L to replace long dashes in body text with hyphens and middle dots with commas. Code is left unchanged, and Ctrl+Z undoes the run."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수정 중 Ctrl+Shift+L을 누르면 본문의 긴 대시를 하이픈으로, 가운뎃점을 쉼표로 바꿉니다. 코드는 그대로 유지되며 Ctrl+Z로 실행을 취소할 수 있습니다."
+          }
+        }
+      }
+    },
+    "숫자 패드 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Numpad %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "숫자 패드 %@"
+          }
+        }
+      }
+    },
+    "열 수 없는 위치입니다" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This location can’t be opened"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열 수 없는 위치입니다"
+          }
+        }
+      }
+    },
+    "요소의 크기와 굵기는 타이포그래피에 저장됩니다. 요소 색은 테마에서 라이트와 다크에 따로 저장합니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Element size and weight are saved under Typography. Element colors are saved separately for Light and Dark in Theme."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "요소의 크기와 굵기는 타이포그래피에 저장됩니다. 요소 색은 테마에서 라이트와 다크에 따로 저장합니다."
+          }
+        }
+      }
+    },
+    "이 폴더에는 Markdown 문서가 없습니다. 새로 만드세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Folder has no Markdown Documents. Create a new one."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 폴더에는 Markdown 문서가 없습니다. 새로 만드세요."
+          }
+        }
+      }
+    },
+    "이름을 바꾸지 못했습니다. %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t rename the Document. %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이름을 바꾸지 못했습니다. %@"
+          }
+        }
+      }
+    },
+    "이미 사용 중인 단축키입니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That shortcut is already in use."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미 사용 중인 단축키입니다."
+          }
+        }
+      }
+    },
+    "저장 중…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saving…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장 중…"
+          }
+        }
+      }
+    },
+    "저장되지 않은 채 남은 내용입니다. 원래 문서: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsaved text was left behind. Original Document: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장되지 않은 채 남은 내용입니다. 원래 문서: %@"
+          }
+        }
+      }
+    },
+    "저장되지 않은 채 남은 새 문서의 내용입니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsaved text from a new Document was left behind."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장되지 않은 채 남은 새 문서의 내용입니다."
+          }
+        }
+      }
+    },
+    "지우기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지우기"
+          }
+        }
+      }
+    },
+    "지정 안 됨" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not assigned"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지정 안 됨"
+          }
+        }
+      }
+    },
+    "최근 문서" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recent Documents"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최근 문서"
+          }
+        }
+      }
+    },
+    "키 조합 누르기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press a key combination"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키 조합 누르기"
+          }
+        }
+      }
+    },
+    "탐색기에서 열기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reveal in File Explorer"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탐색기에서 열기"
+          }
+        }
+      }
+    },
+    "탐색기에서 열지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t reveal the Document in File Explorer."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탐색기에서 열지 못했습니다."
+          }
+        }
+      }
+    },
+    "파일이 읽기 전용이거나 다른 프로그램이 사용 중일 수 있습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file may be read-only or in use by another program."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일이 읽기 전용이거나 다른 프로그램이 사용 중일 수 있습니다."
+          }
+        }
+      }
+    },
+    "폴더 %@, 다른 폴더 열기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder %@, open another Folder"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더 %@, 다른 폴더 열기"
+          }
+        }
+      }
+    },
+    "폴더 접기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse Folder"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더 접기"
+          }
+        }
+      }
+    },
+    "폴더 펼치기" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand Folder"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더 펼치기"
+          }
+        }
+      }
+    },
+    "폴더를 고르면 그 안의 Markdown 문서를 볼 수 있습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a Folder to view its Markdown Documents."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더를 고르면 그 안의 Markdown 문서를 볼 수 있습니다."
+          }
+        }
+      }
+    },
+    "폴더를 여세요" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open a Folder"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더를 여세요"
+          }
+        }
+      }
+    },
+    "폴더를 열 수 없습니다" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Folder couldn’t be opened"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더를 열 수 없습니다"
+          }
+        }
+      }
+    },
+    "폴더를 찾을 수 없습니다" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Folder couldn’t be found"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더를 찾을 수 없습니다"
+          }
+        }
+      }
+    },
+    "한글은 Pretendard로 표시됩니다. 영문 글꼴은 열린 문서에 바로 적용됩니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Korean text is shown in Pretendard. The English font applies to open Documents immediately."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "한글은 Pretendard로 표시됩니다. 영문 글꼴은 열린 문서에 바로 적용됩니다."
+          }
+        }
+      }
+    },
+    "현재 기본 앱을 확인하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t check the current default app."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 기본 앱을 확인하지 못했습니다."
+          }
+        }
+      }
+    },
     "Choose Folder" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4591,6 +5747,40 @@
         }
       }
     },
+    "온라인 전용 대상이라 사본을 쓰지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The destination is online-only, so the copy couldn’t be written."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "온라인 전용 대상이라 사본을 쓰지 못했습니다."
+          }
+        }
+      }
+    },
+    "목록에 표시하지 않은 실패 %@건" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ more failures not listed"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "목록에 표시하지 않은 실패 %@건"
+          }
+        }
+      }
+    },
     "이 폴더를 읽지 못했습니다: %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4995,6 +6185,227 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "일부 미러 폴더에 쓰지 못했습니다: %@"
+          }
+        }
+      }
+    },
+    "미러 폴더 선택" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Mirror Folder"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미러 폴더 선택"
+          }
+        }
+      }
+    },
+    "링크, 네트워크 경로, 장치, 일반 파일이 아닌 항목은 미러에 쓸 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Links, network paths, devices, and items that aren’t regular files can’t be used for the Mirror."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "링크, 네트워크 경로, 장치, 일반 파일이 아닌 항목은 미러에 쓸 수 없습니다."
+          }
+        }
+      }
+    },
+    "이미 추가한 미러 폴더입니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mirror folder is already added."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미 추가한 미러 폴더입니다."
+          }
+        }
+      }
+    },
+    "같은 이름의 파일이 이미 있어 덮어쓰지 않았습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A file with the same name already exists, so it wasn’t overwritten."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "같은 이름의 파일이 이미 있어 덮어쓰지 않았습니다."
+          }
+        }
+      }
+    },
+    "사본이 Kissmark 밖에서 바뀌어 덮어쓰지 않았습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The copy was changed outside Kissmark, so it wasn’t overwritten."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사본이 Kissmark 밖에서 바뀌어 덮어쓰지 않았습니다."
+          }
+        }
+      }
+    },
+    "UTF-8 문서가 아니어서 보내지 않았습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not a UTF-8 Document, so it wasn’t sent."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "UTF-8 문서가 아니어서 보내지 않았습니다."
+          }
+        }
+      }
+    },
+    "원본을 읽지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t read the original."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원본을 읽지 못했습니다."
+          }
+        }
+      }
+    },
+    "미러 폴더에 쓰지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t write to the Mirror folder."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미러 폴더에 쓰지 못했습니다."
+          }
+        }
+      }
+    },
+    "미러 설정을 저장하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the Mirror settings."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미러 설정을 저장하지 못했습니다."
+          }
+        }
+      }
+    },
+    "보냄 %@, 내려받지 않아 건너뜀 %@, 실패 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent %@, skipped (not downloaded) %@, failed %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보냄 %@, 내려받지 않아 건너뜀 %@, 실패 %@"
+          }
+        }
+      }
+    },
+    "미러 폴더 제거: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Mirror folder: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미러 폴더 제거: %@"
+          }
+        }
+      }
+    },
+    "문서를 저장하거나 닫거나 바꾸거나 보관할 때 선택한 폴더에 사본을 씁니다. 삭제는 따라가지 않습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When you save, close, switch, or archive a Document, a copy is written to the selected folders. Deletions aren’t mirrored."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문서를 저장하거나 닫거나 바꾸거나 보관할 때 선택한 폴더에 사본을 씁니다. 삭제는 따라가지 않습니다."
+          }
+        }
+      }
+    },
+    "보내는 중…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sending…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보내는 중…"
           }
         }
       }
@@ -5879,6 +7290,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "검토"
+          }
+        }
+      }
+    },
+    "검토 기록을 불러오지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t load the review record."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검토 기록을 불러오지 못했습니다."
+          }
+        }
+      }
+    },
+    "검토 기록을 저장하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the review record."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검토 기록을 저장하지 못했습니다."
           }
         }
       }
@@ -7596,6 +9041,550 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "확대와 축소는 모든 창의 문서 화면에 함께 적용되고 다시 실행해도 유지됩니다."
+          }
+        }
+      }
+    },
+    "MCP 도우미를 확인하는 중…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking for the MCP helper…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP 도우미를 확인하는 중…"
+          }
+        }
+      }
+    },
+    "MCP 세션의 응답을 확인하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The MCP session did not send a matching reply."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP 세션의 응답을 확인하지 못했습니다."
+          }
+        }
+      }
+    },
+    "MCP 연결" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP Connections"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP 연결"
+          }
+        }
+      }
+    },
+    "MCP 연결 확인 시간이 초과됐습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The MCP connection check timed out."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP 연결 확인 시간이 초과됐습니다."
+          }
+        }
+      }
+    },
+    "MCP 연결이 종료됐습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The MCP connection closed."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP 연결이 종료됐습니다."
+          }
+        }
+      }
+    },
+    "MCP 인스턴스를 더 이상 찾을 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The MCP instance could no longer be found."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP 인스턴스를 더 이상 찾을 수 없습니다."
+          }
+        }
+      }
+    },
+    "MCP 인스턴스를 확인할 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP instances could not be checked."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP 인스턴스를 확인할 수 없습니다."
+          }
+        }
+      }
+    },
+    "MCP 통신 연결을 사용할 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The MCP transport is unavailable."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP 통신 연결을 사용할 수 없습니다."
+          }
+        }
+      }
+    },
+    "PowerShell에서 직접 실행" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run in PowerShell"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PowerShell에서 직접 실행"
+          }
+        }
+      }
+    },
+    "검색 결과가 허용 크기를 초과했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The search results exceeded the size limit."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색 결과가 허용 크기를 초과했습니다."
+          }
+        }
+      }
+    },
+    "검색 중입니다…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Searching…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색 중입니다…"
+          }
+        }
+      }
+    },
+    "검색에서 발견한 실행 세션" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessions found in search"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색에서 발견한 실행 세션"
+          }
+        }
+      }
+    },
+    "다른 확인 요청이 진행 중입니다. 잠시 후 다시 시도하세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another check is in progress. Try again shortly."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 확인 요청이 진행 중입니다. 잠시 후 다시 시도하세요."
+          }
+        }
+      }
+    },
+    "로컬 검색 연결의 소유자나 접근 권한을 확인할 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The local discovery endpoint’s owner or permissions could not be verified."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 검색 연결의 소유자나 접근 권한을 확인할 수 없습니다."
+          }
+        }
+      }
+    },
+    "명령을 복사하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The command could not be copied."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령을 복사하지 못했습니다."
+          }
+        }
+      }
+    },
+    "복사한 명령을 PowerShell에서 실행한 뒤 등록 내용을 확인하고 승인하세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run the copied command in PowerShell, then review and approve the registration."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사한 명령을 PowerShell에서 실행한 뒤 등록 내용을 확인하고 승인하세요."
+          }
+        }
+      }
+    },
+    "선택한 에이전트의 kissmark 항목만 등록합니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registration applies only to the selected agent’s kissmark entry."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 에이전트의 kissmark 항목만 등록합니다."
+          }
+        }
+      }
+    },
+    "설치 여부 확인 필요" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check installation"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치 여부 확인 필요"
+          }
+        }
+      }
+    },
+    "설치된 Kissmark MCP 도우미를 찾을 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The installed Kissmark MCP helper could not be found."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치된 Kissmark MCP 도우미를 찾을 수 없습니다."
+          }
+        }
+      }
+    },
+    "실행 파일이나 로컬 서버를 찾을 수 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The executable or local server could not be found."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 파일이나 로컬 서버를 찾을 수 없습니다."
+          }
+        }
+      }
+    },
+    "에이전트의 검색 명령이 실패했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent’s discovery command failed."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트의 검색 명령이 실패했습니다."
+          }
+        }
+      }
+    },
+    "유효한 OMP 프로필 이름을 입력하세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a valid OMP profile name."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "유효한 OMP 프로필 이름을 입력하세요."
+          }
+        }
+      }
+    },
+    "응답을 확인한 MCP 연결이 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No verified MCP connections."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "응답을 확인한 MCP 연결이 없습니다."
+          }
+        }
+      }
+    },
+    "이 PC에서 검색한 후보를 직접 추가하세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search this PC and add the connections you want."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC에서 검색한 후보를 직접 추가하세요."
+          }
+        }
+      }
+    },
+    "이 PC의 연결 목록을 불러오지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The connection list on this PC could not be loaded."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC의 연결 목록을 불러오지 못했습니다."
+          }
+        }
+      }
+    },
+    "이 PC의 연결 목록을 저장하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The connection list on this PC could not be saved."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC의 연결 목록을 저장하지 못했습니다."
+          }
+        }
+      }
+    },
+    "이 Windows 클라이언트의 실행 세션 조회를 지원하지 않습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows discovery cannot list running sessions for this client."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Windows 클라이언트의 실행 세션 조회를 지원하지 않습니다."
+          }
+        }
+      }
+    },
+    "작업 폴더" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Working folder"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 폴더"
+          }
+        }
+      }
+    },
+    "제거는 이 PC의 연결 목록에만 적용됩니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This removes the entry from the connection list on this PC."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거는 이 PC의 연결 목록에만 적용됩니다."
+          }
+        }
+      }
+    },
+    "클라이언트 경로에 접근할 권한이 없습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access to the client path was denied."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클라이언트 경로에 접근할 권한이 없습니다."
+          }
+        }
+      }
+    },
+    "프로젝트 폴더를 선택하세요." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a project folder."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로젝트 폴더를 선택하세요."
+          }
+        }
+      }
+    },
+    "프로젝트 폴더를 선택하지 못했습니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project folder could not be selected."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로젝트 폴더를 선택하지 못했습니다."
           }
         }
       }

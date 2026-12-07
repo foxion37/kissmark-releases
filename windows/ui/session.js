@@ -1,25 +1,30 @@
+import { t } from "./i18n.js";
+
 // Port of Kissmark/Features/Document/DocumentSession.swift, plus the recovery mirror.
 const AUTOSAVE_MS = 400;
 
 export class DocumentSession {
   path = null; title; text; bom = false; mode = "read"; viewMode = "render"; version = null; saveError = null;
   id; // names this session's recovery file
+  #baseline = ""; // 변경 표시's baseline: the text when 수정 last started (at open until then; a Draft's is empty)
   #orig; #ipc; #em; #dir = null; #timer = null; #chain = Promise.resolve();
   #mirrored = false; #mirrorTimer = null; #mirrorQ = Promise.resolve(); #recoveredFrom = null;
 
   // ipc: { writeDocument, createDocument, saveDraftRecovery, deleteDraftRecovery }; editorMode: { toRead, toEdit }
   constructor(ipc, editorMode, id = crypto.randomUUID()) { this.#ipc = ipc; this.#em = editorMode; this.id = id; }
 
-  static open(file, { ipc, editorMode, id }) {
+  // `changeBaseline` carries a renamed Document's baseline over: the rename reopens the file in a new session.
+  static open(file, { ipc, editorMode, id, changeBaseline }) {
     const s = new DocumentSession(ipc, editorMode, id);
     s.path = file.path; s.#adopt(file);
+    s.#baseline = changeBaseline ?? file.text;
     return s;
   }
 
   // `text` / `originalPath` / `id` come from a leftover recovery file: its file is this Draft's mirror until the
   // Draft is saved or discarded. A Draft never writes to `originalPath`; it only names it in the next recovery file.
   // `recovered`: built from a leftover, so its file exists even when its text is empty and must go on discard.
-  static draft({ ipc, editorMode, dir, title = "제목 없음", id, text = "", originalPath = null, recovered = false }) {
+  static draft({ ipc, editorMode, dir, title = t("제목 없음"), id, text = "", originalPath = null, recovered = false }) {
     const s = new DocumentSession(ipc, editorMode, id);
     s.title = title; s.text = text; s.#orig = ""; s.#dir = dir; s.mode = "edit";
     s.#recoveredFrom = originalPath; s.#mirrored = recovered || text !== "";
@@ -27,13 +32,16 @@ export class DocumentSession {
   }
 
   get isDirty() { return this.text !== this.#orig; }
+  get changeBaseline() { return this.#baseline; }
 
   #adopt(f) {
     this.path = f.path; this.title = f.path.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");
     this.text = this.#orig = f.text; this.bom = f.bom; this.version = f.version; this.saveError = null;
   }
 
-  edit() { this.mode = "edit"; }
+  // `resume`: the shell puts the user back in Edit Mode after a rename or an aborted leave; it is the same round, so the
+  // baseline stays. Only the user's own 수정 starts a new one.
+  edit({ resume = false } = {}) { if (this.mode === "read" && !resume) this.#baseline = this.text; this.mode = "edit"; }
 
   // In Read Mode only the surface's final change arrives (the bridge drops the rest); it goes to disk at once.
   setText(t) {
@@ -73,12 +81,19 @@ export class DocumentSession {
 
   #queue(fn) { return (this.#chain = this.#chain.then(fn, fn)); }
 
+  // Fire and forget: the shell's queue (mirror.js) sends and orders; a save never waits for it or fails with it.
+  #sendMirror() {
+    if (this.path === null) return;
+    try { void Promise.resolve(this.#ipc.mirrorDocument?.(this.path)).catch(() => {}); } catch { /* same */ }
+  }
+
   // Writes when dirty; no-op (true) otherwise. Records failure in saveError.
-  async #flush() {
+  async #flush({ sendIfClean = false, send = true } = {}) {
     clearTimeout(this.#timer); this.#timer = null;
     if (!this.isDirty || this.path === null) {
       // A failed Document typed back to its saved text: its mirror goes now, not with a timer the close would kill.
       if (this.path !== null) await this.#syncRecovery();
+      if (sendIfClean && !this.saveError) this.#sendMirror();
       return true;
     }
     const t = this.text;
@@ -91,6 +106,7 @@ export class DocumentSession {
       ok = false;
     }
     await this.#syncRecovery();
+    if (ok && send) this.#sendMirror();
     return ok;
   }
 
@@ -103,6 +119,7 @@ export class DocumentSession {
       ok = false;
     }
     await this.#syncRecovery(); // saved: the Draft's file goes; failed: the text is on disk now, not 400 ms from now
+    if (ok) this.#sendMirror();
     return ok;
   }
 
@@ -116,7 +133,7 @@ export class DocumentSession {
     clearTimeout(this.#timer); this.#timer = null;
     if (this.mode === "edit") { await this.#em.toRead(); this.mode = "read"; }
     // a Draft without save() has no file to write; its text stays dirty
-    const ok = this.path === null ? (createDraft ? await this.#create() : !this.isDirty) : await this.#flush();
+    const ok = this.path === null ? (createDraft ? await this.#create() : !this.isDirty) : await this.#flush({ sendIfClean: true });
     if (!ok) { this.mode = "edit"; await this.#em.toEdit(); }
     return ok;
   }
@@ -129,7 +146,7 @@ export class DocumentSession {
     clearTimeout(this.#timer); this.#timer = null;
     this.text = this.#orig; this.saveError = null;
     return this.#queue(async () => {
-      const ok = this.isDirty ? await this.#flush() : ((this.saveError = null), true);
+      const ok = this.isDirty ? await this.#flush({ send: false }) : ((this.saveError = null), true);
       await this.#syncRecovery();
       return ok;
     });

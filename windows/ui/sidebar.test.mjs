@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FolderTree } from "./sidebar.js";
+import { buildSections, FolderTree, rowMenuItems } from "./sidebar.js";
+import { togglePin } from "./settings.js";
 
 const f = (p, n) => ({ name: n, path: `${p}/${n}`, kind: "folder" });
 const d = (p, n) => ({ name: n, path: `${p}/${n}`, kind: "document" });
@@ -91,4 +92,32 @@ test("concurrent toggles of one path share one listDir call", async () => {
   await Promise.all([p1, p2]);
   assert.deepEqual(k.calls, ["/r", "/r/a"]);
   assert.equal(t.rows()[0].expanded, true);
+});
+
+test("Document and Folder rows offer their own actions in order", () => {
+  const ids = (row) => rowMenuItems(row).map(({ id }) => id);
+  assert.deepEqual(ids({ kind: "document" }), ["pin", "open", "archive", "copyPath", "reveal", "rename"]);
+  assert.deepEqual(ids({ kind: "folder" }), ["toggle"]);
+  assert.deepEqual(ids({ kind: "error" }), []);
+  assert.equal(rowMenuItems({ kind: "folder", expanded: false })[0].label, "폴더 펼치기");
+  assert.equal(rowMenuItems({ kind: "folder", expanded: true })[0].label, "폴더 접기");
+});
+
+test("toggling a recent Document moves it into Pinned and changes its row action", async () => {
+  const path = "C:\\Notes\\Report.md";
+  const settings = { pinned: [], recent: [{ path, openedAt: 1 }] };
+  const existing = async (paths) => paths.map((p) => p === path);
+  const pinLabel = (pinned) => rowMenuItems({ kind: "document", pinned })[0].label;
+  assert.equal(pinLabel(false), "문서 고정");
+
+  const pinned = togglePin(settings, path, 2);
+  const on = await buildSections(pinned, existing);
+  assert.deepEqual(on.pinned.map((row) => row.path), [path]);
+  assert.deepEqual(on.recents, []);
+  assert.equal(pinLabel(on.pinned.some((row) => row.path === path)), "고정 해제");
+
+  const off = await buildSections(togglePin(pinned, path, 3), existing);
+  assert.deepEqual(off.pinned, []);
+  assert.deepEqual(off.recents.map((row) => row.path), [path]);
+  assert.equal(pinLabel(false), "문서 고정");
 });

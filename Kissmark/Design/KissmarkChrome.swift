@@ -499,7 +499,7 @@ struct KissmarkToolbarCluster: View {
                 }
             }
             .padding(6)
-            .frame(minWidth: 168)
+            .frame(minWidth: KissmarkMetrics.toolbarOverflowPopoverMinWidth)
         }
     }
 

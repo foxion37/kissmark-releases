@@ -10,6 +10,7 @@ function make(hook) {
     setViewMode: (m) => calls.push(["view", m]),
     setMarkdown: (t) => calls.push(["md", t]),
     setDocumentInfo: (i) => calls.push(["info", i]),
+    setChanges: (c) => calls.push(["changes", c]),
   };
   const bridge = new SurfaceBridge({
     commands,
@@ -121,10 +122,12 @@ test("readyTimedOut before ready reports the message", () => {
   assert.deepEqual(errors, ["편집기가 5초 안에 준비되지 않았습니다."]);
 });
 
-test("error message is forwarded", () => {
+test("an editor error shows localized text and keeps the detail in the log", (ctx) => {
+  const logged = ctx.mock.method(console, "error", () => {});
   const { bridge, errors } = make();
   bridge.receive({ type: "error", message: "boom" });
-  assert.deepEqual(errors, ["boom"]);
+  assert.deepEqual(errors, ["편집기 오류"]);
+  assert.ok(logged.mock.calls[0].arguments.includes("boom"));
 });
 
 test("reentrant final change from setMode (text differs) reaches onTextChange once, no setMarkdown", () => {
@@ -170,4 +173,32 @@ test("a page booted in source pushes a render toggle pressed before ready", () =
   bridge.update({ text: "a", mode: "read", viewMode: "render" });
   ready(bridge, "a", "read");
   assert.deepEqual(calls, [["view", "render"]]);
+});
+
+test("변경 표시: nothing for a page that stays off, the pending value at ready, then only changes", () => {
+  const { bridge, calls } = make();
+  bridge.updateChanges({ enabled: false, baseline: "x" });
+  ready(bridge, undefined, undefined);
+  assert.deepEqual(calls.filter(([k]) => k === "changes"), [], "a fresh page is already off");
+  bridge.updateChanges({ enabled: true, baseline: "one" });
+  bridge.updateChanges({ enabled: true, baseline: "one" });
+  assert.deepEqual(calls.filter(([k]) => k === "changes"), [["changes", { enabled: true, baseline: "one" }]]);
+  bridge.updateChanges({ enabled: true, baseline: "two" }); // the next 수정 starts a new round
+  bridge.updateChanges({ enabled: false, baseline: "two" });
+  bridge.updateChanges({ enabled: false, baseline: "three" }); // off: the baseline is not sent
+  assert.deepEqual(calls.filter(([k]) => k === "changes").map(([, c]) => c), [
+    { enabled: true, baseline: "one" }, { enabled: true, baseline: "two" }, { enabled: false, baseline: "two" },
+  ]);
+});
+
+test("변경 표시: a pending on-state waits for ready and is sent again after every load", () => {
+  const { bridge, calls } = make();
+  bridge.updateChanges({ enabled: true, baseline: "b" });
+  assert.deepEqual(calls, [], "not ready: nothing is pushed");
+  ready(bridge, undefined, undefined);
+  assert.deepEqual(calls.filter(([k]) => k === "changes").length, 1);
+  bridge.didStartLoading(); // another Document, or the same one reloaded: a fresh page is off again
+  bridge.updateChanges({ enabled: true, baseline: "b" });
+  ready(bridge, undefined, undefined);
+  assert.deepEqual(calls.filter(([k]) => k === "changes").length, 2);
 });

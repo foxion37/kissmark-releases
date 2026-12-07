@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 // Action bar: the 28 px outlined Lucide buttons in the Mac window toolbar's slot order for v1.
 // Tokens come from shell.css; nothing here knows a pixel value. Node can import this file:
 // `document` is only touched inside functions.
@@ -34,8 +36,8 @@ export function headerWidth(t, sidebarWidth, titleMin, buttons) {
   return leading + titleMin + 2 * t.gap + buttons * t.btn + (buttons - 1) * t.gap + t.trailing;
 }
 
-/** v1 keeps four primary actions in the wide bar (the Mac keeps six), plus the `>` button. */
-export const PRIMARY_COUNT = 4;
+/** The wide bar keeps six primary actions, plus the `>` button (the Mac's `macHeaderPrimaryActionCount`). */
+export const PRIMARY_COUNT = 6;
 
 /** Port of KissmarkSidebarPresentation: the width auto-collapse is temporary and never overrides what the user chose. */
 export class SidebarPresentation {
@@ -52,19 +54,24 @@ export function chooseLayout(t, { windowWidth, sidebarShown, sidebarWidth, prima
   return { sidebar: sidebarShown, wide };
 }
 
-// Slot order of the Mac window toolbar minus what is out of v1. `bar` = sits in the wide bar.
+// Slot order of the Mac window toolbar. `bar` = sits in the wide bar (the Mac's `primary` flag).
 export const SLOTS = [
   { id: "new", glyph: "plus", bar: true },
   { id: "source", glyph: "code", bar: false },
+  { id: "changes", glyph: "diff", bar: false },
   { id: "find", glyph: "search", bar: true },
   { id: "mode", glyph: "pencil", bar: true },
   { id: "pin", glyph: "pin", bar: true },
+  { id: "archive", glyph: "archive", bar: false },
+  { id: "copyPath", glyph: "copy", bar: true },
+  { id: "reveal", glyph: "folder-open", bar: true },
+  { id: "settings", glyph: "settings", bar: false },
   { id: "close", glyph: "x", bar: false },
 ];
 
 /** A Document above this many UTF-8 bytes opens in 코드 보기 and stays there. The Mac holds the same value (`DocumentSession.sourceOnlyByteLimit`). */
 export const SOURCE_ONLY_BYTES = 2 * 1024 * 1024;
-export const SOURCE_ONLY_HINT = "큰 문서는 코드 보기로만 열 수 있습니다";
+export const sourceOnlyHint = () => t("큰 문서는 코드 보기로만 열 수 있습니다");
 export const isSourceOnly = (text) => new TextEncoder().encode(text).length > SOURCE_ONLY_BYTES;
 
 /**
@@ -87,19 +94,40 @@ export function syncTitleField(field, text, focused, doc) {
 export function describeSlots(s) {
   const editing = s.mode === "edit";
   return {
-    new: { title: "새 문서", glyph: "plus", disabled: !s.hasFolder },
+    new: { title: t("새 문서"), glyph: "plus", disabled: !s.hasFolder },
     // A source-only Document keeps the toggle on and disabled; the hint says why.
-    source: { title: s.sourceOnly ? SOURCE_ONLY_HINT : s.viewMode === "source" ? "렌더 보기" : "코드 보기", glyph: "code", on: s.viewMode === "source", disabled: !s.hasDocument || !!s.sourceOnly },
+    source: { title: s.sourceOnly ? sourceOnlyHint() : s.viewMode === "source" ? t("렌더 보기") : t("코드 보기"), glyph: "code", on: s.viewMode === "source", disabled: !s.hasDocument || !!s.sourceOnly },
+    changes: { title: t("변경 표시"), glyph: "diff", on: !!s.showsChanges, disabled: !s.hasDocument },
     // 문서 내 검색 needs a Document; `on` while the find bar is open. Pin needs a saved Document that exists.
-    find: { title: "문서 내 검색", glyph: "search", on: !!s.findShown, disabled: !s.hasDocument },
-    mode: { title: editing ? "저장" : "수정", glyph: editing ? "save" : "pencil", on: editing, disabled: !s.hasDocument },
-    pin: { title: s.pinned ? "고정 해제" : "문서 고정", glyph: "pin", on: !!s.pinned, disabled: !s.canPin },
-    close: { title: "닫기", glyph: "x", disabled: !s.hasDocument },
+    find: { title: t("문서 내 검색"), glyph: "search", on: !!s.findShown, disabled: !s.hasDocument },
+    mode: { title: editing ? t("저장") : t("수정"), glyph: editing ? "save" : "pencil", on: editing, disabled: !s.hasDocument },
+    pin: { title: s.pinned ? t("고정 해제") : t("문서 고정"), glyph: "pin", on: !!s.pinned, disabled: !s.canPin },
+    archive: { title: t("보관"), glyph: "archive", disabled: !s.hasDocument },
+    // A Draft has no file yet: nothing to copy or reveal until its first 저장.
+    copyPath: { title: t("경로 복사"), glyph: "copy", disabled: !s.hasFile },
+    reveal: { title: t("탐색기에서 열기"), glyph: "folder-open", disabled: !s.hasFile },
+    settings: { title: t("설정"), glyph: "settings" },
+    close: { title: t("닫기"), glyph: "x", disabled: !s.hasDocument },
   };
 }
 
+/** A popover row that carries an on/off state is a checkbox for assistive tech; the drawn check mirrors `aria-checked`. */
+export const popRole = (d) => (d.on === undefined ? "menuitem" : "menuitemcheckbox");
+
+/** The menu keys: the enabled row to focus next (`at` = the focused one, -1 for none), or null for any other key. */
+export function popMove(key, count, at) {
+  if (count < 1) return null;
+  switch (key) {
+    case "ArrowDown": return (at + 1) % count;
+    case "ArrowUp": return at < 1 ? count - 1 : at - 1;
+    case "Home": return 0;
+    case "End": return count - 1;
+    default: return null;
+  }
+}
+
 /**
- * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string), new, source, find, mode, pin, close }} handlers
+ * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string), new, source, changes, find, mode, pin, copyPath, reveal, settings, close }} handlers
  * @returns {{ el: HTMLElement, update(state): void, applyLayout({sidebar: boolean, wide: boolean, sidebarWidth: number}): void, focusTitle(): void }}
  */
 export function buildActionBar(handlers) {
@@ -117,22 +145,23 @@ export function buildActionBar(handlers) {
   };
 
   const lane = mk("div", "km-lane", el);
-  const sidebarBtn = button("사이드바 숨기기", "panel-left", () => handlers.toggleSidebar());
-  const searchBtn = button("문서 검색", "file-search", () => handlers.toggleSearch());
+  const sidebarBtn = button(t("사이드바 숨기기"), "panel-left", () => handlers.toggleSidebar());
+  const searchBtn = button(t("문서 검색"), "file-search", () => handlers.toggleSearch());
   searchBtn.setAttribute("aria-pressed", "false");
   const folderCtl = mk("button", "km-folder-ctl", lane);
   folderCtl.type = "button";
+  folderCtl.dataset.hint = t("폴더 선택"); // the Mac's FolderControl hint
   folderCtl.addEventListener("click", () => handlers.chooseFolder());
   const folderName = document.createElement("span");
   folderName.className = "km-name";
-  folderCtl.append(icon("folder", "lead"), folderName, icon("chevrons-up-down", "switch"));
+  folderCtl.append(icon("folder-open", "lead"), folderName, icon("chevrons-up-down", "switch"));
   lane.prepend(sidebarBtn, searchBtn);
 
   const main = mk("div", "km-main-bar", el);
   const title = mk("input", "km-title", main);
   title.type = "text";
-  title.placeholder = "문서 없음";
-  title.setAttribute("aria-label", "파일 이름");
+  title.placeholder = t("문서 없음");
+  title.setAttribute("aria-label", t("파일 이름"));
   title.spellcheck = false;
   title.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); title.blur(); }
@@ -148,7 +177,7 @@ export function buildActionBar(handlers) {
     buttons[slot.id] = button(slot.id, slot.glyph, () => handlers[slot.id]());
     cluster.append(buttons[slot.id]);
   }
-  const more = button("더보기", "chevron-right", () => togglePopover(), "km-btn more");
+  const more = button(t("더보기"), "chevron-right", () => togglePopover(), "km-btn more");
   more.setAttribute("aria-haspopup", "menu");
   more.setAttribute("aria-expanded", "false");
   cluster.append(more);
@@ -168,7 +197,14 @@ export function buildActionBar(handlers) {
     window.removeEventListener("blur", closePopover);
   }
   const onOutside = (e) => { if (pop && !pop.contains(e.target) && !more.contains(e.target)) closePopover(); };
-  const onPopKey = (e) => { if (e.key === "Escape") { closePopover(); more.focus(); } };
+  const onPopKey = (e) => {
+    if (e.key === "Escape") { closePopover(); more.focus(); return; }
+    const rows = [...pop.querySelectorAll("button:not(:disabled)")];
+    const to = popMove(e.key, rows.length, rows.indexOf(document.activeElement));
+    if (to === null) return;
+    e.preventDefault();
+    rows[to].focus();
+  };
 
   function togglePopover() {
     if (pop) { closePopover(); return; }
@@ -181,13 +217,16 @@ export function buildActionBar(handlers) {
       const row = mk("button", "km-pop-row", pop);
       row.type = "button";
       row.disabled = !!d.disabled;
-      row.setAttribute("role", "menuitem");
+      row.setAttribute("role", popRole(d));
+      if (d.on !== undefined) row.setAttribute("aria-checked", String(!!d.on));
       const name = document.createElement("span");
       name.className = "km-name";
       name.textContent = d.title;
       row.append(icon(d.glyph), name);
       if (d.on) row.append(icon("check"));
-      row.addEventListener("click", () => { closePopover(); handlers[slot.id](); });
+      // The row is about to vanish: the focus goes back to ›, and an action that opens a window or moves the focus
+      // into the Document (설정, 수정, 새 문서, 문서 내 검색) takes it from there.
+      row.addEventListener("click", () => { closePopover(); more.focus(); handlers[slot.id](); });
     }
     const r = more.getBoundingClientRect();
     pop.style.top = `${r.bottom + 4}px`;
@@ -212,12 +251,14 @@ export function buildActionBar(handlers) {
         b.classList.toggle("active", !!d.on);
         b.setAttribute("aria-label", d.title);
         b.dataset.hint = d.title;
-        b.replaceChildren(icon(d.glyph));
+        // Only when the glyph changes: a button rebuilt between mousedown and mouseup (a rename the title field's blur
+        // started, say) loses the click, because mousedown and mouseup then land on different nodes.
+        if (b.firstChild?.dataset.glyph !== d.glyph) b.replaceChildren(icon(d.glyph));
         if (d.on !== undefined) b.setAttribute("aria-pressed", String(!!d.on));
       }
-      folderName.textContent = s.folderName ?? "폴더 선택";
-      folderCtl.setAttribute("aria-label", s.folderName ? `폴더 ${s.folderName}, 다른 폴더 열기` : "폴더 선택");
-      const label = s.sidebarShown ? "사이드바 숨기기" : "사이드바 보기";
+      folderName.textContent = s.folderName ?? t("폴더 선택");
+      folderCtl.setAttribute("aria-label", s.folderName ? t("폴더 %@, 다른 폴더 열기", s.folderName) : t("폴더 선택"));
+      const label = s.sidebarShown ? t("사이드바 숨기기") : t("사이드바 보기");
       sidebarBtn.setAttribute("aria-label", label);
       sidebarBtn.setAttribute("aria-pressed", String(!!s.sidebarShown));
       sidebarBtn.dataset.hint = label;
