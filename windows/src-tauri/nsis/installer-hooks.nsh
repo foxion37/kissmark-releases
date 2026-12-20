@@ -8,6 +8,10 @@ LangString kmHelperInstallFailed 1042 "Kissmark MCP 헬퍼를 교체할 수 없�
 LangString kmHelperInstallFailed 1033 "Kissmark could not replace its MCP helper. Close agent sessions using Kissmark and run the installer again."
 LangString un.kmHelperInUse 1042 "Kissmark MCP 헬퍼를 제거할 수 없습니다. Kissmark에 연결된 에이전트 세션을 닫고 제거를 다시 실행하세요."
 LangString un.kmHelperInUse 1033 "Kissmark could not remove its MCP helper. Close agent sessions using Kissmark and run the uninstaller again."
+LangString kmHelperInstallFailed 1041 "KissmarkのMCPヘルパーを置き換えられません。Kissmarkに接続しているエージェントのセッションを閉じてから、インストーラーをもう一度実行してください。"
+LangString un.kmHelperInUse 1041 "KissmarkのMCPヘルパーを削除できません。Kissmarkに接続しているエージェントのセッションを閉じてから、アンインストーラーをもう一度実行してください。"
+LangString kmHelperInstallFailed 2052 "无法替换 Kissmark 的 MCP 辅助程序。请关闭连接到 Kissmark 的智能体会话，然后重新运行安装程序。"
+LangString un.kmHelperInUse 2052 "无法移除 Kissmark 的 MCP 辅助程序。请关闭连接到 Kissmark 的智能体会话，然后重新运行卸载程序。"
 
 !macro KM_AbortHelperOperation message
   DetailPrint "${message}"

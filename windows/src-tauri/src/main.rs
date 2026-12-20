@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod archive;
+mod export;
 mod files;
 mod review;
 #[cfg(windows)]
@@ -248,6 +249,7 @@ fn main() {
             files::pick_folder,
             files::list_dir,
             files::read_document,
+            files::document_version,
             files::open_document,
             files::close_document,
             review::review_open,
@@ -301,6 +303,12 @@ fn main() {
             archive::archive_source,
             archive::archive_folder,
             archive::pick_archive_folder,
+            export::export_save,
+            export::export_http,
+            export::export_secret_get,
+            export::export_secret_set,
+            export::export_secret_delete,
+            export::export_open_link,
             system_appearance,
             open_release_page,
             markdown_default_apps,
@@ -350,6 +358,10 @@ mod tests {
         for c in ["load_mirror", "pick_mirror_target", "remove_mirror_target", "send_mirror_all"] {
             assert!(allowed("settings", c));
             assert!(!allowed("main", c) && !allowed("other", c));
+        }
+        for c in ["export_save", "export_http", "export_secret_get", "export_secret_set", "export_secret_delete", "export_open_link"] {
+            assert!(allowed("main", c), "{c} belongs to the shell");
+            assert!(!allowed("settings", c) && !allowed("other", c), "{c}");
         }
         assert!(allowed("main", "mirror_document"));
         assert!(!allowed("settings", "mirror_document"));

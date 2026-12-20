@@ -6,7 +6,7 @@ const AUTOSAVE_MS = 400;
 export class DocumentSession {
   path = null; title; text; bom = false; mode = "read"; viewMode = "render"; version = null; saveError = null;
   id; // names this session's recovery file
-  #baseline = ""; // 변경 표시's baseline: the text when 수정 last started (at open until then; a Draft's is empty)
+  #baseline = ""; // 변경 표시's baseline: the text when 수정 last started (at open until then; a Draft's is empty), or what the shell set
   #orig; #ipc; #em; #dir = null; #timer = null; #chain = Promise.resolve();
   #mirrored = false; #mirrorTimer = null; #mirrorQ = Promise.resolve(); #recoveredFrom = null;
 
@@ -33,6 +33,9 @@ export class DocumentSession {
 
   get isDirty() { return this.text !== this.#orig; }
   get changeBaseline() { return this.#baseline; }
+  // 지난번 본 뒤 바뀐 곳: the shell compares against what the reader last acknowledged, or makes the text on screen the
+  // baseline when they acknowledge it (seen.js).
+  setChangeBaseline(text) { this.#baseline = text; }
 
   #adopt(f) {
     this.path = f.path; this.title = f.path.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");

@@ -191,6 +191,10 @@ enum KissmarkMetrics {
     static let emptyStateTitleBodyGap = KissmarkSpacing.space8
     static let emptyStateBodyActionGap = KissmarkSpacing.space20
 
+    /// Document surface failure card (the values it already drew with, named).
+    static let surfaceErrorCardInset = KissmarkSpacing.space24
+    static let surfaceErrorCardRadius: CGFloat = 12
+
     /// iPad only: collapse the action cluster into plain `>` early enough that UIKit
     /// never needs its own glass `>>` overflow. macOS decides per window from
     /// `macHeaderWideWidth`. 760pt was calibrated before

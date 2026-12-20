@@ -2,14 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   REVIEW_DONE_HEAD,
+  REVIEW_KIND_LABELS,
   REVIEW_TITLE,
+  matchPlainQuote,
+  matchPointQuote,
   matchQuote,
   normalizeQuote,
+  plainQuote,
   reviewAwaitsCompletion,
   reviewCompleteLabel,
   reviewHeadLabel,
   reviewIntroSource,
+  reviewKindLabel,
+  reviewQuoteText,
   reviewRows,
+  reviewShowsMark,
 } from "./review.mjs";
 
 const pt = (id, checked) => ({ id, checked });
@@ -101,4 +108,74 @@ test("the card's display form drops list markers and link syntax", () => {
     "외부 API 의 모니터링 문서 기준",
   );
   assert.equal(normalizeQuote(null), "");
+});
+
+test("내 코멘트 is its own kind; unknown kinds still read as the agent's", () => {
+  assert.equal(reviewKindLabel("user"), REVIEW_KIND_LABELS.user);
+  assert.notEqual(REVIEW_KIND_LABELS.user, REVIEW_KIND_LABELS.agent);
+  assert.equal(reviewKindLabel("nonsense"), REVIEW_KIND_LABELS.agent);
+});
+
+test("body highlights: unchecked points, and the reader's own comments even when checked", () => {
+  assert.equal(reviewShowsMark({ kind: "agent", quote: "q", checked: false }), true);
+  assert.equal(reviewShowsMark({ kind: "agent", quote: "q", checked: true }), false);
+  assert.equal(reviewShowsMark({ kind: "changed", quote: "q", checked: true }), false);
+  assert.equal(reviewShowsMark({ kind: "user", quote: "q", checked: true }), true);
+  assert.equal(reviewShowsMark({ kind: "user", quote: "q", checked: false }), true);
+  assert.equal(reviewShowsMark({ kind: "user", quote: "", checked: true }), false);
+  assert.equal(reviewShowsMark(null), false);
+});
+
+test("the reader's own comments change neither the source sentence nor the all-checked notice", () => {
+  const user = { id: 9, source: "user", kind: "user", checked: true, checkedAt: 500 };
+  const agent = [{ source: "agent", kind: "agent" }];
+  assert.equal(reviewIntroSource([...agent, user]), reviewIntroSource(agent));
+  // A card holding only comments names no source.
+  assert.equal(reviewIntroSource([user]), "");
+  const at = (id, checkedAt) => ({ id, checked: true, checkedAt });
+  // A comment left after 검토 완료 is not a later check.
+  assert.equal(reviewAwaitsCompletion([at(1, 100), user], 200), false);
+  assert.equal(reviewAwaitsCompletion([at(1, 100), user], null), true);
+  assert.equal(reviewAwaitsCompletion([user], null), false);
+  // An unchecked comment still keeps the notice away.
+  assert.equal(reviewAwaitsCompletion([at(1, 100), { ...user, checked: false }], null), false);
+});
+
+test("the reader's own quote is matched as rendered text, markers and all", () => {
+  const cut = (text, hit) => hit && text.slice(hit.from, hit.to);
+  for (const [text, quote] of [
+    ["계산은 5 * 3 = 15 입니다", "5 * 3 = 15"],
+    ["보기: [a](b) text 그대로", "[a](b) text"],
+    ["회의 2024. 12. 20 일정 확정", "2024. 12. 20 일정"],
+    ["- 항목 그대로", "- 항목"],
+    ["snake_case 와 _밑줄_", "_밑줄_"],
+  ]) {
+    assert.equal(cut(text, matchPlainQuote(text, quote)), quote);
+  }
+  // Whitespace still collapses on both sides.
+  const spaced = "run  npm\ttest now";
+  assert.equal(cut(spaced, matchPlainQuote(spaced, " npm test ")), "npm\ttest");
+  assert.equal(matchPlainQuote("abc", "   "), null);
+  assert.equal(matchPlainQuote("abc", "abd"), null);
+});
+
+test("a user point matches the block with its inline code kept; other kinds keep the placeholder text", () => {
+  // `npm test` is inline code: placeholders in `text`, the code itself in `plain`.
+  const block = { text: "run \uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC\uFFFC now", plain: "run npm test now" };
+  assert.deepEqual(matchPointQuote(block, { kind: "user", quote: "run npm test" }), { from: 0, to: 12 });
+  assert.equal(matchPointQuote(block, { kind: "agent", quote: "run `npm test`" }), null);
+  assert.deepEqual(matchPointQuote(block, { kind: "agent", quote: "**run**" }), { from: 0, to: 3 });
+  // A quote with literal asterisks only matches as the reader's own.
+  const math = { text: "5 * 3 = 15", plain: "5 * 3 = 15" };
+  assert.deepEqual(matchPointQuote(math, { kind: "user", quote: "5 * 3 = 15" }), { from: 0, to: 10 });
+  assert.equal(matchPointQuote(math, { kind: "warning", quote: "5 * 3 = 15" }), null);
+});
+
+test("the card shows the reader's own quote as selected and other quotes without markers", () => {
+  assert.equal(plainQuote("  2024. 12. 20\n 일정 "), "2024. 12. 20 일정");
+  assert.equal(reviewQuoteText({ kind: "user", quote: "2024. 12. 20 일정" }), "2024. 12. 20 일정");
+  assert.equal(reviewQuoteText({ kind: "user", quote: "5 * 3 = 15" }), "5 * 3 = 15");
+  assert.equal(reviewQuoteText({ kind: "user", quote: "[a](b) text" }), "[a](b) text");
+  assert.equal(reviewQuoteText({ kind: "agent", quote: "**굵게** [a](b)" }), normalizeQuote("**굵게** [a](b)"));
+  assert.equal(reviewQuoteText({ kind: "agent", quote: "2024. 12. 20 일정" }), normalizeQuote("2024. 12. 20 일정"));
 });

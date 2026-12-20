@@ -187,6 +187,43 @@ extension View {
 }
 #endif
 
+#if DEBUG && os(macOS)
+/// UI tests only (DEBUG build and the `KISSMARK_UI_TEST` gate): ⌃⌥⌘1 … ⌃⌥⌘6 select the
+/// Settings tabs in `SettingsSection.allCases` order. The tests of the panes use it as
+/// a fallback when a synthesized click on a header tab does not switch the pane, so one
+/// tab problem does not hide every pane's own checks; `testSectionTabsSwitchPanes`
+/// still clicks the tabs. Without the gate no key monitor is installed.
+private struct SettingsUITestSectionKeys: View {
+    @Binding var selection: SettingsSection
+    @State private var monitor: Any?
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onAppear {
+                guard AppLaunchRoute.isUITestGate(), monitor == nil else { return }
+                let selection = _selection
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+                    let key = event.charactersIgnoringModifiers ?? ""
+                    guard flags == [.command, .control, .option],
+                          let number = Int(key),
+                          SettingsSection.allCases.indices.contains(number - 1) else {
+                        return event
+                    }
+                    let section = SettingsSection.allCases[number - 1]
+                    MainActor.assumeIsolated { selection.wrappedValue = section }
+                    return nil
+                }
+            }
+            .onDisappear {
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+            }
+    }
+}
+#endif
+
 nonisolated enum SettingsSection: Int, CaseIterable, Identifiable {
     case general, typography, theme, connections, shortcuts, mirror
 
@@ -285,12 +322,15 @@ struct KissmarkSettingsView: View {
         .environment(\.locale, KissmarkLocalization.locale)
         .font(KissmarkType.font(.body))
         .background(KissmarkSettingsWindowConfigurator())
+        #if DEBUG
+        .background(SettingsUITestSectionKeys(selection: $selection))
+        #endif
         .kissmarkTitleBarBackground(palette)
         .onAppear {
             if !AppLaunchRoute.isUITestGate(),
                ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
                NSClassFromString("XCTestCase") == nil {
-                ThemeAccentOverrides.migrateLegacy(in: .standard, theme: theme, scheme: scheme)
+                ThemeAccentOverrides.migrateLegacy(in: KissmarkDefaults.app, theme: theme, scheme: scheme)
             }
         }
         .animation(KissmarkMotion.theme(reduceMotion: reduceMotion), value: themeID)
@@ -388,7 +428,7 @@ enum ManagedFolderConfiguration {
 struct KissmarkGeneralSettingsView: View {
     @AppStorage(KissmarkTextLint.storageKey) private var isTextLintEnabled = true
     @AppStorage(KissmarkRecentCount.storageKey) private var recentCount = KissmarkRecentCount.defaultValue
-    @State private var language = KissmarkLanguage.preference(in: .standard, domain: Bundle.main.bundleIdentifier ?? "")
+    @State private var language = KissmarkLanguage.preference(in: KissmarkDefaults.app, domain: KissmarkDefaults.domainName)
     @State private var inboxPath: String = ""
     @State private var archivePath: String = ""
     #if !os(macOS)
@@ -443,6 +483,7 @@ struct KissmarkGeneralSettingsView: View {
                         Text("\(recentCount)").foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
+                .accessibilityValue(Text(verbatim: String(recentCount)))
                 .accessibilityIdentifier("settings-recent-count")
             } header: {
                 KissmarkSettingsSectionHeader(title: "사이드바")
@@ -455,7 +496,8 @@ struct KissmarkGeneralSettingsView: View {
                     title: "받은 편지함",
                     path: inboxPath,
                     empty: String.kissmarkLocalized("아직 없음"),
-                    accessibilityID: "settings-inbox-path"
+                    accessibilityID: "settings-inbox-path",
+                    chooseAccessibilityID: "settings-inbox-choose"
                 ) {
                     presentFolderPicker(for: .inbox)
                 }
@@ -463,7 +505,8 @@ struct KissmarkGeneralSettingsView: View {
                     title: "보관 폴더",
                     path: archivePath,
                     empty: String.kissmarkLocalized("아직 없음. 보관 폴더를 고르세요"),
-                    accessibilityID: "settings-archive-path"
+                    accessibilityID: "settings-archive-path",
+                    chooseAccessibilityID: "settings-archive-choose"
                 ) {
                     presentFolderPicker(for: .archive)
                 }
@@ -471,6 +514,7 @@ struct KissmarkGeneralSettingsView: View {
                     Text(folderErrorMessage)
                         .font(KissmarkType.caption)
                         .foregroundStyle(.red)
+                        .accessibilityIdentifier("settings-folder-error")
                 }
                 #if os(iOS)
                 NavigationLink("미러") { MirrorSettingsView() }
@@ -491,16 +535,24 @@ struct KissmarkGeneralSettingsView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("settings-app-version")
                 }
-                Toggle("업데이트 확인", isOn: $updates.isEnabled)
+                Toggle("자동으로 업데이트 확인", isOn: $updates.isEnabled)
                     .accessibilityIdentifier("settings-updates-enabled")
                 if let message = updateController.errorMessage {
                     Text(message)
                         .font(KissmarkType.caption)
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings-update-status")
                 } else if updateController.check?.isUpdateAvailable == true {
                     Text("새 버전 \(updateController.check?.latest?.marketingVersion ?? "")")
                         .font(KissmarkType.caption)
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings-update-status")
+                } else if !updateController.isChecking, updateController.check?.latest != nil {
+                    // A finished check that found a release no newer than this build.
+                    Text("최신 버전입니다.")
+                        .font(KissmarkType.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings-updates-current")
                 }
                 Button(String.kissmarkLocalized(updateController.check?.isUpdateAvailable == true ? "업데이트" : "업데이트 확인")) {
                     if updateController.check?.isUpdateAvailable == true,
@@ -522,7 +574,7 @@ struct KissmarkGeneralSettingsView: View {
         .formStyle(.grouped)
         .kissmarkSettingsNavigationTitle("설정")
         .onAppear { reloadPaths() }
-        .onChange(of: language) { _, selected in selected.store(in: .standard) }
+        .onChange(of: language) { _, selected in selected.store(in: KissmarkDefaults.app) }
         #if !os(macOS)
         .fileImporter(
             isPresented: $isFolderPickerPresented,
@@ -578,11 +630,12 @@ struct KissmarkGeneralSettingsView: View {
         path: String,
         empty: String,
         accessibilityID: String,
+        chooseAccessibilityID: String,
         choose: @escaping () -> Void
     ) -> some View {
         LabeledContent(title) {
             HStack(spacing: 12) {
-                Text(path.isEmpty ? empty : path)
+                Text(path.isEmpty ? empty : KissmarkPath.abbreviatingHome(path))
                     .font(KissmarkType.font(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -592,6 +645,7 @@ struct KissmarkGeneralSettingsView: View {
                     .accessibilityIdentifier(accessibilityID)
                 Button("선택…", action: choose)
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier(chooseAccessibilityID)
             }
         }
     }

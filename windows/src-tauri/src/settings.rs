@@ -244,7 +244,7 @@ fn valid_shortcut(value: &str) -> bool {
 }
 
 fn language_override(value: &str) -> bool {
-    matches!(value, "ko" | "en")
+    matches!(value, "ko" | "en" | "ja" | "zh-Hans")
 }
 
 impl Preferences {
@@ -633,8 +633,19 @@ pub fn list_recovery(dir: &Path) -> Vec<Recovery> {
 
 // ---------- commands ----------
 
+/// Debug builds only, for the real-app E2E run (windows/scripts/e2e.mjs): `KISSMARK_TEST_PROFILE_DIR` replaces the
+/// user's config and local data folders, so a test launch never reads or writes the real settings, pins, recents
+/// or Draft recovery files. A release build compiles this to `None`.
+fn test_profile_dir() -> Option<PathBuf> {
+    cfg!(debug_assertions).then(|| std::env::var_os("KISSMARK_TEST_PROFILE_DIR"))
+        .flatten().filter(|dir| !dir.is_empty()).map(PathBuf::from)
+}
+
 pub(crate) fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, FileError> {
     use tauri::Manager;
+    if let Some(dir) = test_profile_dir() {
+        return Ok(dir.join("config"));
+    }
     app.path().app_config_dir().map_err(|_| FileError::NotFound)
 }
 
@@ -756,6 +767,9 @@ pub async fn show_settings(window: tauri::WebviewWindow, ready: tauri::State<'_,
 
 fn drafts_dir(app: &tauri::AppHandle) -> Result<PathBuf, FileError> {
     use tauri::Manager;
+    if let Some(dir) = test_profile_dir() {
+        return Ok(dir.join("local").join(DRAFTS));
+    }
     app.path().app_local_data_dir().map(|d| d.join(DRAFTS)).map_err(|_| FileError::NotFound)
 }
 
@@ -810,11 +824,10 @@ pub fn connection_helper_path() -> Option<String> {
 /// The OS folder dialog for the install sheet's project. Changes neither the Folder nor any preference.
 #[tauri::command]
 pub async fn pick_connection_project(title: String, app: tauri::AppHandle) -> Result<Option<String>, FileError> {
-    use tauri_plugin_dialog::DialogExt;
-    let Some(picked) = app.dialog().file().set_title(title).blocking_pick_folder() else {
+    let Some(picked) = crate::files::pick_folder_path(&app, title)? else {
         return Ok(None);
     };
-    managed::directory(picked.into_path().map_err(|_| FileError::NotFound)?).map(Some)
+    managed::directory(picked).map(Some)
 }
 
 // ---------- tests ----------
@@ -987,7 +1000,7 @@ mod tests {
         assert_eq!(prefs.recent_count, 4);
 
         let mut state = State::default();
-        for language in ["en", "ko"] {
+        for language in ["en", "ko", "ja", "zh-Hans"] {
             prefs.language = Some(language.into());
             prefs = save_prefs(t.path(), prefs).unwrap();
             let shell = save(t.path(), &mut state, Settings::default()).unwrap();

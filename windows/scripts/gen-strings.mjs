@@ -11,7 +11,7 @@ function usableValue(entry, language) {
 
 export function generateStrings({ strings }) {
   const keys = Object.keys(strings).sort();
-  return Object.fromEntries(["ko", "en"].map((language) => {
+  return Object.fromEntries(["ko", "en", "ja", "zh-Hans"].map((language) => {
     const rows = [];
     for (const key of keys) {
       const value = usableValue(strings[key], language) ?? (language === "ko" ? key : undefined);

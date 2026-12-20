@@ -78,3 +78,26 @@ test("shortcut capture rejects editor, shell, and reload conflicts", () => {
   assert.equal(sidebarShortcutProblem("Shift+F8"), "invalid");
   assert.equal(sidebarShortcutProblem("Alt+KeyK"), null);
 });
+
+test("F3 / Ctrl+G step to the next match and Shift+F3 / Ctrl+Shift+G to the previous, in both modes", () => {
+  for (const mode of ["read", "edit"]) {
+    assert.equal(routeKey(ev("F3", { ctrlKey: false }), mode), "findNext");
+    assert.equal(routeKey(ev("KeyG", { key: "ㅎ" }), mode), "findNext");
+    assert.equal(routeKey(ev("F3", { ctrlKey: false, shiftKey: true }), mode), "findPrevious");
+    assert.equal(routeKey(ev("KeyG", { shiftKey: true }), mode), "findPrevious");
+  }
+  assert.equal(routeKey(ev("F3"), "read"), null);
+  assert.equal(routeKey(ev("F3", { ctrlKey: false, altKey: true }), "read"), null);
+  assert.equal(routeKey(ev("KeyG", { altKey: true }), "read"), null);
+  assert.equal(routeKey(ev("KeyG", { ctrlKey: false }), "read"), null);
+  assert.equal(sidebarShortcutProblem("F3"), "reserved");
+  assert.equal(sidebarShortcutProblem("Ctrl+KeyG"), "reserved");
+  assert.equal(sidebarShortcutProblem("Ctrl+Shift+KeyG"), "reserved");
+  assert.equal(routeKey(ev("F3", { ctrlKey: false }), "read", "F3"), "findNext");
+  assert.equal(sidebarShortcutProblem("F4"), null);
+  assert.deepEqual(SHORTCUTS.filter((s) => s.action.startsWith("find")).map((s) => [s.group, s.label, s.keys]), [
+    ["문서", "문서 내 검색", "Ctrl+F"],
+    ["문서", "다음 찾기", "F3 / Ctrl+G"],
+    ["문서", "이전 찾기", "Shift+F3 / Ctrl+Shift+G"],
+  ]);
+});

@@ -62,6 +62,8 @@ struct AgentConnectionTests {
         #expect(ConnectionEncoding.installCommand(helper: helper, client: .codex, scope: "project", project: nil, profile: "", language: "ko") == nil)
         #expect(ConnectionEncoding.installCommand(helper: helper, client: .claudeDesktop, scope: "project", project: project, profile: "", language: "ko") == nil)
         #expect(ConnectionEncoding.installCommand(helper: helper, client: .codex, scope: "user", project: nil, profile: "", language: "en; touch x") == nil)
+        #expect(ConnectionEncoding.setupCommand(helper: helper, language: "ja")?.hasPrefix("KISSMARK_LANGUAGE='en' ") == true)
+        #expect(ConnectionEncoding.setupCommand(helper: helper, language: "zh-Hans")?.hasPrefix("KISSMARK_LANGUAGE='en' ") == true)
         let literal = Process(); literal.executableURL = URL(fileURLWithPath: "/bin/sh")
         literal.arguments = ["-c", "printf %s " + ConnectionEncoding.shellQuote(helper.path)]
         let output = Pipe(); literal.standardOutput = output

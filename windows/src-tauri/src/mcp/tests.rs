@@ -42,11 +42,128 @@ fn stdio_keeps_newline_frames_and_request_ids() {
     assert_eq!(responses[1], json!({"jsonrpc":"2.0","id":"probe","result":{}}));
     let tools = responses[2]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(),
-        ["open_document", "add_review_points", "review_status"]);
+        ["open_document", "add_review_points", "review_status", "wait_for_review"]);
     assert_eq!(tools[0]["inputSchema"]["properties"]["points"]["items"]["properties"]["quote"]["description"],
         "Exact sentence from the document (1-500 characters).");
     assert_eq!(tools[1]["inputSchema"]["required"], json!(["path", "points"]));
     assert_eq!(tools[2]["inputSchema"]["required"], json!(["path"]));
+    assert_eq!(tools[3]["inputSchema"]["properties"]["until"]["enum"], json!(["completed", "any_change"]));
+}
+
+// ---- wait_for_review ----
+
+#[test]
+fn wait_arguments_default_clamp_and_refuse() {
+    let spec = |arguments: Value| parse_wait(&arguments);
+    assert_eq!(spec(json!({})).unwrap(), WaitSpec { timeout: Duration::from_secs(WAIT_DEFAULT_SECS), until: Until::Completed });
+    assert_eq!(spec(json!({"timeout_seconds":0, "until":"any_change"})).unwrap(),
+        WaitSpec { timeout: Duration::from_secs(1), until: Until::AnyChange });
+    assert_eq!(spec(json!({"timeout_seconds":99_999})).unwrap().timeout, Duration::from_secs(WAIT_MAX_SECS));
+    assert!(spec(json!({"until":"soon"})).is_err());
+    assert!(spec(json!({"timeout_seconds":"long"})).is_err());
+    assert!(parse_call("wait_for_review", &json!({})).is_err(), "path is required");
+}
+
+fn point(id: u32, checked_at: Option<i64>, comment: Option<&str>) -> review::Point {
+    review::Point {
+        id, source: review::Source::Agent, kind: "agent".into(), heading: None, quote: format!("q{id}"), note: None,
+        agent: None, checked_at, checked_by: checked_at.map(|_| review::CheckedBy::User), comment: comment.map(str::to_owned),
+    }
+}
+
+#[test]
+fn a_wait_returns_on_completion_on_any_change_or_at_its_timeout() {
+    let reads = |statuses: Vec<review::Status>| {
+        let statuses = Mutex::new(statuses.into_iter());
+        move || -> Result<review::Status, Reason> { Ok(statuses.lock().unwrap().next().expect("no more reads")) }
+    };
+    let open = review::Status { points: vec![point(1, None, None), point(2, None, None)], completed_at: None };
+    let checked = review::Status { points: vec![point(1, Some(10), Some("ok")), point(2, None, None)], completed_at: None };
+    let completed = review::Status { points: vec![point(1, Some(10), Some("ok")), point(2, Some(20), None)], completed_at: Some(20) };
+    // New unchecked rule points (a disk change) are not the person's activity.
+    let regenerated = review::Status { points: vec![point(1, None, None), point(3, None, None)], completed_at: None };
+    let spec = |until| WaitSpec { timeout: Duration::from_secs(5), until };
+    let never = || false;
+
+    let (status, event) = poll_review(reads(vec![open.clone(), regenerated.clone(), checked.clone(), completed.clone()]),
+        spec(Until::Completed), Duration::ZERO, &never).unwrap().unwrap();
+    assert_eq!((event, status.completed_at), ("completed", Some(20)));
+
+    let (status, event) = poll_review(reads(vec![open.clone(), regenerated.clone(), checked.clone()]),
+        spec(Until::AnyChange), Duration::ZERO, &never).unwrap().unwrap();
+    assert_eq!((event, status.points[0].comment.as_deref()), ("changed", Some("ok")));
+
+    // A completion that was already there when the wait started is not news.
+    let short = WaitSpec { timeout: Duration::from_millis(30), until: Until::Completed };
+    let same = || -> Result<review::Status, Reason> { Ok(completed.clone()) };
+    let (_, event) = poll_review(same, short, Duration::from_millis(5), &never).unwrap().unwrap();
+    assert_eq!(event, "timeout");
+
+    let cancelled = || true;
+    assert!(poll_review(|| Ok(open.clone()), spec(Until::Completed), Duration::ZERO, &cancelled).unwrap().is_none());
+    assert_eq!(poll_review(|| Err(Reason::ReviewUnavailable), spec(Until::Completed), Duration::ZERO, &never).unwrap_err(),
+        Reason::ReviewUnavailable);
+}
+
+fn held_or_done(call: Call, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, Reason> {
+    let Tool::Wait(spec) = call.tool else { panic!("expected a wait") };
+    if call.path.ends_with("done.md") {
+        assert_eq!(spec, WaitSpec { timeout: Duration::from_secs(5), until: Until::AnyChange });
+        return Ok(Some("reviewed".into()));
+    }
+    while !cancelled() {
+        thread::sleep(Duration::from_millis(2));
+    }
+    Ok(None)
+}
+
+#[test]
+fn review_waits_run_beside_other_calls_and_end_without_a_reply_at_eof() {
+    let input = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"C:\\p\\held.md"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"C:\\p\\done.md","until":"any_change","timeout_seconds":5}}}
+{"jsonrpc":"2.0","id":4,"method":"ping"}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"C:\\p\\held.md","until":"soon"}}}
+"#;
+    let (frames, output) = mpsc::channel();
+    serve_stdio_with(Cursor::new(input.to_vec()), ChannelWriter(frames), |_| unreachable!(), Arc::new(held_or_done), &idle())
+        .unwrap();
+    let responses: Vec<Value> = output.try_iter().map(|frame| serde_json::from_slice(&frame).unwrap()).collect();
+    let by_id = |id: i64| responses.iter().find(|r| r["id"] == id).cloned();
+    assert_eq!(by_id(3).unwrap()["result"], json!({"content":[{"type":"text", "text":"reviewed"}], "isError":false}));
+    assert_eq!(by_id(4).unwrap()["result"], json!({}));
+    assert_eq!(by_id(5).unwrap()["result"]["isError"], true);
+    assert!(by_id(2).is_none(), "EOF ends a pending wait without a reply: {responses:?}");
+    assert_eq!(responses.len(), 4);
+}
+
+#[test]
+fn a_cancelled_wait_stops_while_the_session_goes_on() {
+    let (input, lines) = mpsc::channel::<Vec<u8>>();
+    let (frames, output) = mpsc::channel();
+    let (stopped_tx, stopped) = mpsc::channel();
+    let stopped_tx = Mutex::new(stopped_tx);
+    let wait: Arc<WaitFn> = Arc::new(move |_: Call, cancelled: &dyn Fn() -> bool| {
+        while !cancelled() {
+            thread::sleep(Duration::from_millis(2));
+        }
+        stopped_tx.lock().unwrap().send(()).unwrap();
+        Ok(None)
+    });
+    let server = thread::spawn(move || {
+        let reader = BufReader::new(ChannelReader { lines, chunk: Vec::new(), at: 0 });
+        serve_stdio_with(reader, ChannelWriter(frames), |_| unreachable!(), wait, &idle())
+    });
+    let send = |message: Value| input.send(format!("{message}\n").into_bytes()).unwrap();
+    send(json!({"jsonrpc":"2.0", "id":"w", "method":"tools/call",
+        "params":{"name":"wait_for_review", "arguments":{"path":"C:\\p\\a.md"}}}));
+    send(json!({"jsonrpc":"2.0", "method":"notifications/cancelled", "params":{"requestId":"w"}}));
+    stopped.recv_timeout(WAIT).expect("the cancelled wait stopped before EOF");
+    send(json!({"jsonrpc":"2.0", "id":9, "method":"ping"}));
+    let reply: Value = serde_json::from_slice(&output.recv_timeout(WAIT).unwrap()).unwrap();
+    assert_eq!(reply, json!({"jsonrpc":"2.0", "id":9, "result":{}}), "no reply was sent for the cancelled wait");
+    drop(input);
+    server.join().unwrap().unwrap();
 }
 
 #[test]

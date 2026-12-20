@@ -182,13 +182,55 @@ test("변경 표시: nothing for a page that stays off, the pending value at rea
   assert.deepEqual(calls.filter(([k]) => k === "changes"), [], "a fresh page is already off");
   bridge.updateChanges({ enabled: true, baseline: "one" });
   bridge.updateChanges({ enabled: true, baseline: "one" });
-  assert.deepEqual(calls.filter(([k]) => k === "changes"), [["changes", { enabled: true, baseline: "one" }]]);
+  assert.deepEqual(calls.filter(([k]) => k === "changes"), [["changes", { enabled: true, baseline: "one", notice: false }]]);
   bridge.updateChanges({ enabled: true, baseline: "two" }); // the next 수정 starts a new round
   bridge.updateChanges({ enabled: false, baseline: "two" });
   bridge.updateChanges({ enabled: false, baseline: "three" }); // off: the baseline is not sent
   assert.deepEqual(calls.filter(([k]) => k === "changes").map(([, c]) => c), [
-    { enabled: true, baseline: "one" }, { enabled: true, baseline: "two" }, { enabled: false, baseline: "two" },
+    { enabled: true, baseline: "one", notice: false }, { enabled: true, baseline: "two", notice: false },
+    { enabled: false, baseline: "two", notice: false },
   ]);
+});
+
+test("변경 표시: notice rides in the payload, is resent when it changes while on, and never counts while off", () => {
+  const { bridge, calls } = make();
+  const sent = () => calls.filter(([k]) => k === "changes").map(([, c]) => c);
+  ready(bridge, undefined, undefined);
+  bridge.updateChanges({ enabled: false, baseline: "old", notice: true });
+  assert.deepEqual(sent(), [], "off: a notice alone sends nothing");
+  bridge.updateChanges({ enabled: true, baseline: "old", notice: true });
+  bridge.updateChanges({ enabled: true, baseline: "old", notice: true });
+  assert.deepEqual(sent(), [{ enabled: true, baseline: "old", notice: true }]);
+  bridge.updateChanges({ enabled: true, baseline: "old", notice: false }); // 검토 완료 or 수정: the card goes, the marks stay
+  bridge.updateChanges({ enabled: true, baseline: "old" });
+  assert.deepEqual(sent().at(-1), { enabled: true, baseline: "old", notice: false });
+  assert.equal(sent().length, 2);
+  bridge.updateChanges({ enabled: true, baseline: "old", notice: true });
+  bridge.updateChanges({ enabled: false, baseline: "now", notice: true }); // off wins over a notice
+  assert.deepEqual(sent().slice(2), [{ enabled: true, baseline: "old", notice: true }, { enabled: false, baseline: "now", notice: false }]);
+  bridge.didStartLoading(); // an outside reload: the fresh page gets the pending notice again
+  bridge.updateChanges({ enabled: true, baseline: "old", notice: true });
+  ready(bridge, undefined, undefined);
+  assert.deepEqual(sent().at(-1), { enabled: true, baseline: "old", notice: true });
+});
+
+test("changesSeen reaches the shell only from a ready page that shows the notice", () => {
+  let seen = 0;
+  const bridge = new SurfaceBridge({
+    commands: { setMode() {}, setViewMode() {}, setMarkdown() {}, setDocumentInfo() {}, setChanges() {}, setStyle() {} },
+    onTextChange() {}, onError() {}, onChangesSeen: () => seen++,
+  });
+  bridge.updateChanges({ enabled: true, baseline: "old", notice: true });
+  bridge.receive({ type: "changesSeen" });
+  assert.equal(seen, 0, "not ready");
+  bridge.receive({ type: "ready" });
+  bridge.receive({ type: "changesSeen" });
+  assert.equal(seen, 1);
+  bridge.updateChanges({ enabled: true, baseline: "old", notice: false });
+  bridge.receive({ type: "changesSeen" });
+  bridge.updateChanges({ enabled: false, baseline: "old", notice: true });
+  bridge.receive({ type: "changesSeen" });
+  assert.equal(seen, 1, "no card on screen: a stray message does nothing");
 });
 
 test("변경 표시: a pending on-state waits for ready and is sent again after every load", () => {

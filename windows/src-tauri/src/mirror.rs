@@ -629,9 +629,7 @@ pub async fn load_mirror(app: tauri::AppHandle, state: tauri::State<'_, Mutex<St
 
 #[tauri::command]
 pub async fn pick_mirror_target(title: String, app: tauri::AppHandle, state: tauri::State<'_, Mutex<State>>) -> Result<Option<View>, MirrorError> {
-    use tauri_plugin_dialog::DialogExt;
-    let Some(picked) = app.dialog().file().set_title(title).blocking_pick_folder() else { return Ok(None) };
-    let path = picked.into_path().map_err(|_| MirrorError::UnsafePath)?;
+    let Some(path) = files::pick_folder_path(&app, title).map_err(|_| MirrorError::UnsafePath)? else { return Ok(None) };
     let state = snapshot(&state);
     run(app, move |store| {
         let target = Target::new(&path, state.root.as_deref())?;

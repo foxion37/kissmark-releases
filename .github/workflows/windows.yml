@@ -9,6 +9,10 @@ on:
       - "Kissmark/Resources/**"
       - "Kissmark/Assets.xcassets/Lucide/**"
       - "Kissmark.xcodeproj/project.pbxproj"
+      - "Kissmark/Localizable.xcstrings"
+      - "Kissmark/Features/Document/DocumentUILocalization.swift"
+      - "Kissmark/Features/Theme/DocumentTheme.swift"
+      - "Kissmark/Design/KissmarkMetrics.swift"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
@@ -17,39 +21,85 @@ on:
       - "Kissmark/Resources/**"
       - "Kissmark/Assets.xcassets/Lucide/**"
       - "Kissmark.xcodeproj/project.pbxproj"
+      - "Kissmark/Localizable.xcstrings"
+      - "Kissmark/Features/Document/DocumentUILocalization.swift"
+      - "Kissmark/Features/Theme/DocumentTheme.swift"
+      - "Kissmark/Design/KissmarkMetrics.swift"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Runs on a self-hosted Windows runner (labels below), not a paid GitHub-hosted runner. One machine, so a new run
+# on the same ref cancels the one still going; forks never reach the runner.
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: windows-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
+    runs-on: [self-hosted, Windows, X64, kissmark-win]
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
     steps:
-      # windows-latest defaults to core.autocrlf=true, which would make the stale-bundle diff and the fixtures CRLF.
-      - run: git config --global core.autocrlf false
+      # core.autocrlf=true would make the stale-bundle diff and the fixtures CRLF. Set for this job only (env below),
+      # not in the runner's global git config. The Rust target lives outside the workspace so checkout's clean keeps it.
+      - name: Job settings
+        run: |
+          "CARGO_TARGET_DIR=$env:RUNNER_TOOL_CACHE\kissmark-target" >> $env:GITHUB_ENV
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: rustup toolchain install stable --profile minimal
-      - uses: actions/cache@v4
-        with:
-          path: |
-            windows/src-tauri/target
-            ~/.cargo/registry
-          key: windows-${{ hashFiles('windows/src-tauri/Cargo.lock') }}
       # Same steps as a local check.ps1 run; stops at the first failure.
       - run: pwsh windows/scripts/check.ps1
       - name: SHA-256
         run: |
-          cd windows/src-tauri/target/release/bundle/nsis
+          # The installer is copied into the workspace so the upload path doesn't depend on the target dir.
+          $out = Join-Path $env:GITHUB_WORKSPACE "dist-installer"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item (Join-Path $env:CARGO_TARGET_DIR "release\bundle\nsis\*.exe") $out
+          cd $out
           Get-ChildItem -File *.exe | ForEach-Object { "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_).Hash.ToLower(), $_.Name } | Tee-Object SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: kissmark-windows-installer
           path: |
-            windows/src-tauri/target/release/bundle/nsis/*.exe
-            windows/src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
+            dist-installer/*.exe
+            dist-installer/SHA256SUMS.txt
           if-no-files-found: error
+
+  # Drives the real debug app over CDP (windows/scripts/e2e.mjs): every action-bar, sidebar, find, search, dialog and
+  # Settings control, the shortcuts, and a kill + relaunch. It runs on a throwaway profile under RUNNER_TEMP. The
+  # runner must run in the logged-in desktop session (run.cmd, not a Windows service), with Kissmark itself closed.
+  e2e:
+    if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
+    runs-on: [self-hosted, Windows, X64, kissmark-win]
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    timeout-minutes: 60
+    # Advisory until its first green run on a Windows machine; then delete this line so a failure blocks.
+    continue-on-error: true
+    steps:
+      - name: Job settings
+        run: |
+          "CARGO_TARGET_DIR=$env:RUNNER_TOOL_CACHE\kissmark-target" >> $env:GITHUB_ENV
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: rustup toolchain install stable --profile minimal
+      - run: pwsh windows/scripts/e2e.ps1 -Artifacts e2e-artifacts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kissmark-windows-e2e
+          path: e2e-artifacts
+          if-no-files-found: ignore

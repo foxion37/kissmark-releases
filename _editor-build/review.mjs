@@ -18,6 +18,8 @@ const REVIEW_INTRO_MIXED = uiText("에이전트가 확인을 요청한 곳과, �
 const REVIEW_INTRO_RULES = uiText("Kissmark가 고른 확인할 곳입니다.");
 const REVIEW_INTRO_CHECK = uiText("확인한 항목을 체크하면 에이전트가 체크와 코멘트를 읽을 수 있습니다.");
 const REVIEW_INTRO_COMPLETE = uiText("검토 완료는 남은 항목까지 모두 체크하고, 지금 내용을 다음 비교의 기준으로 저장합니다.");
+const REVIEW_INTRO_USER = uiText("본문을 골라 코멘트를 남길 수 있습니다.");
+export const REVIEW_REMOVE = uiText("삭제");
 export const REVIEW_ALL_CHECKED = uiText("모두 확인했습니다. 검토 완료를 누르면 지금 내용이 다음 비교의 기준이 됩니다.");
 
 export const REVIEW_KIND_LABELS = {
@@ -28,7 +30,16 @@ export const REVIEW_KIND_LABELS = {
   next: uiText("다음"),
   task: uiText("할 일"),
   changed: uiText("검토 후 변경"),
+  user: uiText("내 코멘트"),
 };
+
+/** The reader's own comments (kind `user`) arrive checked and are never part of the checking flow. */
+const isUser = (p) => p?.kind === "user";
+
+/** A point's quote is washed in the body while unchecked; the reader's own comments keep theirs. */
+export function reviewShowsMark(point) {
+  return Boolean(point?.quote) && (isUser(point) || !point.checked);
+}
 
 /** Unchecked points first, then checked ones; each group keeps its created order. */
 export function reviewRows(points) {
@@ -49,9 +60,15 @@ export function reviewCompleteLabel(points) {
   return open > 0 ? REVIEW_COMPLETE_REMAINING.replace("%lld", String(open)) : REVIEW_COMPLETE;
 }
 
-/** First sentence of the card's description: agent only, Kissmark's rules only, or agent points plus 검토 후 변경 points. */
+/**
+ * First sentence of the card's description: agent only, Kissmark's rules only,
+ * or agent points plus 검토 후 변경 points. The reader's own comments do not
+ * count; a card holding nothing else has no source sentence.
+ */
 export function reviewIntroSource(points) {
-  const list = Array.isArray(points) ? points : [];
+  const all = Array.isArray(points) ? points : [];
+  const list = all.filter((p) => !isUser(p));
+  if (list.length === 0 && all.length > 0) return "";
   const agent = list.some((p) => p.source === "agent");
   if (!agent) return REVIEW_INTRO_RULES;
   return list.some((p) => p.kind === "changed") ? REVIEW_INTRO_MIXED : REVIEW_INTRO_AGENT;
@@ -63,8 +80,11 @@ export function reviewIntroSource(points) {
  * unchecking a point or pressing 검토 완료 ends it. Times are seconds since 1970.
  */
 export function reviewAwaitsCompletion(points, completedAt) {
-  const list = Array.isArray(points) ? points : [];
-  if (list.length === 0 || list.some((p) => !p.checked)) return false;
+  const all = Array.isArray(points) ? points : [];
+  if (all.some((p) => !p.checked)) return false;
+  // Leaving a comment is not checking a point.
+  const list = all.filter((p) => !isUser(p));
+  if (list.length === 0) return false;
   const lastCheck = Math.max(...list.map((p) => Number(p.checkedAt) || 0));
   return typeof completedAt !== "number" || lastCheck > completedAt;
 }
@@ -93,12 +113,20 @@ export function normalizeQuote(quote) {
 }
 
 /**
- * Finds `quote` (normalized here) inside `text` with whitespace collapsed the
- * same way. Returns `{ from, to }` as offsets into the ORIGINAL `text`
- * (`to` exclusive), or null. First match wins.
+ * A quote the reader selected, as plain text: it is rendered text already, so
+ * only whitespace is collapsed (`5 * 3`, `[a](b)` and `2024. 12. 20` stay).
  */
-export function matchQuote(text, quote) {
-  const needle = normalizeQuote(quote);
+export function plainQuote(quote) {
+  return String(quote ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** The quote a card row shows: the reader's own as selected, any other without its Markdown markers. */
+export function reviewQuoteText(point) {
+  return isUser(point) ? plainQuote(point?.quote) : normalizeQuote(point?.quote);
+}
+
+/** Finds the ready `needle` in `text` with whitespace collapsed; offsets are into the ORIGINAL `text`. */
+function findCollapsed(text, needle) {
   if (!needle) return null;
   let hay = "";
   const map = [];
@@ -117,6 +145,28 @@ export function matchQuote(text, quote) {
   const at = hay.indexOf(needle);
   if (at < 0) return null;
   return { from: map[at], to: map[at + needle.length - 1] + 1 };
+}
+
+/**
+ * Finds `quote` (normalized here) inside `text` with whitespace collapsed the
+ * same way. Returns `{ from, to }` as offsets into the ORIGINAL `text`
+ * (`to` exclusive), or null. First match wins.
+ */
+export function matchQuote(text, quote) {
+  return findCollapsed(text, normalizeQuote(quote));
+}
+
+/**
+ * Like `matchQuote` for a quote the reader selected: matched as it is
+ * (`plainQuote`) against rendered text that keeps its inline code.
+ */
+export function matchPlainQuote(text, quote) {
+  return findCollapsed(text, plainQuote(quote));
+}
+
+/** Where a point's quote sits in a block, given its text for agent quotes (`text`) and as rendered (`plain`). */
+export function matchPointQuote(block, point) {
+  return isUser(point) ? matchPlainQuote(block.plain, point.quote) : matchQuote(block.text, point.quote);
 }
 
 const CHEVRON_SVG =
@@ -152,7 +202,8 @@ function buildCard(container) {
   const intro = el("div", "km-rv-note km-rv-intro");
   const introSource = el("div");
   const introComplete = el("div", null, REVIEW_INTRO_COMPLETE);
-  intro.append(introSource, introComplete);
+  const introUser = el("div", null, REVIEW_INTRO_USER);
+  intro.append(introSource, introComplete, introUser);
   const list = el("div", "km-rv-list");
   const empty = el("div", "km-rv-empty", REVIEW_EMPTY);
   const notice = el("div", "km-rv-note km-rv-notice", REVIEW_ALL_CHECKED);
@@ -186,10 +237,17 @@ function buildRow(parts) {
   comment.type = "text";
   comment.placeholder = REVIEW_COMMENT_PLACEHOLDER;
   comment.setAttribute("aria-label", REVIEW_COMMENT_PLACEHOLDER);
-  body.append(kind, quote, note, comment);
+  // Only the reader's own comments can be removed.
+  const remove = el("button", "km-rv-remove", REVIEW_REMOVE);
+  remove.type = "button";
+  remove.hidden = true;
+  const top = el("div", "km-rv-top");
+  top.append(kind, remove);
+  body.append(top, quote, note, comment);
   row.append(check, body);
 
-  const r = { row, check, kind, quote, note, comment, id: 0, checked: false, known: "" };
+  const r = { row, check, kind, quote, note, comment, remove, id: 0, checked: false, known: "" };
+  remove.addEventListener("click", () => parts.cb.onRemove?.(r.id));
   check.addEventListener("click", () => (r.checked ? parts.cb.onUncheck : parts.cb.onCheck)?.(r.id));
   quote.addEventListener("click", () => parts.cb.onReveal?.(r.id));
   comment.addEventListener("keydown", (event) => {
@@ -212,7 +270,8 @@ function updateRow(r, p) {
   r.check.setAttribute("aria-pressed", r.checked ? "true" : "false");
   r.check.setAttribute("aria-label", reviewKindLabel(kind));
   setText(r.kind, reviewKindLabel(kind));
-  setText(r.quote, normalizeQuote(p.quote));
+  r.remove.hidden = kind !== "user";
+  setText(r.quote, reviewQuoteText(p));
   const note = typeof p.note === "string" ? p.note : "";
   setText(r.note, note);
   r.note.hidden = note === "";
@@ -230,7 +289,7 @@ function updateRow(r, p) {
  *
  * @param {HTMLElement} container
  * @param {{ points: object[], completedLabel: string|null, completedAt: number|null, expanded: boolean } | null} review
- * @param {{ onCheck?, onUncheck?, onComment?, onComplete?, onToggle?, onReveal? }} callbacks
+ * @param {{ onCheck?, onUncheck?, onComment?, onRemove?, onComplete?, onToggle?, onReveal? }} callbacks
  */
 export function renderReview(container, review, callbacks = {}) {
   if (!review) {
@@ -259,7 +318,7 @@ export function renderReview(container, review, callbacks = {}) {
   setText(parts.done, completedLabel ? `${REVIEW_COMPLETE}: ${completedLabel}` : "");
   parts.done.hidden = completedLabel === "";
   parts.empty.hidden = points.length > 0;
-  setText(parts.introSource, `${reviewIntroSource(points)} ${REVIEW_INTRO_CHECK}`);
+  setText(parts.introSource, [reviewIntroSource(points), REVIEW_INTRO_CHECK].filter(Boolean).join(" "));
   setText(parts.complete, reviewCompleteLabel(points));
   parts.notice.hidden = !reviewAwaitsCompletion(points, review.completedAt);
 

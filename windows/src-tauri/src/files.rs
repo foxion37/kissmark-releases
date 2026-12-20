@@ -20,7 +20,13 @@ pub enum FileError {
     OutsideFolder,
     NotUtf8,
     NotFound,
+    /// Over `MAX_DOCUMENT_BYTES`: refused instead of read whole.
+    TooLarge,
 }
+
+/// The largest Document read into memory. Reading a file means one allocation of its size, and a
+/// failed allocation aborts the app (unsaved drafts included); an agent can ask to open any path.
+pub const MAX_DOCUMENT_BYTES: u64 = 64 << 20;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -483,10 +489,18 @@ impl State {
         Some(p.components().skip(n).map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("\\"))
     }
 
-    fn read_at(&self, p: &Path, mut f: fs::File) -> Result<DocFile, FileError> {
+    fn read_at(&self, p: &Path, f: fs::File) -> Result<DocFile, FileError> {
         let version = version_of(&f.metadata().map_err(|_| FileError::NotFound)?);
-        let mut bytes = Vec::with_capacity(version.size as usize);
-        f.read_to_end(&mut bytes).map_err(|_| FileError::NotFound)?;
+        if version.size > MAX_DOCUMENT_BYTES {
+            return Err(FileError::TooLarge);
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(version.size as usize).map_err(|_| FileError::TooLarge)?;
+        // The file may grow between the metadata read and this one.
+        f.take(MAX_DOCUMENT_BYTES + 1).read_to_end(&mut bytes).map_err(|_| FileError::NotFound)?;
+        if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+            return Err(FileError::TooLarge);
+        }
         let bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
         if bom {
             bytes.drain(..3);
@@ -528,6 +542,13 @@ impl State {
 
     pub fn read_document(&self, path: &str) -> Result<DocFile, FileError> {
         self.read_authorized(path).map(|(doc, _)| doc)
+    }
+
+    /// The Document's version on disk now, without reading its text: the shell polls the open Document so an outside
+    /// write (an agent rewriting the file) shows without Ctrl+R. Same boundary as `read_document`.
+    pub fn document_version(&self, path: &str) -> Result<Version, FileError> {
+        let p = self.resolve(path, FileError::NotFound)?;
+        fs::metadata(&p).map(|m| version_of(&m)).map_err(|e| io_err(&e, FileError::NotFound))
     }
 
     pub fn open_document(&mut self, path: &str) -> Result<DocFile, FileError> {
@@ -665,13 +686,36 @@ fn document_snapshot<'a>(s: &Mutex<State>, paths: impl Iterator<Item = &'a str>)
     snap(s)
 }
 
+/// Debug builds only, for the real-app E2E run (windows/scripts/e2e.mjs): `KISSMARK_TEST_PICK_FILE` names a text
+/// file whose first line answers every native folder dialog; an empty or missing file is a cancelled dialog.
+/// A release build compiles this to `None` and always shows the dialog.
+fn test_folder_pick() -> Option<Option<PathBuf>> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let file = std::env::var_os("KISSMARK_TEST_PICK_FILE").filter(|f| !f.is_empty())?;
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let line = text.trim_start_matches('\u{feff}').lines().next().unwrap_or("").trim();
+    Some((!line.is_empty()).then(|| PathBuf::from(line)))
+}
+
+/// The folder picked in the native dialog; `None` when the dialog was cancelled. Every folder picker goes through here.
+pub(crate) fn pick_folder_path(app: &tauri::AppHandle, title: String) -> Result<Option<PathBuf>, FileError> {
+    use tauri_plugin_dialog::DialogExt;
+    if let Some(answer) = test_folder_pick() {
+        return Ok(answer);
+    }
+    match app.dialog().file().set_title(title).blocking_pick_folder() {
+        Some(picked) => picked.into_path().map(Some).map_err(|_| FileError::NotFound),
+        None => Ok(None),
+    }
+}
+
 #[tauri::command]
 pub async fn pick_folder(title: String, app: tauri::AppHandle, s: tauri::State<'_, Mutex<State>>) -> Result<Option<String>, FileError> {
-    use tauri_plugin_dialog::DialogExt;
-    let Some(picked) = app.dialog().file().set_title(title).blocking_pick_folder() else {
+    let Some(p) = pick_folder_path(&app, title)? else {
         return Ok(None);
     };
-    let p = picked.into_path().map_err(|_| FileError::NotFound)?;
     let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
     g.set_root(&p).map(Some)
 }
@@ -684,6 +728,11 @@ pub async fn list_dir(path: String, s: tauri::State<'_, Mutex<State>>) -> Result
 #[tauri::command]
 pub async fn read_document(path: String, s: tauri::State<'_, Mutex<State>>) -> Result<DocFile, FileError> {
     document_snapshot(&s, std::iter::once(path.as_str())).read_document(&path)
+}
+
+#[tauri::command]
+pub async fn document_version(path: String, s: tauri::State<'_, Mutex<State>>) -> Result<Version, FileError> {
+    snap(&s).document_version(&path)
 }
 
 #[tauri::command]
@@ -824,9 +873,18 @@ mod tests {
         let t = tmp();
         let out = std::process::Command::new("fsutil.exe")
             .args(["file", "setCaseSensitiveInfo"]).arg(t.path()).arg("enable").output();
+        // fsutil can exit 0 without changing anything, so check the folder itself: a file that is also found
+        // under its uppercase name means the folder still ignores case.
+        let probe = t.path().join("case-probe");
+        fs::write(&probe, b"").unwrap();
+        let ignores_case = t.path().join("CASE-PROBE").exists();
+        fs::remove_file(&probe).unwrap();
         match out {
-            Ok(out) if out.status.success() => println!("fsutil case sensitivity enabled"),
+            Ok(out) if out.status.success() && !ignores_case => println!("fsutil case sensitivity enabled"),
             out => {
+                if ignores_case {
+                    println!("the folder still ignores case after fsutil");
+                }
                 match out {
                     Ok(out) => println!("fsutil failed ({}): {} {}", out.status,
                         String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
@@ -954,6 +1012,24 @@ mod tests {
     }
 
     #[test]
+    fn document_version_follows_outside_writes_inside_the_folder_only() {
+        let t = tmp();
+        let root = t.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let s = state(&root);
+        let p = put(&root, "a.md", b"first");
+        let read = s.read_document(&p).unwrap().version;
+        assert_eq!(s.document_version(&p).unwrap(), read);
+        fs::write(&p, b"first, then the agent").unwrap();
+        let changed = s.document_version(&p).unwrap();
+        assert_ne!(changed, read);
+        assert_eq!(changed, s.read_document(&p).unwrap().version);
+        let outside = put(t.path(), "outside.md", b"x");
+        assert_eq!(s.document_version(&outside).unwrap_err(), OutsideFolder);
+        assert_eq!(s.document_version(&format!("{}\\gone.md", root.display())).unwrap_err(), NotFound);
+    }
+
+    #[test]
     fn stale_expected_never_writes() {
         let t = tmp();
         let s = state(t.path());
@@ -992,6 +1068,19 @@ mod tests {
         assert!(!f.bom);
         s.write_document(&plain, &f.text, f.bom, Some(f.version)).unwrap();
         assert_eq!(fs::read(&plain).unwrap(), b"a\r\nb\r\n\r\nc");
+    }
+
+    #[test]
+    fn an_oversized_document_is_refused_not_read() {
+        let t = tmp();
+        let s = state(t.path());
+        let p = put(t.path(), "huge.md", b"");
+        fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(MAX_DOCUMENT_BYTES + 1).unwrap();
+        assert_eq!(s.read_document(&p).unwrap_err(), TooLarge);
+        let edge = put(t.path(), "edge.md", b"");
+        fs::OpenOptions::new().write(true).open(&edge).unwrap().set_len(MAX_DOCUMENT_BYTES).unwrap();
+        // Exactly at the limit is read (zeros are valid UTF-8).
+        assert_eq!(s.read_document(&edge).unwrap().text.len() as u64, MAX_DOCUMENT_BYTES);
     }
 
     #[test]

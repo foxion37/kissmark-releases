@@ -13,18 +13,18 @@ enum KissmarkWindowChrome {
     /// the launch window size reads it.
     static let sidebarWidthKey = "kissmark.folder-browser-shell.sidebar-width"
 
-    static func storedSidebarWidth(defaults: UserDefaults = .standard) -> CGFloat? {
+    static func storedSidebarWidth(defaults: UserDefaults = KissmarkDefaults.app) -> CGFloat? {
         guard let value = defaults.object(forKey: sidebarWidthKey) as? NSNumber else { return nil }
         return CGFloat(value.doubleValue)
     }
 
-    static func storeSidebarWidth(_ width: CGFloat, defaults: UserDefaults = .standard) {
+    static func storeSidebarWidth(_ width: CGFloat, defaults: UserDefaults = KissmarkDefaults.app) {
         defaults.set(Double(width), forKey: sidebarWidthKey)
     }
 
     /// The divider's double click: back to the default width a new window uses.
     @discardableResult
-    static func resetSidebarWidth(defaults: UserDefaults = .standard) -> CGFloat {
+    static func resetSidebarWidth(defaults: UserDefaults = KissmarkDefaults.app) -> CGFloat {
         let width = KissmarkMetrics.sidebarWidth(idiom: .mac).ideal
         storeSidebarWidth(width, defaults: defaults)
         return width
@@ -65,7 +65,7 @@ enum KissmarkWindowChrome {
     /// decide the Document column, and the screen's usable area caps the result.
     @MainActor
     static func launchContentSize(
-        defaults: UserDefaults = .standard,
+        defaults: UserDefaults = KissmarkDefaults.app,
         visibleFrame: CGSize? = NSScreen.main?.visibleFrame.size
     ) -> CGSize {
         let storedWidth = storedSidebarWidth(defaults: defaults)

@@ -21,15 +21,16 @@ impl Lang {
     /// Same order as the Mac: `KISSMARK_LANGUAGE` wins when it names a supported language, then the first
     /// supported language of the system, else Korean. `system` returns a locale name such as `en-US`.
     pub(super) fn detect(get: impl Fn(&str) -> Option<String>, system: impl FnOnce() -> Option<String>) -> Lang {
+        // The app UI also speaks Japanese and Chinese; these prompts do not, so those read English, not Korean.
         let code = |value: &str| match value.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase().as_str() {
             "ko" => Some(Lang::Ko),
-            "en" => Some(Lang::En),
+            "en" | "ja" | "zh" => Some(Lang::En),
             _ => None,
         };
         get("KISSMARK_LANGUAGE")
             .and_then(|v| match v.as_str() {
                 "ko" => Some(Lang::Ko),
-                "en" => Some(Lang::En),
+                "en" | "ja" | "zh-Hans" => Some(Lang::En),
                 _ => None,
             })
             .or_else(|| system().and_then(|v| code(&v)))
@@ -220,6 +221,10 @@ mod tests {
         assert_eq!(with("fr", "en-US"), Lang::En);
         assert_eq!(with("", "de-DE"), Lang::Ko);
         assert_eq!(with("", "en_GB"), Lang::En);
+        assert_eq!(with("", "ja-JP"), Lang::En);
+        assert_eq!(with("", "zh-CN"), Lang::En);
+        assert_eq!(with("ja", "ko-KR"), Lang::En);
+        assert_eq!(with("zh-Hans", "ko-KR"), Lang::En);
     }
 
     #[test]

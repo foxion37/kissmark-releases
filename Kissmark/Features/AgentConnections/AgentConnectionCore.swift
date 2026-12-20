@@ -27,8 +27,10 @@ struct ConnectionSelectionStore {
 enum ConnectionEncoding {
     static func shellQuote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     /// Only the helper's own prompts are localized; every argument stays language-independent.
+    /// The helper speaks Korean and English, so the Japanese and Chinese app UI hands it English.
     static func languagePrefix(_ language: String) -> String? {
-        ["ko", "en"].contains(language) ? "KISSMARK_LANGUAGE=" + shellQuote(language) : nil
+        let helperLanguage = ["ja", "zh-Hans"].contains(language) ? "en" : language
+        return ["ko", "en"].contains(helperLanguage) ? "KISSMARK_LANGUAGE=" + shellQuote(helperLanguage) : nil
     }
     static func setupCommand(helper: URL, language: String) -> String? {
         languagePrefix(language).map { "\($0) \(shellQuote(helper.path)) setup" }

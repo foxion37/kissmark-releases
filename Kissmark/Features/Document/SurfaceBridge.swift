@@ -8,9 +8,12 @@ enum SurfaceMessage: Equatable {
 
 /// Payload of the surface's 변경 표시 (`window.KissmarkEditor.setChanges`):
 /// `baseline` is the file text when 수정 last started (kept through 저장).
+/// `notice`: the Document differs from what the reader last saw, so the surface also shows
+/// the 지난번 본 뒤 바뀐 곳 card (only while `enabled`).
 struct DocumentChanges: Equatable {
     var enabled: Bool
     var baseline: String
+    var notice = false
 }
 
 /// Where JavaScript is sent. WKWebView in the app, a recorder in tests.
@@ -203,7 +206,7 @@ final class SurfaceBridge {
             commands?.reload()
             return
         }
-        onError(.kissmarkLocalized("편집기 프로세스가 종료되었습니다. 앱 샌드박스의 network.client 권한을 확인하세요."))
+        onError(.kissmarkLocalized("문서 화면이 예기치 않게 종료되었습니다. 새로고침(⌘R)으로 다시 불러오세요."))
     }
 
     func readyTimedOut() {

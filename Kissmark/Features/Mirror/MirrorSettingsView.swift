@@ -14,6 +14,7 @@ struct MirrorSettingsView: View {
                     if mirror.targets.isEmpty {
                         Text("아직 미러 폴더가 없습니다.")
                             .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings-mirror-empty")
                     }
                     Spacer()
                     Button("폴더 추가…") { isPickerPresented = true }
@@ -25,7 +26,7 @@ struct MirrorSettingsView: View {
             } header: {
                 KissmarkSettingsSectionHeader(title: "미러")
             } footer: {
-                Text("문서를 잠그거나 닫거나 바꿀 때 선택한 폴더에 사본을 씁니다. 삭제는 따라가지 않습니다.")
+                Text("문서를 저장하거나 닫거나 바꾸거나 보관할 때 선택한 폴더에 사본을 씁니다. 삭제는 따라가지 않습니다.")
             }
             .kissmarkSettingsRowInsets()
 
@@ -35,6 +36,7 @@ struct MirrorSettingsView: View {
                     .accessibilityIdentifier("settings-mirror-send-all")
                 if let sendMessage {
                     Text(sendMessage).font(KissmarkType.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings-mirror-send-message")
                 }
             } footer: {
                 Text("현재 Folder의 모든 Markdown 문서를 미러 폴더에 다시 씁니다.")
@@ -76,7 +78,7 @@ struct MirrorSettingsView: View {
         } label: {
             VStack(alignment: .leading) {
                 Text(target.displayName)
-                Text(mirror.folderURL(of: target.id)?.path ?? String.kissmarkLocalized("폴더를 다시 고르세요"))
+                Text(mirror.folderURL(of: target.id).map { KissmarkPath.abbreviatingHome($0.path) } ?? String.kissmarkLocalized("폴더를 다시 고르세요"))
                     .font(KissmarkType.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

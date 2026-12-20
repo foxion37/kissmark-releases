@@ -1280,6 +1280,182 @@ struct FolderBrowserWorkspaceTests {
         #expect(workspaceB.recentDocuments.map(\.title) == ["에이"])
     }
 
+    @Test("An agent's write to the open Document shows in Read Mode without ⌘R")
+    func outsideWriteRefreshesReadMode() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = root.appendingPathComponent("Plan.md")
+        try "첫 문단입니다.".write(to: document, atomically: true, encoding: .utf8)
+        let memory = MemoryStore(directory: root.appendingPathComponent("memory", isDirectory: true))
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()), memory: memory)
+        workspace.start()
+        defer { workspace.stop() }
+        workspace.selectDocument(document)
+        workspace.performReviewAction(.complete)
+        let session = try #require(workspace.session)
+
+        workspace.checkDiskChange()
+        #expect(workspace.session?.text == "첫 문단입니다.", "nothing changed yet")
+
+        try "첫 문단입니다.\n\n에이전트가 덧붙인 문단입니다.".write(to: document, atomically: true, encoding: .utf8)
+        workspace.checkDiskChange()
+        #expect(workspace.session === session, "the same Document updates in place")
+        #expect(session.text == "첫 문단입니다.\n\n에이전트가 덧붙인 문단입니다.")
+        #expect(!session.isDirty)
+        #expect(workspace.review?.points.contains { $0.kind == "changed" && $0.quote == "에이전트가 덧붙인 문단입니다." } == true)
+        #expect(workspace.notice == nil)
+    }
+
+    @Test("An outside write while editing keeps the user's text and says so once")
+    func outsideWriteKeepsEdits() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = root.appendingPathComponent("Plan.md")
+        try "# Plan".write(to: document, atomically: true, encoding: .utf8)
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()))
+        workspace.start()
+        defer { workspace.stop() }
+        workspace.selectDocument(document)
+        workspace.toggleDocumentMode()
+        let session = try #require(workspace.session)
+        session.text = "# Plan (mine)"
+
+        try "# Plan from the agent".write(to: document, atomically: true, encoding: .utf8)
+        workspace.checkDiskChange()
+        #expect(session.text == "# Plan (mine)")
+        #expect(session.mode == .edit)
+        #expect(workspace.notice != nil)
+        workspace.dismissNotice()
+        workspace.checkDiskChange()
+        #expect(workspace.notice == nil, "one notice per outside write")
+    }
+
+    @Test("A Document that changed since the reader last saw it opens with 지난번 본 뒤 바뀐 곳")
+    func openComparesWithSeenText() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appendingPathComponent("A.md")
+        let second = root.appendingPathComponent("B.md")
+        try "# A\n\n처음 글".write(to: first, atomically: true, encoding: .utf8)
+        try "# B".write(to: second, atomically: true, encoding: .utf8)
+        let memory = MemoryStore(directory: root.appendingPathComponent("memory", isDirectory: true))
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()), memory: memory)
+        workspace.start()
+        defer { workspace.stop() }
+
+        workspace.selectDocument(first)
+        #expect(workspace.session?.showsChanges == false, "a first open has nothing to compare with")
+        #expect(workspace.session?.changesNotice == false)
+        #expect(memory.seenText(for: first) == "# A\n\n처음 글", "the opened text becomes the seen text")
+
+        // Changed while closed; only line ends and trailing whitespace differing would not count.
+        workspace.selectDocument(second)
+        try "# A\r\n\r\n처음 글\r\n".write(to: first, atomically: true, encoding: .utf8)
+        workspace.selectDocument(first)
+        #expect(workspace.session?.changesNotice == false, "CRLF and a trailing newline are not a change")
+
+        workspace.selectDocument(second)
+        try "# A\n\n바뀐 글".write(to: first, atomically: true, encoding: .utf8)
+        workspace.selectDocument(first)
+        let session = try #require(workspace.session)
+        #expect(session.showsChanges)
+        #expect(session.changesNotice)
+        #expect(DocumentSession.normalizedForSeen(session.changeBaseline) == "# A\n\n처음 글")
+        #expect(DocumentSession.normalizedForSeen(memory.seenText(for: first) ?? "") == "# A\n\n처음 글", "opening does not acknowledge")
+
+        // The manual toggle changes neither the notice nor the seen text.
+        workspace.toggleDocumentChanges()
+        #expect(!session.showsChanges)
+        #expect(session.changesNotice)
+        workspace.toggleDocumentChanges()
+
+        // Re-selecting the open Document is not an open.
+        workspace.selectDocument(first)
+        #expect(workspace.session === session)
+        #expect(session.changesNotice)
+
+        workspace.markChangesSeen()
+        #expect(!session.showsChanges)
+        #expect(!session.changesNotice)
+        #expect(session.changeBaseline == "# A\n\n바뀐 글")
+        #expect(memory.seenText(for: first) == "# A\n\n바뀐 글")
+
+        workspace.selectDocument(second)
+        workspace.selectDocument(first)
+        #expect(workspace.session?.changesNotice == false, "acknowledged: the next open compares with this text")
+        #expect(workspace.session?.showsChanges == false)
+    }
+
+    @Test("An outside write raises the notice against the text on screen; 검토 완료 and 수정 clear it")
+    func outsideWriteRaisesSeenNotice() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = root.appendingPathComponent("Plan.md")
+        try "첫 문단입니다.".write(to: document, atomically: true, encoding: .utf8)
+        let memory = MemoryStore(directory: root.appendingPathComponent("memory", isDirectory: true))
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()), memory: memory)
+        workspace.start()
+        defer { workspace.stop() }
+        workspace.selectDocument(document)
+        let session = try #require(workspace.session)
+
+        try "첫 문단입니다.\n\n둘째 문단입니다.".write(to: document, atomically: true, encoding: .utf8)
+        workspace.checkDiskChange()
+        #expect(session.showsChanges)
+        #expect(session.changesNotice)
+        #expect(session.changeBaseline == "첫 문단입니다.")
+        #expect(memory.seenText(for: document) == "첫 문단입니다.", "an outside reload does not update the seen text")
+
+        try "첫 문단입니다.\n\n둘째 문단입니다.\n\n셋째 문단입니다.".write(to: document, atomically: true, encoding: .utf8)
+        workspace.checkDiskChange()
+        #expect(session.changeBaseline == "첫 문단입니다.", "a pending notice keeps its baseline")
+
+        workspace.performReviewAction(.complete)
+        #expect(!session.changesNotice)
+        #expect(session.showsChanges, "검토 완료 keeps 변경 표시 as it is")
+        #expect(memory.seenText(for: document) == session.text)
+
+        try "첫 문단입니다.\n\n넷째 문단입니다.".write(to: document, atomically: true, encoding: .utf8)
+        workspace.checkDiskChange()
+        #expect(session.changesNotice)
+        workspace.editDocument()
+        #expect(!session.changesNotice, "starting 수정 clears the notice")
+        session.text = "내가 고친 글"
+        workspace.saveDocument()
+        #expect(memory.seenText(for: document) == "내가 고친 글", "the reader's own save is seen")
+    }
+
+    @Test("내 코멘트: a comment on selected text becomes a checked user point and can be deleted")
+    func readerCommentsAreUserPoints() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = root.appendingPathComponent("Review.md")
+        try "## 경고\n확인이 필요한 문장입니다.".write(to: document, atomically: true, encoding: .utf8)
+        let memory = MemoryStore(directory: root.appendingPathComponent("memory", isDirectory: true))
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()), memory: memory)
+        workspace.start()
+        defer { workspace.stop() }
+        workspace.selectDocument(document)
+
+        workspace.performReviewAction(.addUser(quote: "확인이 필요한", comment: " 왜 필요한가요? ", heading: "경고"))
+        let mine = try #require(workspace.review?.points.first { $0.source == "user" })
+        #expect(mine.kind == "user")
+        #expect(mine.quote == "확인이 필요한")
+        #expect(mine.comment == "왜 필요한가요?")
+        #expect(mine.heading == "경고")
+        #expect(mine.checked)
+        #expect(mine.note == nil)
+
+        workspace.performReviewAction(.addUser(quote: "   ", comment: "빈 인용", heading: nil))
+        #expect(workspace.review?.points.filter { $0.source == "user" }.count == 1, "an empty quote is refused")
+
+        let rule = try #require(workspace.review?.points.first { $0.source == "rule" })
+        workspace.performReviewAction(.remove(id: rule.id))
+        #expect(workspace.review?.points.count == 2, "only the reader's own points can be deleted")
+        workspace.performReviewAction(.remove(id: mine.id))
+        #expect(workspace.review?.points.map(\.source) == ["rule"])
+    }
+
     private func makeFolder() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

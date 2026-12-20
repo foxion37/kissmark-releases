@@ -10,6 +10,7 @@ use crate::files::{self, FileError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
@@ -22,6 +23,11 @@ const VERSION: u32 = 1;
 /// Open (unchecked) points per Document, as the Mac.
 const CAP: usize = 20;
 const MAX_QUOTE: usize = 200;
+/// The person's own points (내 코멘트) per Document; they never count toward `CAP`.
+const USER_CAP: usize = 50;
+/// Characters of a selected quote and of the remark on it.
+const MAX_USER_QUOTE: usize = 500;
+const MAX_USER_COMMENT: usize = 2000;
 /// Shortest normalized text (characters) that counts as overlapping an agent quote.
 const MIN_OVERLAP: usize = 8;
 const ORDER: [&str; 6] = ["changed", "failure", "warning", "decision", "next", "task"];
@@ -176,6 +182,10 @@ fn plain(text: &str) -> String {
 
 struct Scan<'a> {
     snapshot: Option<&'a str>,
+    /// Every non-blank line and blank-line-separated block of `snapshot`, trimmed. A paragraph found
+    /// here is a substring of `snapshot`, so most unchanged paragraphs skip the full `contains` scan,
+    /// which made a long unchanged document quadratic.
+    snapshot_keys: HashSet<&'a str>,
     checked: &'a [RulePoint],
     covering: Vec<String>,
     buckets: [Vec<RulePoint>; 6],
@@ -235,6 +245,7 @@ impl<'a> Scan<'a> {
         let body = joined.trim();
         if body.is_empty()
             || (body.starts_with('#') && !body.contains('\n'))
+            || self.snapshot_keys.contains(body)
             || snapshot.contains(body)
             || self.covered(body)
         {
@@ -243,6 +254,29 @@ impl<'a> Scan<'a> {
         let heading = self.heading.clone();
         self.add("changed", heading, body.split('\n').next().unwrap_or(body));
     }
+}
+
+/// Trimmed non-blank lines and blank-line-separated blocks of `text`; each is a substring of `text`.
+fn paragraph_keys(text: &str) -> HashSet<&str> {
+    let mut keys = HashSet::new();
+    let (mut block, mut end, mut offset) = (None, 0, 0);
+    for line in text.split('\n') {
+        let line_end = offset + line.len();
+        if line.trim().is_empty() {
+            if let Some(start) = block.take() {
+                keys.insert(text[start..end].trim());
+            }
+        } else {
+            keys.insert(line.trim());
+            block.get_or_insert(offset);
+            end = line_end;
+        }
+        offset = line_end + 1;
+    }
+    if let Some(start) = block {
+        keys.insert(text[start..end].trim());
+    }
+    keys
 }
 
 /// Rule points of `text`: paragraphs missing from `snapshot` (the text at the last 검토 완료), then failure,
@@ -254,6 +288,7 @@ pub fn rule_points(text: &str, snapshot: Option<&str>, checked: &[RulePoint], co
     let snapshot = snapshot.map(norm);
     let mut scan = Scan {
         snapshot: snapshot.as_deref(),
+        snapshot_keys: snapshot.as_deref().map(paragraph_keys).unwrap_or_default(),
         checked,
         covering: covering.iter().map(|q| plain(q)).filter(|q| !q.is_empty()).collect(),
         buckets: Default::default(),
@@ -309,6 +344,8 @@ pub fn rule_points(text: &str, snapshot: Option<&str>, checked: &[RulePoint], co
 pub enum Source {
     Agent,
     Rule,
+    /// Added by the person from a selection in the Document. Never regenerated, never capped with the others.
+    User,
 }
 
 /// `user`: the person's own check (or comment). `completion`: checked in bulk by 검토 완료.
@@ -363,6 +400,10 @@ struct Record {
     points: Vec<Stored>,
     #[serde(default)]
     completion: Option<Completion>,
+    /// The text the reader last acknowledged (raw, like the snapshot). Absent in a record that never stored one,
+    /// so such a file stays byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<String>,
     #[serde(flatten, skip_serializing)]
     extra: Map<String, Value>,
 }
@@ -396,6 +437,8 @@ pub struct Status {
 pub struct OpenedReview {
     pub document_id: u32,
     pub status: Status,
+    /// The text the reader last acknowledged, `null` when none is stored. Only the shell gets it.
+    pub seen: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -405,6 +448,29 @@ pub enum Action {
     Uncheck { id: u32 },
     Comment { id: u32, comment: String },
     Complete { text: String },
+    /// 내 코멘트: a point of the person's own, stored already checked.
+    AddUser {
+        quote: String,
+        comment: String,
+        #[serde(default)]
+        heading: Option<String>,
+    },
+    /// Deletes a point of source `user`; any other point is refused.
+    Remove { id: u32 },
+    /// The reader acknowledged `text` (지난번 본 뒤 바뀐 곳).
+    Seen { text: String },
+}
+
+/// An action the record refuses. Nothing changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refused;
+
+/// The first `max` characters, without trailing white space.
+fn clamp_chars(s: &str, max: usize) -> &str {
+    match s.char_indices().nth(max) {
+        Some((end, _)) => s[..end].trim_end(),
+        None => s,
+    }
 }
 
 /// A point an agent sends; `kind` is always `agent`.
@@ -420,7 +486,7 @@ pub struct AgentPoint {
 
 impl Record {
     fn new(path: String) -> Self {
-        Record { version: VERSION, path, next_id: 1, points: Vec::new(), completion: None, extra: Map::new() }
+        Record { version: VERSION, path, next_id: 1, points: Vec::new(), completion: None, seen: None, extra: Map::new() }
     }
 
     fn lossless(&self) -> bool {
@@ -548,8 +614,8 @@ impl Record {
         available - room
     }
 
-    /// An unknown point id changes nothing.
-    fn act(&mut self, action: Action, at: i64) {
+    /// An unknown point id changes nothing. A refused action changes nothing either.
+    fn act(&mut self, action: Action, at: i64) -> Result<(), Refused> {
         let point = |rec: &Record, id: u32| rec.points.iter().position(|p| p.id == id);
         match action {
             // A check keeps the first check time and becomes the person's own, comment cleared.
@@ -571,14 +637,51 @@ impl Record {
                     (p.checked_at, p.checked_by, p.comment) = (None, None, None);
                 }
             }
+            // 검토 완료 is also an acknowledgement of the text.
             Action::Complete { text } => {
+                self.seen = Some(text.clone());
                 self.completion = Some(Completion { completed_at: at, snapshot: text, extra: Map::new() });
                 for p in self.points.iter_mut().filter(|p| p.checked_at.is_none()) {
                     p.checked_at = Some(at);
                     p.checked_by = Some(CheckedBy::Completion);
                 }
             }
+            Action::AddUser { quote, comment, heading } => {
+                let quote = clamp_chars(quote.trim(), MAX_USER_QUOTE);
+                let comment = clamp_chars(comment.trim(), MAX_USER_COMMENT);
+                let users = self.points.iter().filter(|p| p.source == Source::User).count();
+                if quote.is_empty() || users >= USER_CAP {
+                    return Err(Refused);
+                }
+                let (quote, comment) = (quote.to_string(), (!comment.is_empty()).then(|| comment.to_string()));
+                let id = self.alloc();
+                self.points.push(Stored {
+                    id,
+                    source: Source::User,
+                    kind: "user".into(),
+                    heading: heading.map(|h| h.trim().to_string()).filter(|h| !h.is_empty()),
+                    quote,
+                    note: None,
+                    agent: None,
+                    session: None,
+                    created_at: at,
+                    checked_at: Some(at),
+                    checked_by: Some(CheckedBy::User),
+                    comment,
+                    extra: Map::new(),
+                });
+            }
+            Action::Remove { id } => {
+                if let Some(i) = point(self, id) {
+                    if self.points[i].source != Source::User {
+                        return Err(Refused);
+                    }
+                    self.points.remove(i);
+                }
+            }
+            Action::Seen { text } => self.seen = Some(text),
         }
+        Ok(())
     }
 }
 
@@ -780,8 +883,15 @@ pub struct ReviewState {
     active: Option<(u32, PathBuf)>,
 }
 
+/// A refused action (a 51st point of the person's own, an empty quote, removing a point that is not theirs)
+/// writes nothing and is reported like a storage failure.
 fn record_action(app_data: &Path, path: &Path, action: Action, at: i64) -> Result<Status, FileError> {
-    transact(app_data, path, |rec| rec.act(action, at))
+    let mut refused = false;
+    let status = transact(app_data, path, |rec| refused = rec.act(action, at).is_err())?;
+    if refused {
+        return Err(FileError::WriteFailed);
+    }
+    Ok(status)
 }
 
 /// Adds agent points to the record, then refreshes its rule points from `text` (the agent's quotes hide the
@@ -801,10 +911,14 @@ impl ReviewState {
     }
 
     fn open_at(&mut self, app_data: &Path, path: &Path, text: &str, at: i64) -> Result<OpenedReview, FileError> {
-        let status = transact(app_data, path, |rec| rec.refresh_rules(text, at))?;
+        let mut seen = None;
+        let status = transact(app_data, path, |rec| {
+            rec.refresh_rules(text, at);
+            seen = rec.seen.clone();
+        })?;
         self.last = self.last.wrapping_add(1).max(1);
         self.active = Some((self.last, path.to_path_buf()));
-        Ok(OpenedReview { document_id: self.last, status })
+        Ok(OpenedReview { document_id: self.last, status, seen })
     }
 
     /// The canonical path attached as `document_id`, if that is still the current attach.
@@ -1011,6 +1125,16 @@ mod tests {
         let p = rule_points(text, Some(snapshot), &[], &[]);
         assert_eq!(triples(&p), [tr("changed", "새 제목", "셋째 문단")]);
         assert!(rule_points(text, Some(text), &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_long_unchanged_document_flags_only_the_changed_paragraph() {
+        let snapshot: String = (0..4000).map(|i| format!("문단 {i}의 내용입니다.\n둘째 줄 {i}\n\n")).collect();
+        let text = snapshot.replace("문단 1234의 내용입니다.", "문단 1234를 고쳤습니다.");
+        let changed: Vec<_> = rule_points(&text, Some(&snapshot), &[], &[]).into_iter().filter(|p| p.kind == "changed").collect();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].quote, "문단 1234를 고쳤습니다.");
+        assert!(paragraph_keys("a\n  b  \n\n\nc").into_iter().all(|k| "a\n  b  \n\n\nc".contains(k)));
     }
 
     #[test]
@@ -1678,5 +1802,215 @@ mod tests {
         fs::write(&out, "본문").unwrap();
         open(&mut ReviewState::default(), dir, &out, "## 경고\n조심");
         assert_eq!(read_status(dir, &r.files, &out.to_string_lossy()), Err(FileError::OutsideFolder));
+    }
+
+    // ----- 내 코멘트 (source user) and seen -----
+
+    fn add_user(quote: &str, comment: &str, heading: Option<&str>) -> Action {
+        Action::AddUser { quote: quote.into(), comment: comment.into(), heading: heading.map(str::to_owned) }
+    }
+
+    #[test]
+    fn the_new_actions_and_the_user_source_have_their_json_shapes() {
+        for (j, a) in [
+            (json!({"type": "addUser", "quote": "q", "comment": "c", "heading": "h"}), add_user("q", "c", Some("h"))),
+            (json!({"type": "addUser", "quote": "q", "comment": "", "heading": null}), add_user("q", "", None)),
+            (json!({"type": "addUser", "quote": "q", "comment": "c"}), add_user("q", "c", None)),
+            (json!({"type": "remove", "id": 4}), Action::Remove { id: 4 }),
+            (json!({"type": "seen", "text": "t"}), Action::Seen { text: "t".into() }),
+        ] {
+            assert_eq!(serde_json::from_value::<Action>(j).unwrap(), a);
+        }
+        assert_eq!(serde_json::to_value(Source::User).unwrap(), json!("user"));
+        assert_eq!(serde_json::from_value::<Source>(json!("user")).unwrap(), Source::User);
+    }
+
+    #[test]
+    fn a_user_point_is_stored_checked_trimmed_and_clamped() {
+        let t = tmp();
+        let p = doc("a.md");
+        let mut s = ReviewState::default();
+        let id = open(&mut s, t.path(), &p, "본문").document_id;
+        let st = s.apply_at(t.path(), id, add_user("  고른 문장 \n", "  내 생각 ", Some(" 제목 ")), 100).unwrap().unwrap();
+        let v = serde_json::to_value(&st.points[0]).unwrap();
+        assert_eq!(
+            v,
+            json!({"id": 1, "source": "user", "kind": "user", "heading": "제목", "quote": "고른 문장", "note": null,
+                "checkedAt": 100, "checkedBy": "user", "comment": "내 생각"})
+        );
+        // An empty comment and an empty heading are stored as null.
+        let st = s.apply_at(t.path(), id, add_user("둘째", " \n", Some("  ")), 200).unwrap().unwrap();
+        assert_eq!((st.points[1].id, st.points[1].comment.clone(), st.points[1].heading.clone(), st.points[1].checked_at), (2, None, None, Some(200)));
+        // Clamped by characters, not bytes.
+        let st = s.apply_at(t.path(), id, add_user(&"가".repeat(600), &"나".repeat(2500), None), 300).unwrap().unwrap();
+        assert_eq!(st.points[2].quote.chars().count(), 500);
+        assert_eq!(st.points[2].comment.as_ref().unwrap().chars().count(), 2000);
+        // White space the cut leaves at the end goes too.
+        let st = s.apply_at(t.path(), id, add_user(&format!("{} 끝", "a".repeat(499)), "", None), 400).unwrap().unwrap();
+        assert_eq!(st.points[3].quote, "a".repeat(499));
+        // It is on disk: a new session reads the same.
+        assert_eq!(status_of(t.path(), &p).unwrap(), st);
+    }
+
+    #[test]
+    fn an_empty_quote_and_a_51st_user_point_are_refused_and_write_nothing() {
+        let t = tmp();
+        let p = doc("a.md");
+        let mut s = ReviewState::default();
+        let id = open(&mut s, t.path(), &p, "본문").document_id;
+        assert_eq!(s.apply_at(t.path(), id, add_user(" \n\t", "말", None), 10), Err(FileError::WriteFailed));
+        assert!(!record_file(t.path(), &p).exists(), "a refused action writes no record");
+        for n in 0..USER_CAP {
+            s.apply_at(t.path(), id, add_user(&format!("문장 {n}"), "", None), 10).unwrap().unwrap();
+        }
+        let bytes = fs::read(record_file(t.path(), &p)).unwrap();
+        assert_eq!(s.apply_at(t.path(), id, add_user("하나 더", "", None), 20), Err(FileError::WriteFailed));
+        assert_eq!(fs::read(record_file(t.path(), &p)).unwrap(), bytes);
+        assert_eq!(status_of(t.path(), &p).unwrap().points.len(), USER_CAP);
+        // Removing one makes room again.
+        s.apply_at(t.path(), id, Action::Remove { id: 1 }, 30).unwrap().unwrap();
+        let st = s.apply_at(t.path(), id, add_user("하나 더", "", None), 40).unwrap().unwrap();
+        assert_eq!(st.points.len(), USER_CAP);
+        assert_eq!(st.points.last().unwrap().id, USER_CAP as u32 + 1, "ids are never reused");
+    }
+
+    #[test]
+    fn remove_deletes_only_user_points() {
+        let t = tmp();
+        let p = doc("a.md");
+        let mut s = ReviewState::default();
+        let id = open(&mut s, t.path(), &p, "## 경고\n조심").document_id;
+        s.add_agent_points_at(t.path(), id, "## 경고\n조심", vec![agent("조심")], 5).unwrap().unwrap();
+        let st = s.apply_at(t.path(), id, add_user("조심", "봄", None), 10).unwrap().unwrap();
+        let mine = st.points.iter().find(|p| p.source == Source::User).unwrap().id;
+        let others: Vec<u32> = st.points.iter().filter(|p| p.source != Source::User).map(|p| p.id).collect();
+        assert!(!others.is_empty());
+        for other in others {
+            assert_eq!(s.apply_at(t.path(), id, Action::Remove { id: other }, 20), Err(FileError::WriteFailed));
+        }
+        assert_eq!(status_of(t.path(), &p).unwrap(), st, "nothing removed");
+        // An unknown id changes nothing, like the other actions.
+        assert_eq!(s.apply_at(t.path(), id, Action::Remove { id: 999 }, 20).unwrap().unwrap(), st);
+        let after = s.apply_at(t.path(), id, Action::Remove { id: mine }, 30).unwrap().unwrap();
+        assert_eq!(after.points.len(), st.points.len() - 1);
+        assert!(after.points.iter().all(|p| p.source != Source::User));
+    }
+
+    #[test]
+    fn user_points_survive_regeneration_and_do_not_count_toward_the_cap() {
+        let t = tmp();
+        let p = doc("a.md");
+        let mut s = ReviewState::default();
+        let text = "## 경고\n조심";
+        let id = open(&mut s, t.path(), &p, text).document_id;
+        for n in 0..30 {
+            s.apply_at(t.path(), id, add_user(&format!("내 문장 {n}"), "", None), 10).unwrap().unwrap();
+        }
+        // One of them unchecked: still the person's, still kept.
+        let st = s.apply_at(t.path(), id, Action::Uncheck { id: 2 }, 11).unwrap().unwrap();
+        let unchecked_user = st.points.iter().find(|p| p.id == 2).unwrap();
+        assert_eq!((unchecked_user.source, unchecked_user.checked_at, unchecked_user.comment.clone()), (Source::User, None, None));
+
+        // A full set of agent points still fits beside 30 user points.
+        let agents: Vec<AgentPoint> = (0..25).map(|n| agent(&format!("에이전트 문장 {n}"))).collect();
+        let st = s.add_agent_points_at(t.path(), id, text, agents, 20).unwrap().unwrap();
+        assert_eq!(st.points.iter().filter(|p| p.source == Source::Agent).count(), CAP);
+        assert_eq!(st.points.iter().filter(|p| p.source == Source::User).count(), 30);
+
+        // Rule regeneration on a changed text (reopen, a new session) keeps every user point as it was.
+        let users = |st: &Status| -> Vec<Point> { st.points.iter().filter(|p| p.source == Source::User).cloned().collect() };
+        let before = users(&st);
+        let reopened = ReviewState::default().open_at(t.path(), &p, "## 결정\n아주 다른 내용\n\n- [ ] 할 일", 50).unwrap();
+        assert_eq!(users(&reopened.status), before);
+
+        // 검토 완료 leaves a checked user point's comment and time alone and bulk-checks the unchecked one.
+        let id = s.open_at(t.path(), &p, text, 60).unwrap().document_id;
+        s.apply_at(t.path(), id, Action::Comment { id: 3, comment: "남긴 말".into() }, 70).unwrap().unwrap();
+        let done = s.apply_at(t.path(), id, Action::Complete { text: text.into() }, 80).unwrap().unwrap();
+        let by_id = |n: u32| done.points.iter().find(|p| p.id == n).unwrap().clone();
+        assert_eq!((by_id(3).checked_at, by_id(3).checked_by, by_id(3).comment), (Some(10), Some(CheckedBy::User), Some("남긴 말".into())));
+        assert_eq!((by_id(2).checked_at, by_id(2).checked_by), (Some(80), Some(CheckedBy::Completion)));
+        // And a later reopen of a changed text still has all 30.
+        let later = ReviewState::default().open_at(t.path(), &p, "완전히 새 문단입니다.", 90).unwrap();
+        assert_eq!(users(&later.status).len(), 30);
+    }
+
+    #[test]
+    fn seen_is_stored_raw_returned_on_open_and_absent_until_then() {
+        let t = tmp();
+        let p = doc("a.md");
+        let text = "## 경고\n조심";
+        let mut s = ReviewState::default();
+        let opened = open(&mut s, t.path(), &p, text);
+        assert_eq!(opened.seen, None);
+        assert_eq!(serde_json::to_value(&opened).unwrap()["seen"], Value::Null);
+        let file = record_file(t.path(), &p);
+        let old: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert!(old.get("seen").is_none(), "a record that never stored one has no key");
+
+        let raw = "\u{feff}본 글\r\n끝\r\n";
+        let st = s.apply_at(t.path(), opened.document_id, Action::Seen { text: raw.into() }, 10).unwrap().unwrap();
+        assert_eq!(st, opened.status, "seen changes no point");
+        assert!(serde_json::to_value(&st).unwrap().get("seen").is_none(), "the status never carries it");
+        let v: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(v["seen"], json!(raw));
+
+        // The same text again writes nothing.
+        let bytes = fs::read(&file).unwrap();
+        s.apply_at(t.path(), opened.document_id, Action::Seen { text: raw.into() }, 20).unwrap().unwrap();
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+
+        // A new session gets it back, also for a text that changed since; opening does not move it.
+        let again = ReviewState::default().open_at(t.path(), &p, "## 경고\n달라짐", 30).unwrap();
+        assert_eq!(again.seen.as_deref(), Some(raw));
+        assert_eq!(ReviewState::default().open_at(t.path(), &p, "## 경고\n달라짐", 31).unwrap().seen.as_deref(), Some(raw));
+        assert_eq!(serde_json::to_value(&again).unwrap()["seen"], json!(raw));
+    }
+
+    #[test]
+    fn seen_alone_creates_the_record_of_a_document_with_nothing_to_review() {
+        let t = tmp();
+        let p = doc("a.md");
+        let mut s = ReviewState::default();
+        let opened = open(&mut s, t.path(), &p, "그냥 글");
+        assert!(!record_file(t.path(), &p).exists());
+        s.apply_at(t.path(), opened.document_id, Action::Seen { text: "그냥 글".into() }, 10).unwrap().unwrap();
+        let reopened = ReviewState::default().open_at(t.path(), &p, "그냥 글", 20).unwrap();
+        assert_eq!((reopened.seen.as_deref(), reopened.status.points.len()), (Some("그냥 글"), 0));
+    }
+
+    #[test]
+    fn completion_also_stores_seen() {
+        let t = tmp();
+        let p = doc("a.md");
+        let mut s = ReviewState::default();
+        let id = open(&mut s, t.path(), &p, "## 경고\n조심").document_id;
+        s.apply_at(t.path(), id, Action::Seen { text: "옛 글".into() }, 5).unwrap().unwrap();
+        s.apply_at(t.path(), id, Action::Complete { text: "## 경고\r\n조심".into() }, 10).unwrap().unwrap();
+        let v: Value = serde_json::from_slice(&fs::read(record_file(t.path(), &p)).unwrap()).unwrap();
+        assert_eq!((v["seen"].clone(), v["completion"]["snapshot"].clone()), (json!("## 경고\r\n조심"), json!("## 경고\r\n조심")));
+        assert_eq!(ReviewState::default().open_at(t.path(), &p, "## 경고\n조심", 20).unwrap().seen.as_deref(), Some("## 경고\r\n조심"));
+    }
+
+    #[test]
+    fn a_version_1_file_of_an_earlier_build_stays_byte_identical_and_lossless_on_reopen() {
+        let t = tmp();
+        let p = doc("a.md");
+        let text = "## 경고\n조심";
+        let file = record_file(t.path(), &p);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // What the build before `seen` and source `user` wrote for this text.
+        let old = serde_json::to_vec_pretty(&json!({
+            "version": 1, "path": p.to_string_lossy(), "nextId": 2,
+            "points": [{"id": 1, "source": "rule", "kind": "warning", "heading": "경고", "quote": "조심", "note": null,
+                "createdAt": 1, "checkedAt": null, "checkedBy": null, "comment": null}],
+            "completion": null
+        }))
+        .unwrap();
+        fs::write(&file, &old).unwrap();
+        let opened = ReviewState::default().open_at(t.path(), &p, text, 99).unwrap();
+        assert_eq!((opened.seen, opened.status.points.len()), (None, 1));
+        assert_eq!(fs::read(&file).unwrap(), old);
+        assert!(!fs::read_dir(t.path().join("reviews")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("bak")));
     }
 }

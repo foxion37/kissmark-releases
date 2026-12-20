@@ -46,7 +46,7 @@ final class MirrorCoordinator {
     private let now: () -> Date
     private var lastWritten: [String: Int] = [:]
 
-    init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
+    init(defaults: UserDefaults = KissmarkDefaults.app, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
         self.bookmarks = FolderBookmarks(defaults: defaults)
         self.now = now

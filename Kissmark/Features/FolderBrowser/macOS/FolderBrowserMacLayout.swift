@@ -243,8 +243,32 @@ struct FolderBrowserWindowConfigurator: NSViewRepresentable {
         let size = uiTestContentSize() ?? KissmarkWindowChrome.launchContentSize(visibleFrame: visibleFrame)
         DispatchQueue.main.async {
             window.setContentSize(size)
+            keepUITestWindowOnScreen(window)
         }
     }
+
+    #if DEBUG
+    /// UI tests click by screen position, so a control past the screen edge is "not
+    /// hittable": a 1100pt test window on a 1024pt CI display lost its trailing toolbar
+    /// buttons. Under the UI-test gate only, shrink and move the launch window so all
+    /// of it sits inside the screen's visible frame. Users' windows are never touched.
+    @MainActor
+    private static func keepUITestWindowOnScreen(_ window: NSWindow) {
+        guard AppLaunchRoute.isUITestGate(),
+              let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        var frame = window.frame
+        frame.size.width = min(frame.width, visible.width)
+        frame.size.height = min(frame.height, visible.height)
+        frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        if frame != window.frame {
+            window.setFrame(frame, display: true)
+        }
+    }
+    #else
+    @MainActor
+    private static func keepUITestWindowOnScreen(_ window: NSWindow) {}
+    #endif
 
     #if DEBUG
     private static func uiTestContentSize() -> NSSize? {

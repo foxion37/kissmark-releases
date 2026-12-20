@@ -22,12 +22,23 @@ final class KissmarkUITestsLaunchTests: XCTestCase {
     func testLaunch() throws {
         let app = XCUIApplication()
         app.launchEnvironment["KISSMARK_UI_TEST"] = "1"
-        app.launchArguments = ["-KISSMARK_UI_TEST", "1", "-ui-test-state", "none"]
+        app.launchArguments = [
+            "-KISSMARK_UI_TEST", "1",
+            "-ui-test-state", "none",
+            // No window restoration, like every other launch helper. Without it the app
+            // came up as the last launch had left it; after a test that closes the main
+            // window that is no window at all, and this test found no button.
+            "-ApplePersistenceIgnoreState", "YES",
+        ]
         app.launch()
 
         _ = app.wait(for: .runningForeground, timeout: 10)
         app.activate()
-        XCTAssertTrue(app.buttons["choose-folder-button"].waitForExistence(timeout: 5))
+        let chooseFolder = app.descendants(matching: .any).matching(identifier: "choose-folder-button").firstMatch
+        XCTAssertTrue(
+            chooseFolder.waitForExistence(timeout: 8),
+            "Expected the empty state's open button. Windows:\n\(app.windows.debugDescription)"
+        )
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Launch Screen"

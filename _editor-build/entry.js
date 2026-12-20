@@ -14,7 +14,9 @@ import { applyBlockOps, runCalloutMenuItem } from "./block-ops.mjs";
 import { createBlockMenu } from "./block-menu.mjs";
 import { blockquoteCalloutType, unescapeCalloutMarkers } from "./callout.mjs";
 import { renderDocInfo } from "./docinfo.mjs";
-import { matchQuote, renderReview } from "./review.mjs";
+import { matchPointQuote, renderReview, reviewShowsMark } from "./review.mjs";
+import { createSeenAutoAck, renderSeenNotice, seenNoticeCount } from "./seen-notice.mjs";
+import { createCommenter, selectionQuote } from "./user-comment.mjs";
 import { frontmatterRows, joinFrontmatter, splitFrontmatter } from "./frontmatter.mjs";
 import { bulletIcon, checkBoxCheckedIcon, checkBoxUncheckedIcon } from "./icons.mjs";
 import { playEntrance, prefersReducedMotion, suspendTransitionsWhileResizing, withViewTransition } from "./motion.mjs";
@@ -23,7 +25,7 @@ import { BANNED_TYPOGRAPHY, isStrongHeading, lintTypographyText } from "./typogr
 import { createSourceView } from "./source-view.mjs";
 import { applyCodeFind, findCodeExtension, findMatches, findProsePlugin, proseFindTransaction, stepIndex, textblockSegments } from "./find.mjs";
 import { currentKindKey, turnIntoOps } from "./turn-into.mjs";
-import { applyCodeChanges, changeCodeExtension, changesProsePlugin, docChanges, proseChangesTransaction, textChanges } from "./changes.mjs";
+import { applyCodeChanges, changeCodeExtension, changesProsePlugin, countChanges, docChanges, proseChangesTransaction, textChanges } from "./changes.mjs";
 import { mergePreservingOriginal, matchLineEndings, spliceSourceEdit } from "./preserve.mjs";
 import { uiLanguage, uiText } from "./ui-text.mjs";
 
@@ -120,6 +122,8 @@ function createAPI() {
   /** @type {(markdown: string) => void | null} */
   let onChange = null;
   let applying = false;
+  /** True while `mount` swaps the document: the view on screen is not `rawText` yet. */
+  let mounting = false;
   /**
    * "The user changed the document" flag. Only an edited Document gets a final
    * change on Lock — Crepe's serialization can differ from the file bytes
@@ -204,6 +208,7 @@ function createAPI() {
       onCheck: (id) => post({ type: "reviewCheck", id }),
       onUncheck: (id) => post({ type: "reviewUncheck", id }),
       onComment: (id, comment) => post({ type: "reviewComment", id, comment }),
+      onRemove: (id) => post({ type: "reviewRemove", id }),
       onComplete: () => post({ type: "reviewComplete" }),
       onToggle: (expanded) => {
         if (review) review.expanded = expanded;
@@ -221,30 +226,34 @@ function createAPI() {
   }
 
   /**
-   * Highlight ranges of every unchecked point: the first textblock whose text
-   * holds the quote. Inline code and non-text inlines become placeholder
+   * Highlight ranges of every unchecked point, and of the reader's own
+   * comments checked or not: the first textblock whose text holds the quote. Inline code and non-text inlines become placeholder
    * characters of the same width, so no match runs through them and positions
-   * stay exact; code blocks are skipped.
+   * stay exact; code blocks are skipped. The reader's own quote is rendered
+   * text, so it is matched against `plain`: inline code kept, and a non-text
+   * inline as spaces of the same width (what the selection gave for it).
    */
   function reviewMarks(doc) {
     const marks = [];
-    const points = (review?.points ?? []).filter((p) => !p.checked && p.quote);
+    const points = (review?.points ?? []).filter(reviewShowsMark);
     if (points.length === 0) return marks;
     const blocks = [];
     doc.descendants((node, pos) => {
       if (node.type.name === "code_block" || node.type.spec.code) return false;
       if (!node.isTextblock) return true;
       let text = "";
+      let plain = "";
       node.forEach((child) => {
         const code = child.marks.some((m) => m.type.name === "inlineCode" || m.type.spec.code);
         text += child.isText && !code ? child.text : "\uFFFC".repeat(child.nodeSize);
+        plain += child.isText ? child.text : " ".repeat(child.nodeSize);
       });
-      blocks.push({ start: pos + 1, text });
+      blocks.push({ start: pos + 1, text, plain });
       return false;
     });
     for (const p of points) {
       for (const block of blocks) {
-        const hit = matchQuote(block.text, p.quote);
+        const hit = matchPointQuote(block, p);
         if (!hit) continue;
         const kind = typeof p.kind === "string" ? p.kind : "agent";
         marks.push(
@@ -309,11 +318,15 @@ function createAPI() {
       root.setAttribute("aria-readonly", mode === "read" ? "true" : "false");
     }
     if (mode === "read") menu.close();
+    else commenter.close();
   }
 
   function applyViewClass() {
     // The block menu belongs to the rendered view only.
-    if (view === "source") menu.close();
+    if (view === "source") {
+      menu.close();
+      commenter.close();
+    }
     document.documentElement.dataset.kmView = view;
     document.body?.classList.toggle("km-view-source", view === "source");
     const el = document.getElementById("source");
@@ -420,6 +433,7 @@ function createAPI() {
   async function mount(markdown, fromApp = true) {
     const root = document.getElementById("editor");
     if (!root) throw new Error("missing #editor");
+    mounting = true;
     rawText = markdown ?? "";
     if (fromApp) endings = rawText;
     const parts = splitFrontmatter(markdown ?? "");
@@ -439,6 +453,7 @@ function createAPI() {
       userEdited = false;
       postedDoc = null;
       baselineDoc = null;
+      mounting = false;
       enterSource();
       return;
     }
@@ -490,6 +505,10 @@ function createAPI() {
           copyText: uiText("복사"),
           noResultText: uiText("결과 없음"),
           onCopy: markCopied,
+          // Diagrams (```mermaid) and math (```math, ```latex, ```tex): renderPreview and its
+          // labels come from reader-blocks.js, a plain script editor.html loads before this
+          // bundle. A global keeps the renderers out of the build; undefined spreads nothing.
+          ...window.KissmarkCodePreview,
         },
         [CrepeFeature.BlockEdit]: {
           // Slash menu labels come from the app catalogue; H6 is not offered (spec item 7).
@@ -677,6 +696,7 @@ function createAPI() {
     postedDoc = null;
     // A new Crepe has a new schema: the baseline is parsed again for it.
     baselineDoc = null;
+    mounting = false;
     refreshChanges();
     // Swift may have asked for source view before the editor was ready.
     if (view === "source") enterSource();
@@ -970,8 +990,10 @@ function createAPI() {
    * 변경 표시 from Swift: on/off plus the file text as it was when the
    * Document was opened. Callable before ready and in any mode or view;
    * decorations only, so the text, selection and undo history never change.
+   * `notice` says the baseline is what the reader last saw: the 지난번 본 뒤
+   * 바뀐 곳 card then counts the changes and offers 본 것으로 표시.
    */
-  let changeView = { enabled: false, baseline: "" };
+  let changeView = { enabled: false, baseline: "", notice: false };
   let changeTimer = 0;
   /** The baseline body parsed by the mounted Crepe's parser (its schema). */
   let baselineDoc = null;
@@ -980,8 +1002,34 @@ function createAPI() {
     const enabled = Boolean(next?.enabled);
     const baseline = typeof next?.baseline === "string" ? next.baseline : "";
     if (baseline !== changeView.baseline) baselineDoc = null;
-    changeView = { enabled, baseline };
+    changeView = { enabled, baseline, notice: next?.notice === true };
+    seenAutoAck.update(changeView);
     refreshChanges();
+  }
+
+  /** A notice whose diff shows nothing (frontmatter or markers only) is acknowledged for the reader, once. */
+  const seenAutoAck = createSeenAutoAck(() => post({ type: "changesSeen" }));
+
+  /**
+   * The notice card follows the diff the highlight was just drawn from.
+   * `ran`: that diff was computed (not skipped for a missing view or an error).
+   */
+  function renderSeenCard(changes, ran = false) {
+    let container = document.getElementById("seen");
+    if (!container) {
+      // An editor.html without the slot: the card still sits above 검토.
+      const review = document.getElementById("review");
+      if (!review) return;
+      container = document.createElement("div");
+      container.id = "seen";
+      container.hidden = true;
+      review.before(container);
+    }
+    const count = countChanges(changes);
+    renderSeenNotice(container, seenNoticeCount(changeView, count), {
+      onSeen: () => post({ type: "changesSeen" }),
+    });
+    if (ran) seenAutoAck.ran(changeView, count, mounting || mode !== "read" ? null : rawText);
   }
 
   /** Debounced re-run after an edit. */
@@ -995,20 +1043,28 @@ function createAPI() {
     clearTimeout(changeTimer);
     changeTimer = 0;
     const on = changeView.enabled;
-    source?.setChanges(on && view === "source" ? textChanges(changeView.baseline.replace(/\r\n?/g, "\n"), source.getText()) : null);
+    const sourceResult =
+      on && view === "source" && source ? textChanges(changeView.baseline.replace(/\r\n?/g, "\n"), source.getText()) : null;
+    source?.setChanges(sourceResult);
     const pv = proseView();
-    if (!pv) return;
+    if (!pv) {
+      renderSeenCard(sourceResult, sourceResult !== null);
+      return;
+    }
     let result = null;
+    let ran = sourceResult !== null;
     if (on && view === "render") {
       try {
         baselineDoc ??= crepe.editor.action((ctx) => ctx.get(parserCtx)(splitFrontmatter(changeView.baseline).body.replace(/\r\n?/g, "\n")));
         result = docChanges(baselineDoc, pv.state.doc);
+        ran = true;
       } catch (error) {
         console.error(error);
       }
     }
     pv.dispatch(proseChangesTransaction(pv.state, result));
     applyCodeChanges(pv, result);
+    renderSeenCard(view === "source" ? sourceResult : result, ran);
   }
 
   /**
@@ -1028,6 +1084,7 @@ function createAPI() {
     const blocks = document.querySelector(".milkdown .ProseMirror")?.children ?? [];
     const targets = [
       document.querySelector("#docinfo:not([hidden]) .km-di-card"),
+      document.querySelector("#seen:not([hidden]) .km-di-card"),
       document.querySelector("#review:not([hidden]) .km-di-card"),
       document.querySelector("#frontmatter:not([hidden]) .km-fm-box"),
       ...Array.from(blocks).slice(0, ENTRANCE_LIMIT),
@@ -1066,6 +1123,63 @@ function createAPI() {
   }
 
   const menu = createBlockMenu({ onSelect: (key) => turnIntoTarget(key), onClose: () => focus() });
+
+  // 내 코멘트: in Read Mode's rendered view a text selection offers the 코멘트
+  // button. The DOM selection is read (a read-only ProseMirror does not track
+  // it); nothing in the document or its selection is changed.
+  const commenter = createCommenter({
+    onSubmit: (point) => {
+      window.getSelection()?.removeAllRanges();
+      post({ type: "reviewAddUser", ...point });
+    },
+  });
+  let selecting = false;
+  let offerFrame = 0;
+  function offerComment() {
+    offerFrame = 0;
+    if (commenter.isOpen()) return;
+    const pv = mode === "read" && view === "render" && !selecting ? proseView() : null;
+    const selection = pv ? window.getSelection() : null;
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return commenter.offer(null);
+    const range = selection.getRangeAt(0);
+    if (!pv.dom.contains(range.startContainer) || !pv.dom.contains(range.endContainer)) return commenter.offer(null);
+    let found = null;
+    try {
+      found = selectionQuote(
+        pv.state.doc,
+        pv.posAtDOM(range.startContainer, range.startOffset),
+        pv.posAtDOM(range.endContainer, range.endOffset)
+      );
+    } catch {
+      // A selection ProseMirror cannot place (inside a node view) offers nothing.
+    }
+    const rect = range.getBoundingClientRect();
+    commenter.offer(found && (rect.width > 0 || rect.height > 0) ? { ...found, rect } : null);
+  }
+  function scheduleOfferComment() {
+    if (!offerFrame) offerFrame = requestAnimationFrame(offerComment);
+  }
+  document.addEventListener("selectionchange", scheduleOfferComment);
+  window.addEventListener("scroll", scheduleOfferComment, true);
+  window.addEventListener("resize", scheduleOfferComment);
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (commenter.contains(event.target)) return;
+      selecting = true;
+      commenter.offer(null);
+    },
+    true
+  );
+  window.addEventListener(
+    "pointerup",
+    () => {
+      selecting = false;
+      scheduleOfferComment();
+    },
+    true
+  );
+  window.addEventListener("pointercancel", () => { selecting = false; }, true);
 
   // A press without movement on the block handle's drag item opens the block
   // menu. The handle is Crepe's, so the press is observed, never owned.

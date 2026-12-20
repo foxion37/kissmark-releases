@@ -113,7 +113,9 @@ struct DocumentSearchSheet: View {
                         Text("일부 항목을 읽지 못했습니다.")
                         Text("\(model.results.count)개 결과")
                     }
-                    Text(message)
+                    if !message.isEmpty {
+                        Text(message)
+                    }
                 }
             }
         }

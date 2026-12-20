@@ -9,7 +9,8 @@ import { SettingsStore } from "./sidebar.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const catalog = JSON.parse(read("../../Kissmark/Localizable.xcstrings"));
-const maps = Object.fromEntries(["ko", "en"].map((language) => [language, JSON.parse(read(`strings/${language}.json`))]));
+const languages = ["ko", "en", "ja", "zh-Hans"];
+const maps = Object.fromEntries(languages.map((language) => [language, JSON.parse(read(`strings/${language}.json`))]));
 const uiFiles = readdirSync(new URL("./", import.meta.url));
 const swift = read("../../Kissmark/Features/Document/DocumentUILocalization.swift");
 const sourceKeys = [...swift.match(/static let keys = \[([\s\S]*?)\]/)[1].matchAll(/"([^"]+)"/g)].map(([, key]) => key);
@@ -43,7 +44,7 @@ function visitLiterals(source, visit) {
 }
 
 function assertBilingual(key, source) {
-  for (const language of ["ko", "en"]) {
+  for (const language of languages) {
     assert.ok(Object.hasOwn(maps[language], key), `${source}: ${language} is missing ${JSON.stringify(key)}`);
   }
 }
@@ -102,9 +103,11 @@ function specifiers(text) {
     .sort();
 }
 
-test("English keeps the Korean format argument types and positions", () => {
-  for (const [key, english] of Object.entries(maps.en)) {
-    assert.deepEqual(specifiers(english), specifiers(maps.ko[key]), key);
+test("every language keeps the Korean format argument types and positions", () => {
+  for (const language of languages.filter((language) => language !== "ko")) {
+    for (const [key, text] of Object.entries(maps[language])) {
+      assert.deepEqual(specifiers(text), specifiers(maps.ko[key]), `${language}: ${key}`);
+    }
   }
 });
 
@@ -115,12 +118,16 @@ test("string formatting supports sequential and positional arguments", () => {
   assert.equal(formatText("%lld remaining"), "%lld remaining");
 });
 
-test("system follows English UI locales and otherwise uses Korean", () => {
+test("system follows English, Japanese and Simplified Chinese UI locales and otherwise uses Korean", () => {
   for (const locale of ["en", "en-US", "en-GB", "EN-US"]) assert.equal(resolveLanguage(undefined, locale), "en");
-  for (const locale of ["ko-KR", "ja-JP", "fr-FR", "", undefined]) assert.equal(resolveLanguage("system", locale), "ko");
+  for (const locale of ["ja", "ja-JP", "JA-jp"]) assert.equal(resolveLanguage(undefined, locale), "ja");
+  for (const locale of ["zh", "zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh_CN"]) assert.equal(resolveLanguage(undefined, locale), "zh-Hans");
+  for (const locale of ["ko-KR", "zh-TW", "zh-HK", "zh-Hant-TW", "fr-FR", "", undefined]) assert.equal(resolveLanguage("system", locale), "ko");
   assert.equal(resolveLanguage("en", "ko-KR"), "en");
   assert.equal(resolveLanguage("ko", "en-US"), "ko");
-  assert.equal(resolveLanguage("ja", "en-US"), "en");
+  assert.equal(resolveLanguage("ja", "en-US"), "ja");
+  assert.equal(resolveLanguage("zh-Hans", "en-US"), "zh-Hans");
+  assert.equal(resolveLanguage("fr", "en-US"), "en");
 });
 
 test("launch language sets document lang and stays fixed after a preference change", (context) => {
@@ -149,7 +156,10 @@ test("settings round-trip an override and omit the system choice", async () => {
   await store.update((settings) => ({ ...settings, recentCount: 9 }));
   assert.equal((await store.init()).language, "en");
   assert.equal(languageOverride("ko"), "ko");
-  assert.equal(languageOverride("ja"), undefined);
+  assert.equal(languageOverride("ja"), "ja");
+  assert.equal(languageOverride("zh-Hans"), "zh-Hans");
+  assert.equal(languageOverride("zh-Hant"), undefined);
+  assert.equal(languageOverride("fr"), undefined);
   await store.update((settings) => ({ ...settings, language: languageOverride("system") }));
   assert.equal(Object.hasOwn(await store.init(), "language"), false);
 });
@@ -157,7 +167,7 @@ test("settings round-trip an override and omit the system choice", async () => {
 test("the editor shim provides the Mac's entire message set at document start", () => {
   for (const key of sourceKeys) assertBilingual(key, "DocumentUILocalization");
   const shim = read("bridge-shim.js");
-  for (const language of ["ko", "en"]) {
+  for (const language of languages) {
     const window = {};
     const document = { documentElement: {} };
     const parent = { __kissmarkLocalization: { language, t: (key) => maps[language][key] } };
@@ -168,4 +178,11 @@ test("the editor shim provides the Mac's entire message set at document start", 
     assert.deepEqual(Object.keys(ui.messages).sort(), [...sourceKeys].sort());
     for (const key of sourceKeys) assert.equal(ui.messages[key], maps[language][key]);
   }
+});
+
+test("Korean values never mix in the English word Folder", () => {
+  const mixed = Object.entries(catalog.strings)
+    .map(([key, entry]) => [key, entry.localizations?.ko?.stringUnit?.value ?? key])
+    .filter(([, value]) => /[가-힣]/.test(value) && /\bFolders?\b/.test(value));
+  assert.deepEqual(mixed, []);
 });

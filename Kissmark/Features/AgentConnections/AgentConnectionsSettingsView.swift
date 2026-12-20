@@ -133,11 +133,13 @@ struct AgentConnectionsSettingsView: View {
         }
         .confirmationDialog("연결 목록에서 제거할까요?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { key in
             Button("목록에서 제거", role: .destructive) { model.remove(key) }
+                .accessibilityIdentifier("settings-connection-remove-confirm")
         } message: { _ in
             Text("이 Mac의 목록에서만 숨깁니다. 에이전트의 MCP 설정을 삭제하거나 실행 중인 세션을 종료하지 않습니다.")
         }
         .confirmationDialog("Codex MCP 설정을 다시 불러올까요?", isPresented: $reloadingCodex) {
             Button("다시 불러오기") { Task { await model.reloadCodex() } }
+                .accessibilityIdentifier("settings-connections-codex-reload-confirm")
         } message: {
             Text("검색한 로컬 Codex 서버의 모든 로드된 스레드에 적용됩니다. 특정 대화 하나만 바꾸는 작업이 아닙니다. 새 대화를 시작하거나 프롬프트를 보내지는 않습니다.")
         }
@@ -190,9 +192,11 @@ struct AgentConnectionsSettingsView: View {
         if key.client == .codex, model.serviceAvailable,
            model.snapshot?.providers.contains(where: { $0.client == .codex && $0.status == .available }) == true {
             Button("Codex MCP 다시 불러오기…") { reloadingCodex = true }
+                .accessibilityIdentifier("settings-connection-codex-reload-\(key.id)")
         }
         HStack(spacing: KissmarkMetrics.settingsRowGap) {
             Button("CLI 설치 안내…") { installingClient = key.client; installingProfile = key.profile ?? ""; installing = true }
+                .accessibilityIdentifier("settings-connection-cli-guide-\(key.id)")
             Spacer()
             Button("목록에서 제거…") { removing = key }
                 .accessibilityIdentifier("settings-connection-remove-\(key.id)")
@@ -207,6 +211,7 @@ struct AgentConnectionsSettingsView: View {
                     Button(model.scanning ? String.kissmarkLocalized("검색 취소") : String.kissmarkLocalized("다시 검색")) {
                         if model.scanning { model.cancelSearch() } else { model.startSearch() }
                     }
+                    .accessibilityIdentifier("settings-connections-search-toggle")
                     if model.scanning { ProgressView().controlSize(.small) }
                 }
                 if let message = model.message {
@@ -250,6 +255,7 @@ struct AgentConnectionsSettingsView: View {
                 Text("연결 검색").font(KissmarkType.font(.headline))
                 Spacer()
                 Button("닫기") { searching = false }.keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("settings-connections-search-close")
             }
             .padding(KissmarkMetrics.settingsSheetInset)
         }
@@ -315,33 +321,44 @@ private struct ConnectionInstallSheet: View {
                     Text("검색 기능 준비").tag(true)
                     Text("에이전트 MCP 등록").tag(false)
                 }
+                .accessibilityIdentifier("settings-connections-install-task")
                 if needsSetup {
                     Text("현재 사용자용 연결 검색 기능과 CLI 경로를 준비합니다. 검색 기능은 로그인 시 실행되며 에이전트 MCP 설정은 바꾸지 않습니다. 터미널에서 내용을 확인하고 yes로 승인합니다.")
                 } else {
                     Picker("에이전트", selection: $client) { ForEach(ConnectionClient.allCases, id: \.self) { Text($0.title).tag($0) } }
+                        .accessibilityIdentifier("settings-connections-install-client")
                     Picker("등록 범위", selection: $scope) {
                         Text("사용자 공통 (global)").tag("user")
                         if client != .claudeDesktop { Text("특정 프로젝트").tag("project") }
                     }
+                    .accessibilityIdentifier("settings-connections-install-scope")
                     if scope == "project" {
                         LabeledContent("프로젝트", value: project?.lastPathComponent ?? String.kissmarkLocalized("선택 필요"))
                         Button("프로젝트 선택…") {
                             let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
                             if panel.runModal() == .OK { project = panel.url }
                         }
+                        .accessibilityIdentifier("settings-connections-install-project-choose")
                     }
-                    if client == .omp, scope == "user" { TextField("OMP 프로필 (선택)", text: $profile) }
+                    if client == .omp, scope == "user" {
+                        TextField("OMP 프로필 (선택)", text: $profile)
+                            .accessibilityIdentifier("settings-connections-install-profile")
+                    }
                     Text("선택한 에이전트의 kissmark 항목만 등록합니다. global은 모든 에이전트에 일괄 설치한다는 뜻이 아닙니다. GUI 도구는 공식 설치창에서 추가 승인이 필요합니다.")
                 }
             }
             Section("터미널에서 직접 실행") {
                 if let command {
                     Text(command).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                        .accessibilityIdentifier("settings-connections-install-command")
                     Button(copied ? String.kissmarkLocalized("복사됨") : String.kissmarkLocalized("명령 복사")) {
                         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string); copied = true
                     }
                     .accessibilityIdentifier("settings-connections-copy-install")
-                } else { Text("지원되는 범위와 프로젝트를 선택하세요.").foregroundStyle(.secondary) }
+                } else {
+                    Text("지원되는 범위와 프로젝트를 선택하세요.").foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings-connections-install-unavailable")
+                }
                 Text("이 화면은 설치 명령을 실행하거나 터미널을 자동으로 열지 않습니다.").font(KissmarkType.caption).foregroundStyle(.secondary)
             }
         }
@@ -352,6 +369,7 @@ private struct ConnectionInstallSheet: View {
                 Text("CLI 설치").font(KissmarkType.font(.headline))
                 Spacer()
                 Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("settings-connections-install-close")
             }
             .padding(KissmarkMetrics.settingsSheetInset)
         }

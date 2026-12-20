@@ -57,6 +57,13 @@ final class DocumentSession: Identifiable, Hashable {
     /// text at open until then; a draft's is empty). Autosave and 저장 keep it, so
     /// after 저장 Read Mode still shows what that round changed.
     private(set) var changeBaseline: String
+    /// 지난번 본 뒤 바뀐 곳: the text differs from what the reader last acknowledged (an open
+    /// against the stored seen text, or an outside write while reading). The surface shows its
+    /// card while this and `showsChanges` are both on; 본 것으로 표시 clears it.
+    private(set) var changesNotice = false
+    /// Fired after a write of this Document reached the disk, with the saved text. The owner
+    /// records it as the text the reader last saw.
+    @ObservationIgnored var onSaved: ((URL, String) -> Void)?
     /// Fired after a Read-Mode text change that reached the disk (the surface's `final` Lock change
     /// lands after the lock flush). Owners use it to mirror; the session knows nothing about mirroring.
     @ObservationIgnored var onLockedWrite: (() -> Void)?
@@ -111,6 +118,38 @@ final class DocumentSession: Identifiable, Hashable {
         saveError = nil
     }
 
+    /// The file changed on disk (an agent rewrote it) while this Document was in Read Mode with
+    /// nothing unsaved: take the disk's text and version without writing anything back. The old
+    /// text becomes the 변경 표시 baseline (unless a notice is still pending, which keeps its own),
+    /// and 변경 표시 turns on with the notice, so the reader sees what that outside write changed.
+    /// A source-only Document (above `sourceOnlyByteLimit`) only moves its baseline.
+    /// Returns `false` (and changes nothing) in Edit Mode or with unsaved text.
+    @discardableResult
+    func replaceFromDisk(_ snapshot: DocumentFileSnapshot) -> Bool {
+        guard mode == .read, !isDirty, snapshot.url == sourceURL else { return false }
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        if snapshot.text != text {
+            suppressAutosave = true
+            if isSourceOnly {
+                // A source-only Document is never tracked against what the reader last saw: the
+                // baseline moves, and 변경 표시 stays as the reader left it (no notice, no forced diff).
+                changeBaseline = text
+            } else {
+                // A notice still pending keeps comparing against what the reader last saw.
+                if !changesNotice { changeBaseline = text }
+                showsChanges = true
+                changesNotice = true
+            }
+            originalText = snapshot.text
+            text = snapshot.text
+            suppressAutosave = false
+        }
+        version = snapshot.version
+        saveError = nil
+        return true
+    }
+
     /// 수정 / 저장 the Document surface. Leaving Edit Mode flushes pending edits first.
     func setMode(_ newMode: DocumentMode, using store: DocumentFileStore? = nil) {
         if mode == .edit, newMode == .read {
@@ -118,8 +157,40 @@ final class DocumentSession: Identifiable, Hashable {
         }
         if mode == .read, newMode == .edit {
             changeBaseline = text
+            changesNotice = false
         }
         mode = newMode
+    }
+
+    /// The Document opened with a stored seen text that differs from it: compare against that
+    /// text and raise the notice.
+    func showChanges(since seen: String) {
+        changeBaseline = seen
+        showsChanges = true
+        changesNotice = true
+    }
+
+    /// 본 것으로 표시: the text on screen is the new baseline and nothing is highlighted.
+    func markChangesSeen() {
+        changeBaseline = text
+        showsChanges = false
+        changesNotice = false
+    }
+
+    /// 검토 완료 acknowledges the text too; 변경 표시 stays as it is.
+    func clearChangesNotice() {
+        changesNotice = false
+    }
+
+    /// How seen texts are compared: without a BOM, with LF line ends, and without trailing
+    /// whitespace at the end of the file. Windows normalizes the same way.
+    nonisolated static func normalizedForSeen(_ text: String) -> String {
+        var normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        if normalized.unicodeScalars.first == "\u{FEFF}" { normalized.unicodeScalars.removeFirst() }
+        while let last = normalized.unicodeScalars.last, last.properties.isWhitespace {
+            normalized.unicodeScalars.removeLast()
+        }
+        return normalized
     }
 
     func scheduleAutosave(delayNanoseconds: UInt64 = 400_000_000, using store: DocumentFileStore? = nil) {
@@ -146,6 +217,7 @@ final class DocumentSession: Identifiable, Hashable {
             version = try store.save(text, to: sourceURL, expecting: version)
             originalText = text
             saveError = nil
+            onSaved?(sourceURL, text)
         } catch let error as DocumentFileStoreError {
             saveError = error
         } catch {
@@ -181,7 +253,7 @@ final class DocumentSession: Identifiable, Hashable {
             renameError = error
             return false
         } catch {
-            renameError = .invalidName
+            renameError = .writeFailed
             return false
         }
     }

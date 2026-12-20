@@ -13,14 +13,18 @@ import { DocumentZoom } from "./zoom.js";
 import { buildActionBar, chooseLayout, icon, isSourceOnly, readTokens, SidebarPresentation } from "./actionbar.js";
 import { buildFindBar, FindModel } from "./findbar.js";
 import { buildDialog } from "./dialog.js";
+import { createExporter } from "./export.js";
 import { buildSearchSheet, SearchModel } from "./search.js";
 import { createLeave } from "./leave.js";
 import { mountSettings } from "./settings-window.js";
 import { createMirrorQueue, failureNotice } from "./mirror.js";
+import { createNoticeTimer, NOTICE_HIDE_MS, renameErrorText } from "./notices.js";
 import { applyChrome, documentStyle, effectiveScheme, resolveSystemPalette, setEditorStyle, watchSystemAppearance } from "./style.js";
 import { createUpdateChecker, newVersionText, openReleaseFailedText, openReleasePage } from "./update.js";
 import { initI18n, t } from "./i18n.js";
 import { Review } from "./review.js";
+import { ChangeView } from "./seen.js";
+import { startDiskWatch } from "./disk-watch.js";
 
 // Both Tauri windows use the same bundled entry. Only the main window starts the document shell.
 if (new URLSearchParams(location.search).has("settings")) {
@@ -41,7 +45,7 @@ let shownDoc = 0;               // bumped when a different Document (or Draft) r
 let shellMode = "read";         // what the editor was last told; the session's mode lags it inside commit()
 let viewMode = "render";
 let sourceOnly = false;         // the open Document is above the size limit: 코드 보기 only, the toggle is disabled
-let showsChanges = false;       // 변경 표시 of the open Document; a newly opened Document starts off
+const changes = new ChangeView(); // 변경 표시 of the open Document (off at open) and the 지난번 본 뒤 바뀐 곳 notice
 const sidebarPres = new SidebarPresentation(tokens.autoCollapse);
 sidebarPres.update(window.innerWidth);
 let relative = null;            // the open Document's path inside the Folder, from the read / create / rename result
@@ -127,7 +131,11 @@ const bridge = new SurfaceBridge({
     el.hidden = !message;
   },
   onReady: () => { clearTimeout(readyTimer); resendFind(); },
-  onReview: (message) => review.receive(message, reviewText),
+  onReview: (message) => {
+    if (message.type === "reviewComplete") { changes.completed(); refresh(); } // Rust stores the text as seen with it
+    review.receive(message, reviewText);
+  },
+  onChangesSeen: changesSeen,
 });
 const review = new Review({
   ipc: realIpc,
@@ -175,13 +183,22 @@ const mirrorQueue = createMirrorQueue(realIpc.mirrorDocument);
 const ipc = {
   ...realIpc,
   mirrorDocument: mirrorQueue.enqueue, // returns at once; saves never wait for the mirror
-  async writeDocument(...a) { try { return await realIpc.writeDocument(...a); } finally { setTimeout(refresh, 0); } },
+  async writeDocument(...a) {
+    try {
+      const version = await realIpc.writeDocument(...a);
+      // The reader's own save: they have seen this text. Awaited and outside the queue, so a save made while leaving
+      // the Document is recorded before the switch.
+      if (session?.path === a[0]) await review.markSaved(a[0], a[1]);
+      return version;
+    } finally { setTimeout(refresh, 0); }
+  },
   async createDocument(...a) {
     try {
       const f = await realIpc.createDocument(...a);
       relative = f.relative;
       touch(f.path);
       await review.open(f);
+      review.markSeen(f.text);
       return f;
     } finally { setTimeout(() => { reloadTree(session?.path); refresh(); }, 0); }
   },
@@ -198,15 +215,36 @@ function loadSurface() {
   readyTimer = setTimeout(() => bridge.readyTimedOut(), READY_TIMEOUT_MS);
 }
 
-// The baseline lives in the session (the text when 수정 last started); the bridge resends it after every load.
+// The baseline lives in the session (the text when 수정 last started, or what the reader last saw); the bridge resends
+// it after every load.
 function pushChanges() {
-  bridge.updateChanges({ enabled: showsChanges && !!session, baseline: session?.changeBaseline ?? "" });
+  bridge.updateChanges(changes.payload(session));
+}
+
+// A normal open: Rust has answered with the text the reader last acknowledged. If the Document differs from it and is
+// still on screen in Read Mode, 변경 표시 turns on against that text with the notice card; else this text is the one seen.
+function reviewOpened({ path, text, seen }) {
+  if (session?.path !== path) return;
+  const reading = shellMode === "read" && session.mode === "read" && session.text === text;
+  const { baseline, store } = changes.opened({ seen, text, reading, huge: sourceOnly });
+  if (baseline != null) { session.setChangeBaseline(baseline); refresh(); }
+  else if (store != null) review.markSeen(store);
+}
+
+// 본 것으로 표시: the text on screen is the one seen, and the next comparison starts from it.
+function changesSeen() {
+  if (!session) return;
+  const text = reviewText();
+  review.markSeen(text);
+  session.setChangeBaseline(text);
+  changes.acknowledged();
+  refresh();
 }
 
 async function unload() {
   if (session?.path != null) await realIpc.closeDocument();
   review.clear();
-  session = null; shownDoc++; shellMode = "read"; viewMode = "render"; sourceOnly = false; showsChanges = false; relative = null;
+  session = null; shownDoc++; shellMode = "read"; viewMode = "render"; sourceOnly = false; changes.reset(); relative = null;
   clearTimeout(readyTimer);
   bridge.didStartLoading();
   $("doc-error").hidden = true;
@@ -215,14 +253,20 @@ async function unload() {
 }
 
 // ---- notices ----
-function notice(text, ok = false) {
+// A success notice hides by itself unless the pointer or the focus is on it; an error stays until dismissed.
+const noticeTimer = createNoticeTimer({
+  hide: () => { $("notice").hidden = true; },
+  isHeld: () => $("notice").contains(document.activeElement) || $("notice").matches(":hover"),
+});
+function notice(text, ok = false, hideAfter = NOTICE_HIDE_MS) {
   const n = $("notice");
   n.firstElementChild.textContent = text;
   n.setAttribute("role", ok ? "status" : "alert");
   n.classList.toggle("ok", ok);
   n.hidden = false;
+  noticeTimer.arm(ok ? hideAfter : 0);
 }
-$("notice").lastElementChild.addEventListener("click", () => { $("notice").hidden = true; });
+$("notice").lastElementChild.addEventListener("click", () => { noticeTimer.cancel(); $("notice").hidden = true; });
 
 let archiveMirrorFailures = null;
 function reportMirrorFailures(paths) {
@@ -233,14 +277,16 @@ function reportMirrorFailures(paths) {
   const text = failureNotice(paths);
   if (!text) return;
   const n = $("notice");
-  const existing = n.hidden ? "" : n.firstElementChild.textContent;
+  // Text nodes only: the update notice keeps a button inside the span, and its label is not part of the message.
+  const existing = n.hidden ? "" : [...n.firstElementChild.childNodes].filter((c) => c.nodeType === Node.TEXT_NODE)
+    .map((c) => c.textContent).join("").trim();
   if (!existing.split("\n").includes(text)) notice(existing ? `${existing}\n${text}` : text);
 }
 
 function showUpdateNotice(version) {
   const n = $("notice");
   if (!n.hidden) return; // Leave any active document notice visible.
-  notice(newVersionText(version), true); // news, not an error: the neutral status notice
+  notice(newVersionText(version), true, 10_000); // news, not an error: the neutral status notice
   const action = document.createElement("button");
   action.type = "button";
   action.textContent = t("업데이트");
@@ -253,9 +299,6 @@ function showUpdateNotice(version) {
     }
   });
   n.firstElementChild.append(" ", action);
-  setTimeout(() => {
-    if (action.isConnected && !n.contains(document.activeElement) && !n.matches(":hover")) n.hidden = true;
-  }, 10_000);
 }
 
 async function checkForUpdateAtLaunch() {
@@ -291,6 +334,8 @@ const bar = buildActionBar({
   mode: serial(toggleMode),
   pin: serial(pinDocument),
   archive: serial(archiveDocument),
+  // 내보내기 reads the open text (unsaved edits included) and changes nothing on disk.
+  export: () => { if (session) exporter.open({ markdown: session.text ?? "", title: session.title ?? "" }); },
   copyPath: afterQueue(copyPath), // behind a pending rename: the path is the renamed one
   reveal: afterQueue(revealInExplorer),
   settings: serial(openSettings),
@@ -300,7 +345,7 @@ $("app").prepend(bar.el);
 
 function barState() {
   return {
-    hasFolder: !!folder, folderName: folder?.name ?? null, hasDocument: !!session, hasFile: session?.path != null, showsChanges,
+    hasFolder: !!folder, folderName: folder?.name ?? null, hasDocument: !!session, hasFile: session?.path != null, showsChanges: changes.shows,
     canPin: session?.path != null && known.get(normalizePath(session.path)) !== false,
     pinned: session?.path != null && store.value.pinned.some((r) => normalizePath(r.path) === normalizePath(session.path)),
     title: session?.title ?? "", doc: shownDoc, mode: shellMode, viewMode, sourceOnly, sidebarShown: sidebarPres.isVisible,
@@ -441,6 +486,9 @@ const sheet = buildSearchSheet({
 document.body.append(sheet.el);
 
 // ---- dialogs: one at a time, because every action that can raise one runs through `serial` ----
+// 내보내기 goes in first, so a confirm dialog raised while it is up (closing the window) paints above it.
+const exporter = createExporter({ host: $("app"), notice });
+document.body.append(exporter.el);
 const dlg = buildDialog($("app"));
 document.body.append(dlg.el);
 
@@ -453,7 +501,7 @@ function toggleSearch() {
   if (searchShown) searchField.focus();
 }
 function openSheet(query = searchQuery) {
-  if (!folder) return;
+  if (!folder) { notice(t("먼저 Folder를 여세요.")); return; }
   if (sheet.isOpen) { sheet.focus(); return; }
   sheetOpener = document.activeElement;
   searchQuery = query;
@@ -484,6 +532,14 @@ function openFind() {
   sendFind(findModel.present());
   findUI.refresh();
   bar.update(barState());
+}
+// F3 / Ctrl+G and Shift+F3 / Ctrl+Shift+G: the same step as Return / Shift+Return in the bar, from anywhere.
+// Without a query there is nothing to step to: the bar opens (or takes the focus again) instead.
+function stepFind(direction) {
+  if (!session) return;
+  if (!findModel.isPresented || !findModel.query) { openFind(); return; }
+  sendFind(direction < 0 ? findModel.previous() : findModel.next());
+  findUI.refresh();
 }
 function closeFind() {
   if (!findModel.isPresented) return false;
@@ -636,7 +692,11 @@ function mayReloadDocument() {
   return false;
 }
 
-async function openDocument(path, { reload = false, load = realIpc.openDocument } = {}) {
+// `outside`: a reload because the file changed on disk (disk-watch.js). It keeps 코드 보기, turns 변경 표시 on with the
+// 지난번 본 뒤 바뀐 곳 notice, and the text shown before becomes the baseline (a baseline whose notice still waits stays).
+// What the reader last acknowledged is not touched. Every other open asks Rust for it (`reviewOpened`).
+// A source-only file (before or after the write) is not tracked: its reload only moves the baseline, as before.
+async function openDocument(path, { reload = false, outside = false, load = realIpc.openDocument } = {}) {
   if (reload) {
     if (!mayReloadDocument()) return;
   } else if (load === realIpc.openDocument && session?.path != null) {
@@ -667,14 +727,18 @@ async function openDocument(path, { reload = false, load = realIpc.openDocument 
       notice(t("새로고침하는 동안 편집 내용이 바뀌었습니다."));
       return;
     }
-    resetFind();
+    if (outside && file.text === reloadText) { session.version = file.version; return; } // touched, not changed
+    if (!outside) resetFind();
   }
-  session = DocumentSession.open(file, { ipc, editorMode }); shownDoc++;
+  const kept = reload && outside
+    ? { viewMode, baseline: changes.reloadedOutside({ baseline: session.changeBaseline, shown: reloadText, huge: sourceOnly || isSourceOnly(file.text) }) } : null;
+  if (!kept) changes.reset();
+  session = DocumentSession.open(file, { ipc, editorMode, changeBaseline: kept?.baseline }); shownDoc++;
   relative = file.relative;
-  sourceOnly = isSourceOnly(file.text); showsChanges = false;
-  shellMode = "read"; viewMode = sourceOnly ? "source" : "render";
+  sourceOnly = isSourceOnly(file.text);
+  shellMode = "read"; viewMode = sourceOnly ? "source" : (kept?.viewMode ?? "render");
   folder?.tree.select(path); // a pinned Document outside the Folder has no tree row
-  const pendingReview = review.open(session);
+  const pendingReview = review.open(session, kept ? undefined : { onOpened: reviewOpened });
   loadSurface();
   render();
   touch(file.path);
@@ -685,14 +749,28 @@ function reloadDocument() {
   if (session?.path != null) return openDocument(session.path, { reload: true });
 }
 
+// An outside write (an agent rewriting the open file) shows without Ctrl+R in Read Mode with nothing unsaved. While
+// editing the user's text stays: one notice per write, and the next save reports the conflict as before.
+startDiskWatch({
+  current: () => session?.path == null ? null
+    : { path: session.path, version: session.version, editing: shellMode === "edit", dirty: session.isDirty },
+  version: realIpc.documentVersion,
+  reload: serial(() => {
+    if (session?.path != null && shellMode === "read" && !session.isDirty) {
+      return openDocument(session.path, { reload: true, outside: true });
+    }
+  }),
+  notify: () => notice(t("다른 곳에서 이 문서가 바뀌었습니다. 수정 중이어서 화면을 새로고침하지 않았습니다.")),
+});
+
 async function newDocument() {
-  if (!folder) return;
+  if (!folder) { notice(t("먼저 Folder를 여세요.")); return; }
   if (!(await leave())) return;
   if (session?.path != null) await realIpc.closeDocument();
   review.clear();
   resetFind();
   session = DocumentSession.draft({ ipc, editorMode, dir: folder.root }); shownDoc++;
-  sourceOnly = false; showsChanges = false;
+  sourceOnly = false; changes.reset();
   shellMode = "edit"; viewMode = "render";
   await reloadTree(null);
   loadSurface();
@@ -708,7 +786,7 @@ async function openRecovered(r) {
   resetFind();
   const title = r.originalPath ? r.originalPath.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "") : undefined;
   session = DocumentSession.draft({ ipc, editorMode, dir: folder.root, title, id: r.id, text: r.text, originalPath: r.originalPath, recovered: true }); shownDoc++;
-  sourceOnly = false; showsChanges = false;
+  sourceOnly = false; changes.reset();
   shellMode = "edit"; viewMode = "render";
   await reloadTree(null);
   loadSurface();
@@ -730,6 +808,7 @@ async function closeDocument() {
 function startEdit(opts) {
   if (!session || session.mode === "edit") return;
   session.edit(opts);
+  changes.editing();
   shellMode = "edit";
   bridge.update(current());
   surface.focus();
@@ -752,7 +831,7 @@ async function toggleMode() {
 // 변경 표시: the baseline is the session's; only the on/off state is the shell's.
 function toggleChanges() {
   if (!session) return;
-  showsChanges = !showsChanges;
+  changes.toggle();
   refresh();
 }
 
@@ -829,10 +908,11 @@ async function rename(value) {
     relative = file.relative;
     changeSettings((s) => movePath(s, from, file.path));
     await review.open(session);
+    // The new name has no stored text yet: while a notice waits it is the baseline, else what is on screen.
+    review.markSeen(changes.notice ? session.changeBaseline : session.text);
     await reloadTree(file.path);
   } catch (e) {
-    const reason = e?.code === "destinationExists" ? t("같은 이름의 문서가 이미 있습니다.") : t("문서 이름을 다시 확인하세요.");
-    notice(t("이름을 바꾸지 못했습니다. %@", reason));
+    notice(t("이름을 바꾸지 못했습니다. %@", renameErrorText(e?.code)));
   }
   if (wasEditing) startEdit({ resume: true });
   render();
@@ -854,6 +934,8 @@ const KEY_ACTIONS = {
   edit: serial(async () => startEdit()),
   save: serial(doSave),
   find: openFind,
+  findNext: () => stepFind(1),
+  findPrevious: () => stepFind(-1),
   searchFolder: () => openSheet(),
   zoomIn: () => applyZoom("zoomIn"),
   zoomOut: () => applyZoom("zoomOut"),
@@ -867,12 +949,14 @@ const KEY_ACTIONS = {
 function onKey(e) {
   const escape = e.key === "Escape" && !e.isComposing;
   if (dlg.isOpen) { dlg.handleKey(e); return; } // modal: nothing else sees a key while it is up
+  if (exporter.isOpen) { exporter.handleKey(e); return; }
   if (sheet.isOpen) { // modal: only Escape and Ctrl+Shift+F mean anything while it is up
     if (escape) { e.preventDefault(); closeSheet(); }
     else if (routeKey(e, shellMode) === "searchFolder") { e.preventDefault(); sheet.focus(); }
     return;
   }
-  if (escape && e.target.closest?.(".km-row-menu")) return;
+  // A row menu, the › popover and the title field take their own Escape; the find bar waits for the next one.
+  if (escape && e.target.closest?.(".km-row-menu, #pop, .km-title")) return;
   // Escape closes the find bar wherever the focus is, the editor frame included.
   if (escape && findModel.isPresented) { e.preventDefault(); closeFind(); return; }
   const action = routeKey(e, shellMode, sidebarShortcut);
@@ -882,7 +966,7 @@ function onKey(e) {
     e.stopPropagation();
     if (e.isComposing) return;
   }
-  if (!e.repeat) KEY_ACTIONS[action]();
+  if (!e.repeat || action === "findNext" || action === "findPrevious") KEY_ACTIONS[action](); // a held F3 keeps stepping
 }
 window.addEventListener("keydown", onKey, true);
 surface.onKeyDown = onKey;
@@ -904,6 +988,10 @@ if (typeof __KM_DEBUG__ !== "undefined" && __KM_DEBUG__) window.__kmShell = {
   /** Reloads the open Document with the editor booted in Edit Mode (the `change` after `ready` check). */
   bootEdit() { session.edit(); shellMode = "edit"; loadSurface(); render(); },
   store: () => store.value, sections: () => model, find: findModel, search: searchModel, sheet, dialog: dlg, leftovers: () => flow.leftovers,
+  /** For scripts/e2e.mjs: what Settings last sent, the Document zoom, and the sidebar the layout uses. */
+  preferences: () => preferences, zoom: () => zoom.level, sidebar: () => ({ shown: sidebarPres.isVisible, width: sidebarWidth }),
+  /** Resolves when every queued shell action (open, save, rename, close) has settled. */
+  idle: () => queue,
 };
 
 const preferencesEvents = listen?.("preferences-changed", ({ payload }) => {

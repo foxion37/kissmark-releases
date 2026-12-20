@@ -4,9 +4,24 @@ import XCTest
 final class SearchUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    #if os(macOS)
+    nonisolated override class func tearDown() {
+        MainActor.assumeIsolated { UITestKeyboard.restore() }
+        super.tearDown()
+    }
+    #endif
+
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-KISSMARK_UI_TEST", "1", "-ui-test-state", "folder-browser", "-AppleLanguages", "(en)"]
+        app.launchArguments = [
+            "-KISSMARK_UI_TEST", "1", "-ui-test-state", "folder-browser", "-AppleLanguages", "(en)",
+            // No window restoration: a Settings window left open by an earlier test must not come back.
+            "-ApplePersistenceIgnoreState", "YES",
+        ]
+        #if os(macOS)
+        // ⌘F, ⇧⌘F and ⌘A below need a layout with Latin letters (see `UITestKeyboard`).
+        UITestKeyboard.useASCIILayout()
+        #endif
         app.launch()
         app.activate()
         let toggle = element("document-search-toggle", app)
@@ -28,8 +43,7 @@ final class SearchUITests: XCTestCase {
     }
 
     private func wait(_ condition: @escaping () -> Bool) {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+        XCTAssertTrue(uiTestPoll(timeout: 10, condition))
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {
@@ -49,6 +63,10 @@ final class SearchUITests: XCTestCase {
         element("document-search-toggle", app).click()
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
         XCTAssertEqual(sidebar.value as? String, "Nested Layout")
+        // Return reaches the field only while it has keyboard focus. On the CI runner the
+        // re-shown field did not have it (the key went nowhere and no sheet opened), so
+        // click into it first; this test is about the query, not about focus.
+        sidebar.click()
         sidebar.typeKey(.return, modifierFlags: [])
         let query = element("document-search-query", app)
         XCTAssertTrue(query.waitForExistence(timeout: 5))

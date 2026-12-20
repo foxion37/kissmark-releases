@@ -3,6 +3,7 @@ import { t } from "./i18n.js";
 const MAP = {
   "Ctrl+KeyO": "openFolder", "Ctrl+KeyN": "newDocument", "Ctrl+KeyE": "edit",
   "Ctrl+KeyS": "save", "Ctrl+KeyF": "find", "Ctrl+Shift+KeyF": "searchFolder",
+  F3: "findNext", "Ctrl+KeyG": "findNext", "Shift+F3": "findPrevious", "Ctrl+Shift+KeyG": "findPrevious",
   "Ctrl+Shift+KeyD": "toggleChanges", "Ctrl+Comma": "openSettings",
   "Ctrl+KeyR": "reloadDocument", F5: "reloadDocument",
   "Ctrl+Shift+KeyL": "cleanTypography",
@@ -82,6 +83,8 @@ export const SHORTCUTS = [
   { get group() { return doc(); }, action: "edit", get label() { return t("수정"); }, keys: "Ctrl+E" },
   { get group() { return doc(); }, action: "save", get label() { return t("저장"); }, keys: "Ctrl+S" },
   { get group() { return doc(); }, action: "find", get label() { return t("문서 내 검색"); }, keys: "Ctrl+F" },
+  { get group() { return doc(); }, action: "findNext", get label() { return t("다음 찾기"); }, keys: "F3 / Ctrl+G" },
+  { get group() { return doc(); }, action: "findPrevious", get label() { return t("이전 찾기"); }, keys: "Shift+F3 / Ctrl+Shift+G" },
   { get group() { return doc(); }, action: "searchFolder", get label() { return t("문서 검색"); }, keys: "Ctrl+Shift+F" },
   { get group() { return doc(); }, action: "toggleChanges", get label() { return t("변경 표시"); }, keys: "Ctrl+Shift+D" },
   { get group() { return view(); }, action: "actualSize", get label() { return t("실제 크기"); }, keys: "Ctrl+0" },

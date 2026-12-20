@@ -29,6 +29,10 @@ enum ReviewAction: Equatable {
     case uncheck(id: Int64)
     case comment(id: Int64, comment: String)
     case complete
+    /// 내 코멘트: the reader commented on selected text.
+    case addUser(quote: String, comment: String?, heading: String?)
+    /// Deletes a point the reader added; any other point is left alone.
+    case remove(id: Int64)
 }
 
 extension DocumentReview.Point {

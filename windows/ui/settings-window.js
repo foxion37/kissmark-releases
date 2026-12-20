@@ -279,7 +279,7 @@ function archiveFolderSection() {
     }
   };
   void refreshArchiveFolder();
-  return group(t("폴더"), [h("div", { class: "row" }, path, button)], t("보관은 문서를 보관 폴더로 복사하고 원본은 남깁니다."));
+  return group(t("보관 폴더"), [h("div", { class: "row" }, path, button)], t("보관은 문서를 보관 폴더로 복사하고 원본은 남깁니다."));
 }
 
 function generalTab() {
@@ -295,7 +295,7 @@ function generalTab() {
     count.value = value;
   });
   reg(() => { if (document.activeElement !== count) count.value = prefs.recentCount; });
-  const language = select(t("앱 언어"), [["system", t("시스템")], ["ko", t("한국어")], ["en", t("English")]],
+  const language = select(t("앱 언어"), [["system", t("시스템")], ["ko", t("한국어")], ["en", t("English")], ["ja", t("日本語")], ["zh-Hans", t("简体中文")]],
     () => languageOverride(prefs.language) ?? "system",
     (value) => mutate((p) => put(p, "language", languageOverride(value))));
   return [
@@ -637,6 +637,7 @@ export async function mountSettings() {
       applyTheme(DEFAULT_PREFS());
       document.title = t("설정");
       app.replaceChildren(buildShell());
+      tabButtons.forEach((b) => { b.disabled = true; }); // nothing to show: showTab needs the preferences
       panel.replaceChildren(h("p", { class: "note err", role: "alert" }, t("설정을 불러오지 못했습니다.")),
         h("button", { type: "button", onclick: load }, t("다시 불러오기")));
       await call("show_localized_settings", { title: document.title });

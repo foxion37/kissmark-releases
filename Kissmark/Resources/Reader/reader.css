@@ -205,6 +205,15 @@
   --km-h3-ls: 0;
 }
 
+/* Japanese and Simplified Chinese UI: Pretendard has no kana or Han, and a Korean face listed before them would draw
+   those characters with Korean glyph shapes on Windows. Mac's -apple-system already follows the page language. */
+:root:lang(ja) {
+  --km-font-body: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+}
+:root:lang(zh-Hans) {
+  --km-font-body: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+}
+
 /* One measure for every viewport at or above 600px (spec item 1): the column no
    longer narrows as the window grows. 45rem = 720px of text at the 16px root,
    about 42 Hangul characters at the 17px body. */
@@ -361,6 +370,7 @@ body {
 .km-document,
 .milkdown .ProseMirror,
 #docinfo,
+#seen,
 #review,
 #frontmatter,
 .km-source,
@@ -1087,10 +1097,10 @@ img {
   font-family: var(--km-font-body);
 }
 #docinfo[hidden],
+#seen[hidden],
 #review[hidden] { display: none !important; }
-/* The bar carries the top padding; what follows does not double it. */
-:is(#docinfo, #review):not([hidden]) + #frontmatter,
-#docinfo:not([hidden]) + #review[hidden] + #frontmatter { padding-top: 0.75em; }
+/* The first visible card carries the top padding; what follows does not double it. */
+:is(#docinfo, #seen, #review):not([hidden]) ~ #frontmatter { padding-top: 0.75em; }
 
 /* 검토 card (round 3): the same card, directly under 문서 정보. It sits close
    under the info card; with the info card hidden it carries the top padding. */
@@ -1101,7 +1111,58 @@ img {
   padding: 0.75em var(--km-pad-x) 0;
   font-family: var(--km-font-body);
 }
-#docinfo[hidden] + #review:not([hidden]) { padding-top: var(--km-pad-top); }
+#docinfo[hidden] + #review:not([hidden]),
+#docinfo[hidden] + #seen[hidden] + #review:not([hidden]) { padding-top: var(--km-pad-top); }
+
+/* 지난번 본 뒤 바뀐 곳 (seen-notice.mjs): a one-piece card between 문서 정보 and
+   검토, shown while the Change Highlight compares against what the reader last
+   saw. Same surface as the cards around it, no accordion. */
+#seen {
+  box-sizing: border-box;
+  max-width: min(100%, calc(var(--km-line-width) + 2 * var(--km-pad-x)));
+  margin: 0 auto;
+  padding: 0.75em var(--km-pad-x) 0;
+  font-family: var(--km-font-body);
+}
+#docinfo[hidden] + #seen:not([hidden]) { padding-top: var(--km-pad-top); }
+#seen .km-seen-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6em 0.9em;
+  padding: 0.7em 0.9em;
+  line-height: 1.55;
+  background: var(--km-bg-elevated);
+  border: 1px solid var(--km-border);
+  border-radius: var(--km-radius);
+}
+#seen .km-seen-text { flex: 1 1 14em; min-width: 0; }
+#seen .km-seen-title { color: var(--km-text); overflow-wrap: anywhere; }
+#seen .km-seen-note {
+  font-size: 0.9em;
+  color: color-mix(in srgb, var(--km-text) 72%, transparent);
+  overflow-wrap: anywhere;
+}
+#seen .km-seen-mark {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0.3em 0.9em;
+  font: inherit;
+  color: var(--km-text);
+  background: transparent;
+  border: 1px solid var(--km-border);
+  border-radius: calc(var(--km-radius) / 2);
+  cursor: default;
+  transition: background-color var(--km-dur-quick) var(--km-ease-out);
+}
+@media (hover: hover) {
+  #seen .km-seen-mark:hover { background: color-mix(in srgb, var(--km-text) 4%, transparent); }
+}
+#seen .km-seen-mark:active { background: color-mix(in srgb, var(--km-text) 7%, transparent); }
+#seen .km-seen-mark:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  #seen .km-seen-mark { transition: none; }
+}
 
 /* Header row and, below a hairline, the details. They open and close on the
    Document spring: grid rows 0fr ↔ 1fr (Safari has no interpolate-size). */
@@ -1222,6 +1283,8 @@ img {
 #review .km-rv-row[data-kind="warning"], .km-review-warning { --km-rv-c: var(--km-warn); }
 #review .km-rv-row[data-kind="next"], #review .km-rv-row[data-kind="task"],
 .km-review-next, .km-review-task { --km-rv-c: var(--km-muted); }
+/* 내 코멘트: the reader's own, so it keeps its wash when checked. */
+#review .km-rv-row[data-kind="user"], .km-review-user { --km-rv-c: var(--km-success); }
 
 .km-review-mark {
   background: color-mix(in srgb, var(--km-rv-c) 16%, transparent);
@@ -1315,6 +1378,8 @@ html[data-km-scheme="dark"] {
   transition: opacity var(--km-dur) var(--km-ease-out);
 }
 #review .km-rv-row[data-checked] { opacity: 0.55; }
+/* A comment the reader left is content, not a finished item. */
+#review .km-rv-row[data-kind="user"][data-checked] { opacity: 1; }
 #review .km-rv-check {
   box-sizing: border-box;
   display: inline-flex;
@@ -1335,10 +1400,29 @@ html[data-km-scheme="dark"] {
 #review .km-rv-row[data-checked] .km-rv-check { background: var(--km-rv-c); }
 #review .km-rv-row[data-checked] .km-rv-check svg { opacity: 1; }
 #review .km-rv-check:focus-visible,
+#review .km-rv-remove:focus-visible,
 #review .km-rv-quote:focus-visible,
 #review .km-rv-complete:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 2px; }
 #review .km-rv-body { display: flex; flex-direction: column; gap: 0.15em; min-width: 0; }
-#review .km-rv-kind { color: var(--km-muted); }
+#review .km-rv-top { display: flex; align-items: baseline; gap: 0.75em; }
+#review .km-rv-kind { flex: 1 1 auto; min-width: 0; color: var(--km-muted); }
+#review .km-rv-remove {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0 0.3em;
+  font: inherit;
+  font-size: 0.9em;
+  color: var(--km-muted);
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--km-radius) / 2);
+  cursor: default;
+}
+#review .km-rv-remove[hidden] { display: none; }
+@media (hover: hover) {
+  #review .km-rv-remove:hover { color: var(--km-danger); }
+}
+#review .km-rv-remove:active { color: var(--km-danger); }
 #review .km-rv-quote {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1566,6 +1650,69 @@ body.km-view-source #frontmatter { display: none !important; }
   }
 }
 
+/* 내 코멘트 (user-comment.mjs): the 코멘트 button a Read Mode selection offers,
+   and the one-line popover it opens. Same surface as the block menu, placed
+   by script next to the selection. */
+.km-comment-button,
+.km-comment-popover {
+  position: fixed;
+  z-index: 40;
+  box-sizing: border-box;
+  font-family: var(--km-font-body);
+  font-size: 0.9rem;
+  color: var(--km-text);
+  background: var(--km-bg-elevated);
+  border: 1px solid var(--km-border);
+  border-radius: var(--km-radius);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.18);
+}
+.km-comment-button[hidden],
+.km-comment-popover[hidden] { display: none !important; }
+.km-comment-button {
+  margin: 0;
+  padding: 0.3rem 0.7rem;
+  cursor: default;
+}
+.km-comment-popover {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: min(24rem, calc(100vw - 1rem));
+  padding: 0.35rem;
+}
+.km-comment-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+  color: var(--km-text);
+  background: var(--km-bg);
+  border: 0;
+  border-radius: 6px;
+  appearance: none;
+}
+.km-comment-input::placeholder { color: var(--km-muted); }
+.km-comment-input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--km-accent); }
+.km-comment-submit {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0.4rem 0.7rem;
+  font: inherit;
+  color: var(--km-text);
+  background: transparent;
+  border: 1px solid var(--km-border);
+  border-radius: 6px;
+  cursor: default;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  :is(.km-comment-button, .km-comment-submit):hover { background: color-mix(in srgb, var(--km-text) 4%, var(--km-bg-elevated)); }
+}
+:is(.km-comment-button, .km-comment-submit):active { background: color-mix(in srgb, var(--km-text) 7%, var(--km-bg-elevated)); }
+:is(.km-comment-button, .km-comment-submit):focus-visible { outline: 2px solid var(--km-accent); outline-offset: 2px; }
+
 .km-bm-search {
   box-sizing: border-box;
   width: 100%;
@@ -1643,3 +1790,168 @@ body.km-view-source #frontmatter { display: none !important; }
   color: var(--km-accent);
 }
 .km-bm-check svg { display: block; width: 100%; height: 100%; }
+
+/* Diagrams and math in fenced code blocks (reader-blocks.js).
+   ```mermaid draws an SVG (reader-mermaid.js) and ```math / ```latex / ```tex a
+   MathML formula (reader-math.js). Neither carries a color: every fill and
+   stroke below comes from the theme tokens, so light, dark and custom themes
+   follow. Crepe's preview panel sits under the code block header; Read Mode
+   opens it preview-only. The SVG layout assumes 14px text (the renderer's
+   measure), and scales down with the column instead of overflowing. */
+.milkdown .milkdown-code-block .preview-panel {
+  padding: 1em 1.5rem 1.25em;
+}
+.milkdown .milkdown-code-block .preview-panel .preview-divider {
+  height: 0;
+  opacity: 1;
+  background: none;
+  border-top: 1px solid var(--km-border);
+  margin: 0 -1.5rem 0.75em;
+}
+.milkdown .milkdown-code-block .preview-panel .preview-label {
+  margin-bottom: 0.5em;
+  color: var(--km-muted);
+  font-family: var(--km-font-body);
+  font-size: calc(var(--km-font-size) * 0.78);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* Read Mode: the drawing alone. The code stays one 코드 보기 or Edit Mode away,
+   and the header keeps its language label and Copy (copies the source). */
+body.km-mode-read .milkdown .milkdown-code-block:has(.preview-panel) .codemirror-host,
+body.km-mode-read .milkdown .milkdown-code-block .preview-panel .preview-divider,
+body.km-mode-read .milkdown .milkdown-code-block .preview-panel .preview-label,
+body.km-mode-read .milkdown .milkdown-code-block .tools .preview-toggle-button {
+  display: none !important;
+}
+.km-block-render {
+  overflow-x: auto;
+  text-align: center;
+  color: var(--km-text);
+}
+.km-block-render svg.km-diagram {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: top;
+}
+.km-diagram text {
+  fill: var(--km-text);
+  font-family: var(--km-font-body);
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.km-diagram .km-diagram-title,
+.km-diagram .km-pie-title,
+.km-diagram .km-cluster-label {
+  font-weight: 600;
+}
+.km-diagram .km-node-shape,
+.km-diagram .km-actor-box {
+  fill: var(--km-accent-soft);
+  stroke: color-mix(in srgb, var(--km-accent) 55%, var(--km-bg));
+  stroke-width: 1.5;
+}
+.km-diagram .km-edge,
+.km-diagram .km-message {
+  fill: none;
+  stroke: var(--km-muted);
+  stroke-width: 1.5;
+}
+.km-diagram .km-edge-dotted,
+.km-diagram .km-message-dashed {
+  stroke-dasharray: 5 4;
+}
+.km-diagram .km-edge-thick {
+  stroke-width: 3;
+}
+.km-diagram .km-arrowhead {
+  fill: var(--km-muted);
+  stroke: none;
+}
+.km-diagram .km-arrowhead-open,
+.km-diagram .km-arrowhead-cross {
+  fill: none;
+  stroke: var(--km-muted);
+  stroke-width: 1.5;
+}
+.km-diagram .km-edge-label-bg {
+  fill: var(--km-bg);
+  stroke: none;
+}
+.km-diagram .km-edge-label,
+.km-diagram .km-message-label,
+.km-diagram .km-frame-label,
+.km-diagram .km-cluster-label,
+.km-diagram .km-pie-legend-label {
+  fill: var(--km-text);
+}
+.km-diagram .km-cluster-box {
+  fill: color-mix(in srgb, var(--km-text) 3%, var(--km-bg));
+  stroke: var(--km-border);
+  stroke-width: 1;
+}
+.km-diagram .km-lifeline {
+  fill: none;
+  stroke: var(--km-border);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.km-diagram .km-note {
+  fill: color-mix(in srgb, var(--km-warn) 14%, var(--km-bg));
+  stroke: color-mix(in srgb, var(--km-warn) 45%, var(--km-bg));
+  stroke-width: 1;
+}
+.km-diagram .km-frame {
+  fill: none;
+  stroke: var(--km-border);
+  stroke-width: 1;
+}
+.km-diagram .km-frame-tab {
+  fill: var(--km-bg-elevated);
+  stroke: var(--km-border);
+  stroke-width: 1;
+}
+.km-diagram .km-frame-tab-label {
+  fill: var(--km-muted);
+  font-weight: 600;
+}
+.km-diagram .km-frame-divider {
+  fill: none;
+  stroke: var(--km-border);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.km-diagram .km-pie-slice {
+  stroke: var(--km-bg);
+  stroke-width: 1.5;
+}
+.km-diagram .km-pie-label {
+  fill: var(--km-bg);
+  font-weight: 600;
+}
+.km-diagram .km-pie-slice-0 { fill: var(--km-accent); }
+.km-diagram .km-pie-slice-1 { fill: var(--km-success); }
+.km-diagram .km-pie-slice-2 { fill: var(--km-warn); }
+.km-diagram .km-pie-slice-3 { fill: var(--km-danger); }
+.km-diagram .km-pie-slice-4 { fill: color-mix(in srgb, var(--km-accent) 55%, var(--km-bg)); }
+.km-diagram .km-pie-slice-5 { fill: color-mix(in srgb, var(--km-success) 55%, var(--km-bg)); }
+.km-diagram .km-pie-slice-6 { fill: color-mix(in srgb, var(--km-warn) 55%, var(--km-bg)); }
+.km-diagram .km-pie-slice-7 { fill: var(--km-muted); }
+.km-block-render math.km-math {
+  font-size: 1.12em;
+  color: var(--km-text);
+}
+/* reader-math.js mathStyle, kept in step by _editor-build/reader-blocks.test.mjs. */
+math.km-math mtd.km-math-left { text-align: left; }
+math.km-math mtd.km-math-right { text-align: right; }
+math.km-math mtable.km-math-rows > mtr > mtd, math.km-math mtable.km-math-aligned > mtr > mtd { padding-top: 0.35em; padding-bottom: 0.35em; }
+math.km-math mtable.km-math-aligned > mtr > mtd { padding-left: 0; padding-right: 0; }
+math.km-math mtable.km-math-aligned > mtr > mtd:nth-child(2n+3) { padding-left: 2em; }
+math.km-math mtable.km-math-matrix > mtr > mtd { padding: 0.25em 0.4em; }
+math.km-math mtable.km-math-cases > mtr > mtd { padding: 0.15em 0; }
+math.km-math mtable.km-math-cases > mtr > mtd + mtd { padding-left: 1em; }
+math.km-math mtable.km-math-small > mtr > mtd { padding: 0.1em 0.2em; }
+math.km-math .km-math-boxed { border: 1px solid currentColor; padding: 0.2em 0.35em; }
+math.km-math .km-math-unknown { font-family: ui-monospace, Menlo, Consolas, monospace; opacity: 0.7; }

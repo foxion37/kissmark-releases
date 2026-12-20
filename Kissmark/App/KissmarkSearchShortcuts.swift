@@ -28,7 +28,7 @@ final class KissmarkSearchShortcuts {
     func handle(_ event: NSEvent, for window: NSWindow?) -> Bool {
         guard event.type == .keyDown else { return false }
         let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
-        let key = event.charactersIgnoringModifiers?.lowercased()
+        let key = Self.shortcutKey(of: event)
         let actions = window.flatMap { windows.object(forKey: $0) }
         if flags.isEmpty, event.keyCode == 53, let find = actions?.find, find.isPresented {
             find.close()
@@ -62,6 +62,21 @@ final class KissmarkSearchShortcuts {
             }
         }
         return false
+    }
+
+    /// The key a shortcut is matched by. `charactersIgnoringModifiers` is the layout's own
+    /// character, so with a non-Latin input source (한글 두벌식: ⌘F reads "ㄹ") no shortcut
+    /// here matched and the Document web view kept the key. `characters` carries the
+    /// Latin letter the system matches menu shortcuts by while ⌘ is held, so it stands
+    /// in whenever the layout's character is not ASCII.
+    private static func shortcutKey(of event: NSEvent) -> String? {
+        let plain = event.charactersIgnoringModifiers?.lowercased()
+        if let plain, !plain.isEmpty, plain.unicodeScalars.allSatisfy(\.isASCII) { return plain }
+        if let typed = event.characters?.lowercased(), !typed.isEmpty,
+           typed.unicodeScalars.allSatisfy(\.isASCII) {
+            return typed
+        }
+        return plain
     }
 
     func register(

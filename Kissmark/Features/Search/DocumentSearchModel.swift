@@ -75,7 +75,9 @@ final class DocumentSearchModel {
                 phase = .failed(error.localizedDescription)
             } catch {
                 guard mine == generation, !Task.isCancelled else { return }
-                phase = .failed(error.localizedDescription)
+                // No detail line: the status already says "검색하지 못했습니다."; a raw system
+                // error is not shown to the reader.
+                phase = .failed("")
             }
         }
     }

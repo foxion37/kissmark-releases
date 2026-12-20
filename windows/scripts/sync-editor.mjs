@@ -33,6 +33,7 @@ const files = (dir, test = () => true) =>
     .map((n) => join(dir, n));
 
 for (const f of files(join(res, "Editor"))) put(f);
+for (const f of files(join(res, "Export"))) put(f); // 내보내기 library, loaded by ui/export.js on first use
 put(join(res, "Reader", "reader.css"));
 for (const f of files(join(res, "Fonts"))) put(f);
 put(join(res, "ThirdPartyNotices.txt")); // the bundle is built with --legal-comments=none

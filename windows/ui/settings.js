@@ -6,8 +6,10 @@ export function sanitizeSidebarShortcut(value) {
   return sidebarShortcutProblem(value) ? null : value;
 }
 
+export const APP_LANGUAGES = ["ko", "en", "ja", "zh-Hans"];
+
 export function languageOverride(value) {
-  return value === "ko" || value === "en" ? value : undefined;
+  return APP_LANGUAGES.includes(value) ? value : undefined;
 }
 
 export const textLintEnabled = (preferences) => preferences.textLintEnabled !== false;

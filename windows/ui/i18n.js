@@ -1,12 +1,26 @@
 import ko from "./strings/ko.json" with { type: "json" };
 import en from "./strings/en.json" with { type: "json" };
+import ja from "./strings/ja.json" with { type: "json" };
+import zhHans from "./strings/zh-Hans.json" with { type: "json" };
 import { languageOverride } from "./settings.js";
 
-const dictionaries = { ko, en };
+const dictionaries = { ko, en, ja, "zh-Hans": zhHans };
 let language;
 
+// A system locale (`en-US`, `ja-JP`, `zh-CN`, `zh-Hans-SG`) to an app language. Traditional Chinese
+// (`zh-TW`, `zh-HK`, `zh-MO`, `zh-Hant`) has no catalogue and falls back to Korean like any other language.
+export function systemAppLanguage(systemLanguage) {
+  const parts = (systemLanguage ?? "").toLowerCase().split(/[-_]/);
+  switch (parts[0]) {
+    case "en": return "en";
+    case "ja": return "ja";
+    case "zh": return parts.slice(1).some((part) => ["hant", "tw", "hk", "mo"].includes(part)) ? "ko" : "zh-Hans";
+    default: return "ko";
+  }
+}
+
 export function resolveLanguage(setting, systemLanguage) {
-  return languageOverride(setting) ?? (systemLanguage?.toLowerCase().startsWith("en") ? "en" : "ko");
+  return languageOverride(setting) ?? systemAppLanguage(systemLanguage);
 }
 
 export function initI18n(setting, systemLanguage = globalThis.navigator?.language) {

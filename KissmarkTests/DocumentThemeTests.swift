@@ -15,7 +15,11 @@ struct DocumentThemeTests {
     /// Mean sRGB channel, 0...1: enough to tell a paper from an ink background.
     private static func brightness(_ hex: String) -> Double {
         let raw = UInt32(hex.dropFirst(), radix: 16) ?? 0
-        return (Double((raw >> 16) & 0xFF) + Double((raw >> 8) & 0xFF) + Double(raw & 0xFF)) / (3 * 255)
+        // Split into steps so older compilers (Swift 6.3 on the CI runner) type-check it in time.
+        let red = Double((raw >> 16) & 0xFF)
+        let green = Double((raw >> 8) & 0xFF)
+        let blue = Double(raw & 0xFF)
+        return (red + green + blue) / (3 * 255)
     }
 
 

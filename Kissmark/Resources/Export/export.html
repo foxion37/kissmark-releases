@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>Kissmark Export</title>
+  <!-- Hidden page the macOS app loads once to run the export library. It never
+       shows Document content and never reaches the network. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'none'; img-src 'none'; style-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <script src="reader-mermaid.js"></script>
+  <script src="reader-math.js"></script>
+  <script src="reader-blocks.js"></script>
+  <script src="export-core.js"></script>
+  <script src="export-docx.js"></script>
+  <script src="export-pptx.js"></script>
+  <script src="export-hwpx.js"></script>
+  <script src="export-html.js"></script>
+  <script src="export-cloud.js"></script>
+  <script src="export.js"></script>
+</head>
+<body></body>
+</html>

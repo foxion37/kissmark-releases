@@ -304,6 +304,16 @@ test("변경 표시 baseline: text at open, then the text when 수정 last start
   assert.equal(DocumentSession.open(file("x"), { ipc: {}, editorMode, changeBaseline: "old" }).changeBaseline, "old", "a rename carries it");
 });
 
+test("변경 표시 baseline: the shell sets what the reader last saw, and the next 수정 still starts a new round", async () => {
+  fresh();
+  const { s } = setup({ doc: file("now") });
+  s.setChangeBaseline("seen before");
+  assert.equal(s.changeBaseline, "seen before");
+  assert.equal(s.isDirty, false, "the baseline is not the Document's text");
+  s.edit();
+  assert.equal(s.changeBaseline, "now");
+});
+
 test("변경 표시 baseline: putting the user back in Edit Mode (rename, aborted leave) keeps the round; 수정 starts a new one", async () => {
   fresh();
   const { s, editorMode } = setup({ doc: file("one") });

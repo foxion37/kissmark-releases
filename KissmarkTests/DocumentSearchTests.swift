@@ -114,6 +114,29 @@ struct DocumentSearchTests {
         }
     }
 
+    @Test("Folder search skips node_modules and matches oversized bodies by title only")
+    func folderBoundedWork() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("needle", "node_modules/pkg/README.md")
+        try write("needle", "docs/Small.md")
+        try write(String(repeating: "needle ", count: 40), "docs/Huge needle.md")
+        try write(String(repeating: "needle ", count: 40), "docs/Huge other.md")
+
+        let results = try await FolderDocumentSearch.search(folder: folder(), query: "needle", maxBodyBytes: 100)
+        #expect(results.map(\.title) == ["Huge needle", "Small"])
+        #expect(results[0].snippet.isEmpty)
+    }
+
+    @Test("Folder search matches an undownloaded iCloud placeholder by title instead of failing")
+    func folderPlaceholderTitleOnly() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data().write(to: root.appendingPathComponent("Needle plan.md.icloud"))
+        try write("needle", "Local.md")
+
+        let results = try await FolderDocumentSearch.search(folder: folder(), query: "needle")
+        #expect(results.map(\.title) == ["Local", "Needle plan"])
+    }
+
     @Test("A cancelled Folder search throws CancellationError")
     func folderCancel() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

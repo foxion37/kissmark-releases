@@ -112,7 +112,14 @@ final class ConnectionBroker: @unchecked Sendable {
         print("Kissmark discovery ready"); fflush(stdout)
         while true {
             let peer = accept(fd, nil, nil)
-            if peer < 0 { if errno == EINTR { continue }; throw ConnectionFailure.unavailable }
+            if peer < 0 {
+                // A peer that gave up before accept, or a brief descriptor/memory shortage, must not
+                // take the broker down: launchd would only restart it after its throttle interval.
+                let code = errno
+                if code == EINTR || code == ECONNABORTED { continue }
+                if code == EMFILE || code == ENFILE || code == ENOBUFS || code == ENOMEM { usleep(200_000); continue }
+                throw ConnectionFailure.unavailable
+            }
             guard let channel = try? LocalConnection(descriptor: peer) else { continue }
             // ponytail: one blocking worker per live helper; use DispatchSourceRead if large session counts are needed.
             DispatchQueue.global(qos: .utility).async { self.handle(channel) }

@@ -25,6 +25,8 @@ struct FolderBrowserTree: View {
     var isPinnedURL: (URL) -> Bool = { _ in false }
     var togglePinRecent: (RecentDocument) -> Void = { _ in }
     var togglePinURL: (URL) -> Void = { _ in }
+    /// The browsed Folder was listed and holds no subfolder and no Markdown Document.
+    var showsEmptyFolderHint = false
     @Environment(\.chromePalette) private var chromePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// One selection wash shared by every Document row, so it glides between them.
@@ -176,6 +178,17 @@ struct FolderBrowserTree: View {
                         isPinned: isPinnedURL(node.url),
                         onTogglePin: { togglePinURL(node.url) }
                     )
+                }
+
+                if showsEmptyFolderHint, folders.isEmpty, documents.isEmpty {
+                    Text("이 폴더에는 Markdown 문서가 없습니다. 새로 만드세요.")
+                        .font(KissmarkType.caption)
+                        .foregroundStyle(chromePalette?.chromeMuted ?? .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, KissmarkMetrics.treeRowInlineInset)
+                        .padding(.vertical, KissmarkMetrics.sidebarSectionGap)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("folder-browser-empty")
                 }
             }
             // Only the Folder section's rows (a Folder opening) animate as a list. 고정됨 / 최근
@@ -402,6 +415,10 @@ private struct FolderBrowserDocumentRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // On the row button itself, not on the whole row: applied after the overlay these
+        // also renamed the pin button, which then read as the Document's name.
+        .accessibilityLabel(Text(name))
+        .accessibilityValue(Text(isSelected ? "selected" : ""))
         .overlay(alignment: .trailing) {
             if let onTogglePin, showsPinButton {
                 Button(action: onTogglePin) {
@@ -443,10 +460,9 @@ private struct FolderBrowserDocumentRow: View {
                         KissmarkLucideImage(icon: .pin, pointSize: KissmarkMetrics.treeRowActionIconSize)
                     }
                 }
+                .accessibilityIdentifier("\(identifier)-context-pin")
             }
         }
-        .accessibilityLabel(Text(name))
-        .accessibilityValue(Text(isSelected ? "selected" : ""))
         .help(help ?? "")
     }
 }

@@ -118,6 +118,11 @@ private struct NativeSpacingSlider: NSViewRepresentable {
     }
 
     func updateNSView(_ slider: SpacingStepSlider, context: Context) {
+        // The row builds a new Binding on every render. Its setter merges this row's
+        // value into the stored overrides it reads at that moment, so a coordinator that
+        // kept the first Binding wrote the overrides as they were when the row first
+        // appeared and dropped every change made since in another row.
+        context.coordinator.value = $value
         context.coordinator.scale = scale
         slider.scale = scale
         slider.minValue = 0
@@ -208,6 +213,8 @@ private struct NativeSpacingSlider: UIViewRepresentable {
     }
 
     func updateUIView(_ slider: SpacingTouchSlider, context: Context) {
+        // Same as on macOS: keep the coordinator on the row's current Binding.
+        context.coordinator.value = $value
         slider.scale = scale
         slider.step = step
         slider.isEnabled = context.environment.isEnabled

@@ -75,6 +75,10 @@ struct CodeSettingsSection: View {
             installedFamilies = Self.monospacedFamilies()
             customFamily = overrides.code.fontFamily ?? ""
         }
+        // A pick in the list or 모두 초기화 changes the stored family; the field follows it.
+        .onChange(of: overrides.code.fontFamily) { _, family in
+            customFamily = family ?? ""
+        }
     }
 
     private static func monospacedFamilies() -> [String] {

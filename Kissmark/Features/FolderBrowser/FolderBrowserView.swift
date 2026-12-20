@@ -121,7 +121,8 @@ struct FolderBrowserView: View {
                 selectRecent: { workspace.openRecent($0, undoManager: undoManager) },
                 isPinnedURL: workspace.isDocumentPinned,
                 togglePinRecent: workspace.togglePin,
-                togglePinURL: workspace.togglePin
+                togglePinURL: workspace.togglePin,
+                showsEmptyFolderHint: workspace.isRootFolderEmpty && workspace.errorMessage == nil
             )
         }
     }
@@ -147,7 +148,8 @@ struct FolderBrowserView: View {
                 session: session,
                 folderRoot: workspace.folder.rootURL,
                 review: workspace.review,
-                onReviewAction: workspace.performReviewAction
+                onReviewAction: workspace.performReviewAction,
+                onChangesSeen: workspace.markChangesSeen
             )
                 .id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -158,10 +160,12 @@ struct FolderBrowserView: View {
                 message: "폴더 트리에서 Markdown 문서를 고르거나, 새로 만드세요.",
                 actionTitle: "새 문서",
                 actionIcon: .plus,
+                actionAccessibilityIdentifier: "empty-detail-new-document-button",
                 action: presentNewDocument
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(KissmarkMetrics.documentPadding(idiom: .current))
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("folder-browser-empty-detail")
         }
     }
@@ -263,7 +267,8 @@ extension FolderBrowserView {
                             session: session,
                             folderRoot: workspace.folder.rootURL,
                             review: workspace.review,
-                            onReviewAction: workspace.performReviewAction
+                            onReviewAction: workspace.performReviewAction,
+                            onChangesSeen: workspace.markChangesSeen
                         )
                             .id(session.id)
                             .toolbar {

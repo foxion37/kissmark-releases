@@ -7,7 +7,7 @@
 1. [최신 릴리스](https://github.com/foxion37/kissmark-releases/releases/latest)에서 DMG와 `SHA256SUMS`를 받습니다. 버전·빌드 번호와 파일 이름의 커밋 값은 같은 릴리스의 `release-manifest.json`으로 확인할 수 있습니다.
 2. 다운로드한 폴더에서 아래 명령으로 DMG의 체크섬을 확인합니다. 결과가 `OK`일 때만 계속합니다. 소스 ZIP도 받았다면 같은 명령으로 함께 검사합니다.
 3. 기존 Kissmark에서 편집을 저장하고 앱을 종료합니다. DMG를 열고 `Kissmark.app`을 Applications로 복사합니다. 기존 설치본이 있다면 앱만 교체하며, 문서나 설정을 초기화할 필요는 없습니다.
-4. Applications의 Kissmark를 실행합니다. 설정 → 일반에서 한국어·영어와 영문 글꼴을 선택할 수 있습니다. 언어와 영문 글꼴 변경은 다음 실행부터 적용됩니다.
+4. Applications의 Kissmark를 실행합니다. 설정 → 일반에서 한국어·영어·일본어·간체 중국어와 영문 글꼴을 선택할 수 있습니다. 언어와 영문 글꼴 변경은 다음 실행부터 적용됩니다.
 
 ```sh
 shasum -a 256 -c SHA256SUMS --ignore-missing
@@ -46,7 +46,7 @@ Windows용은 서명하지 않은 설치 파일 `Kissmark-<버전>-windows-x64-s
    Get-FileHash -Algorithm SHA256 .\Kissmark-<버전>-windows-x64-setup-<커밋>.exe
    ```
 
-3. 설치 파일을 실행합니다. 설치 화면은 한국어와 영어를 지원합니다. 마지막 화면에서 **Kissmark 실행하기**와 **바탕화면 바로가기 만들기**를 고를 수 있습니다. 설치 폴더에 `kissmark.exe`와 `kissmark-mcp.exe`가 함께 설치됩니다.
+3. 설치 파일을 실행합니다. 설치 화면은 한국어, 영어, 일본어, 간체 중국어를 지원합니다. 마지막 화면에서 **Kissmark 실행하기**와 **바탕화면 바로가기 만들기**를 고를 수 있습니다. 설치 폴더에 `kissmark.exe`와 `kissmark-mcp.exe`가 함께 설치됩니다.
    - **SmartScreen이 "Windows의 PC 보호"를 띄우는 경우**: 유료 인증서로 서명하지 않아서 처음 실행할 때 나옵니다. **추가 정보**를 누른 뒤 **실행**을 누릅니다.
    - **스마트 앱 컨트롤(Smart App Control)이 켜져 있는 경우**: 서명하지 않은 설치 파일은 차단되고 계속할 방법이 없습니다. Windows 보안 설정에서 스마트 앱 컨트롤을 끈 뒤에만 설치할 수 있습니다.
    - **WebView2**: Kissmark는 Microsoft Edge WebView2 런타임을 씁니다. 최신 Windows 11에는 이미 있고, 없는 PC에서는 설치 중에 내려받으므로 그때 인터넷 연결이 필요합니다.
@@ -91,7 +91,7 @@ Windows 11 x64 한 대를 기준으로 검증합니다. Windows 10, WebView2가 
 1. Download the DMG and `SHA256SUMS` from the [latest release](https://github.com/foxion37/kissmark-releases/releases/latest). Its `release-manifest.json` records the version, build and full source commit corresponding to the filename.
 2. Run the command below in the download directory to verify the DMG. Continue only when it reports `OK`. If you also downloaded the source ZIP, the same command checks it too.
 3. Save edits and quit the existing Kissmark app. Open the DMG and copy `Kissmark.app` to Applications. Replace only the existing app; documents and settings do not need to be reset.
-4. Launch Kissmark from Applications. Settings → General lets you choose Korean/English and an English font. Language and English-font changes take effect on the next launch.
+4. Launch Kissmark from Applications. Settings → General lets you choose Korean, English, Japanese or Simplified Chinese, and an English font. Language and English-font changes take effect on the next launch.
 
 ```sh
 shasum -a 256 -c SHA256SUMS --ignore-missing
@@ -130,7 +130,7 @@ The Windows build is an unsigned installer, `Kissmark-<version>-windows-x64-setu
    Get-FileHash -Algorithm SHA256 .\Kissmark-<version>-windows-x64-setup-<commit>.exe
    ```
 
-3. Run the installer. It supports Korean and English and offers to launch Kissmark or create a desktop shortcut. Setup places `kissmark.exe` and `kissmark-mcp.exe` in the install folder.
+3. Run the installer. It supports Korean, English, Japanese and Simplified Chinese and offers to launch Kissmark or create a desktop shortcut. Setup places `kissmark.exe` and `kissmark-mcp.exe` in the install folder.
    - **SmartScreen shows "Windows protected your PC"**: the installer is not signed with a paid certificate, so this appears on first run. Click **More info**, then **Run anyway**.
    - **Smart App Control is on**: unsigned installers are blocked with no way to continue. Installing requires turning Smart App Control off in Windows Security.
    - **WebView2**: Kissmark uses the Microsoft Edge WebView2 runtime. Current Windows 11 already has it; on a PC without it the installer downloads it, which needs an internet connection at that time.

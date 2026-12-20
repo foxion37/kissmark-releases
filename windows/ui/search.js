@@ -163,7 +163,13 @@ export function buildSearchSheet({ model, open, close, rel, onQuery, debounceMs 
   const status = mk("div", "km-sheet-status", panel);
   status.setAttribute("role", "status");
   const list = mk("div", "km-sheet-results", panel);
+  list.id = "search-results";
   list.setAttribute("role", "listbox");
+  // The focus stays in the field while the arrows move the highlight: the field is a combobox over the list.
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", list.id);
+  input.setAttribute("aria-expanded", "false");
   list.setAttribute("aria-label", t("검색 결과"));
 
   let timer = null;
@@ -172,6 +178,7 @@ export function buildSearchSheet({ model, open, close, rel, onQuery, debounceMs 
   let built = 0;
   let rows = new Map();
   let selectedRow = null;
+  let rowId = 0; // never reused, so a new query's rows do not take over an id the field still points at
   const settle = () => { clearTimeout(timer); timer = null; };
 
   input.addEventListener("input", () => {
@@ -210,6 +217,7 @@ export function buildSearchSheet({ model, open, close, rel, onQuery, debounceMs 
       const frag = document.createDocumentFragment();
       for (const r of shown.slice(built)) {
         const row = mk("div", "km-hit", frag);
+        row.id = `search-hit-${rowId++}`;
         row.setAttribute("role", "option");
         row.setAttribute("aria-selected", "false");
         row.dataset.path = r.path;
@@ -230,6 +238,9 @@ export function buildSearchSheet({ model, open, close, rel, onQuery, debounceMs 
       if (next) { next.classList.add("selected"); next.setAttribute("aria-selected", "true"); next.scrollIntoView({ block: "nearest" }); }
       selectedRow = next;
     }
+    input.setAttribute("aria-expanded", String(shown.length > 0));
+    if (selectedRow) input.setAttribute("aria-activedescendant", selectedRow.id);
+    else input.removeAttribute("aria-activedescendant");
   }
 
   return {

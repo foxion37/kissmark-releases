@@ -78,6 +78,29 @@ export function textChanges(oldText, newText) {
   };
 }
 
+/**
+ * How many places changed: inserted ranges and deleted texts, where ones that
+ * touch or overlap (a replaced word is a deletion at the start of an
+ * insertion) count once.
+ * @param {Changes | null | undefined} changes
+ * @returns {number}
+ */
+export function countChanges(changes) {
+  const spans = [
+    ...(changes?.inserted ?? []).map((r) => [r.from, r.to]),
+    ...(changes?.deleted ?? []).map((d) => [d.at, d.at]),
+  ]
+    .filter(([from, to]) => Number.isFinite(from) && Number.isFinite(to) && from <= to)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let count = 0;
+  let end = -Infinity;
+  for (const [from, to] of spans) {
+    if (from > end) count += 1;
+    end = Math.max(end, to);
+  }
+  return count;
+}
+
 /* ---------------------------------------------------------------- display */
 
 /** Removed words as struck text; never part of the document or its selection. */

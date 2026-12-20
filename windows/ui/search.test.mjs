@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeSearch, SearchModel } from "./search.js";
+import { buildSearchSheet, describeSearch, SearchModel } from "./search.js";
 
 const hit = (n) => ({ path: `C:\\f\\${n}.md`, title: String(n), snippet: `s${n}` });
 function make() {
@@ -144,4 +144,63 @@ test("batches grow one results array; a new query starts a new one", () => {
   assert.notEqual(m.results, first);
   assert.equal(m.results.length, 0);
   assert.equal(first.length, 3, "the old array is left alone");
+});
+
+// The least of a DOM that buildSearchSheet touches.
+function fakeDocument() {
+  class El {
+    children = []; attrs = new Map(); listeners = {}; dataset = {}; id = ""; hidden = false; value = "";
+    classList = { add() {}, remove() {} };
+    constructor(tag) { this.tag = tag; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    removeAttribute(k) { this.attrs.delete(k); }
+    append(...nodes) { for (const n of nodes) this.children.push(...(n.tag === "#fragment" ? n.children : [n])); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    scrollIntoView() {}
+    focus() {}
+    setSelectionRange() {}
+    find(pred) { for (const c of this.children) { if (pred(c)) return c; const d = c.find(pred); if (d) return d; } return null; }
+  }
+  return { createElement: (tag) => new El(tag), createDocumentFragment: () => new El("#fragment") };
+}
+
+test("the sheet's field is a combobox over the result list and names the highlighted row", () => {
+  globalThis.document = fakeDocument();
+  try {
+    const { m } = make();
+    const sheet = buildSearchSheet({ model: m, open() {}, close() {}, rel: (p) => p, onQuery() {} });
+    const input = sheet.el.find((e) => e.tag === "input");
+    const list = sheet.el.find((e) => e.getAttribute("role") === "listbox");
+    assert.equal(input.getAttribute("role"), "combobox");
+    assert.ok(list.id);
+    assert.equal(input.getAttribute("aria-controls"), list.id);
+    assert.equal(input.getAttribute("aria-expanded"), "false");
+    assert.equal(input.getAttribute("aria-activedescendant"), null);
+
+    const id = run(m, "q");
+    m.receiveResult({ searchId: id, results: [hit(1), hit(2)] });
+    sheet.refresh();
+    const ids = list.children.map((row) => row.id);
+    assert.equal(new Set(ids).size, 2);
+    assert.ok(ids.every(Boolean));
+    assert.equal(input.getAttribute("aria-expanded"), "true");
+    assert.equal(input.getAttribute("aria-activedescendant"), ids[0]);
+    assert.equal(list.children[0].getAttribute("aria-selected"), "true");
+
+    input.listeners.keydown({ key: "ArrowDown", preventDefault() {} });
+    sheet.refresh();
+    assert.equal(input.getAttribute("aria-activedescendant"), ids[1]);
+    assert.deepEqual(list.children.map((row) => row.getAttribute("aria-selected")), ["false", "true"]);
+
+    const again = run(m, "none");
+    m.receiveDone({ searchId: again, failures: [], skippedOnline: 0 });
+    sheet.refresh();
+    assert.equal(list.children.length, 0);
+    assert.equal(input.getAttribute("aria-expanded"), "false");
+    assert.equal(input.getAttribute("aria-activedescendant"), null);
+  } finally {
+    delete globalThis.document;
+  }
 });

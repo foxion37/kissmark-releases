@@ -141,6 +141,7 @@
 </head>
 <body class="km-mode-edit">
   <div id="docinfo" hidden></div>
+  <div id="seen" hidden></div>
   <div id="review" hidden></div>
   <div id="frontmatter" hidden></div>
   <div id="editor" class="km-document" aria-label="문서"></div>
@@ -154,6 +155,11 @@
       window.__KISSMARK_INITIAL_MODE__ = "edit";
     }
   </script>
+  <!-- Diagrams and math for fenced code blocks; reader-blocks.js must load after the two renderers
+       and before the bundle (entry.js reads window.KissmarkCodePreview when Crepe mounts). -->
+  <script src="reader-mermaid.js"></script>
+  <script src="reader-math.js"></script>
+  <script src="reader-blocks.js"></script>
   <script src="editor.bundle.js"></script>
 </body>
 </html>

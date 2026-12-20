@@ -50,6 +50,10 @@
   /* set by main.js */
   --km-sidebar-w: 260px;
 }
+/* Japanese and Simplified Chinese UI: Malgun Gothic also has kana and Han, drawn with Korean shapes, so their own UI
+   faces come first. */
+:root:lang(ja) { --km-chrome-font: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Malgun Gothic", sans-serif; }
+:root:lang(zh-Hans) { --km-chrome-font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Malgun Gothic", sans-serif; }
 /* Chrome colors. The defaults are the Windows system colors (CSS system-color keywords, so light and dark follow
    Windows; the accent is the WebView default until the shell supplies the system one). A theme overrides these
    properties on :root; no other rule in this file names a color except the danger and success pair, which Windows has
@@ -273,6 +277,8 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 }
 #notice.ok { border-color: var(--km-border); }
 #notice[hidden] { display: none; }
+/* Stacked notices are joined with a line break. */
+#notice > span { white-space: pre-line; }
 /* Actions in the accent ink, so 업데이트 and 확인 read as buttons beside the message text. */
 #notice button { flex: none; padding: 2px 8px; border-radius: var(--km-tree-radius); color: var(--km-accent); font-weight: 500; }
 #notice button:hover { background: color-mix(in srgb, var(--km-text) calc(var(--km-icon-hover-opacity) * 100%), transparent); }
@@ -327,11 +333,11 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 .km-sfield button .km-ico { --km-i: var(--km-folder-ctl-icon); }
 
 /* ---- 문서 검색 sheet: modal over the shell ---- */
-#search-sheet, #dialog {
+#search-sheet, #dialog, #export-dialog {
   position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
   background: color-mix(in srgb, var(--km-text) 18%, transparent);
 }
-#search-sheet[hidden], #dialog[hidden] { display: none; }
+#search-sheet[hidden], #dialog[hidden], #export-dialog[hidden] { display: none; }
 .km-sheet {
   display: flex; flex-direction: column; gap: var(--km-sidebar-section-gap);
   width: min(var(--km-sheet-w), 100% - 2 * var(--km-sidebar-inset));
@@ -359,6 +365,20 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 .km-dialog p[hidden] { display: none; }
 .km-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--km-toolbar-gap); margin-top: var(--km-sidebar-section-gap); }
 .km-action.danger { color: var(--km-danger); }
+/* 내보내기 (ui/export.js): the choice list, the Notion / Google fields and the sign-in code. */
+.km-export-choices { display: flex; flex-direction: column; gap: var(--km-hint-gap); }
+.km-export-choice { justify-content: flex-start; text-align: start; }
+.km-export-field { display: flex; flex-direction: column; gap: var(--km-hint-gap); font-size: var(--km-caption-size); color: var(--km-muted); }
+.km-export-field input {
+  height: var(--km-toolbar-btn); padding: 0 var(--km-folder-ctl-inline); color: var(--km-text); background: var(--km-bg);
+  border: 1px solid var(--km-border); border-radius: var(--km-tree-radius); outline: none; user-select: text;
+}
+.km-export-field input:focus { border-color: var(--km-accent); }
+.km-export .km-export-hint { font-size: var(--km-caption-size); }
+.km-export-status.error { color: var(--km-danger); }
+.km-export { max-height: calc(100% - 2 * var(--km-sidebar-inset)); overflow: auto; }
+.km-export .km-action.primary { background: var(--km-accent); color: var(--km-accent-text); border-color: transparent; }
+.km-export-code strong { display: block; font-family: var(--km-font-mono, monospace); font-size: var(--km-title-size); letter-spacing: 0.08em; user-select: text; }
 .km-hit {
   display: flex; flex-direction: column; gap: var(--km-hint-gap); min-width: 0;
   padding: var(--km-sidebar-section-gap) var(--km-folder-ctl-inline); border-radius: var(--km-tree-radius); cursor: default;

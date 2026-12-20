@@ -80,6 +80,184 @@ test("check, uncheck, comment and complete carry the current ID and only complet
   });
 });
 
+test("내 코멘트: reviewAddUser and reviewRemove reach Rust as addUser and remove, malformed ones do not", async () => {
+  const { bridge, review, calls, work, errors, ipc, pushed } = setup();
+  await review.open(first);
+  bridge.receive(ready);
+  bridge.receive({ type: "reviewAddUser", quote: "고른 문장", comment: "내 생각", heading: "결정" });
+  bridge.receive({ type: "reviewAddUser", quote: "제목 없는 곳", comment: "", heading: null });
+  bridge.receive({ type: "reviewAddUser", quote: "heading 없음", comment: "" });
+  bridge.receive({ type: "reviewRemove", id: 4 });
+  for (const bad of [
+    { type: "reviewAddUser", quote: 1, comment: "" }, { type: "reviewAddUser", quote: "q" },
+    { type: "reviewAddUser", quote: "q", comment: "c", heading: 3 }, { type: "reviewAddUser", comment: "c", id: 1 },
+    { type: "reviewRemove" }, { type: "reviewRemove", id: 0 }, { type: "reviewRemove", id: "4" },
+  ]) bridge.receive(bad);
+  assert.equal(work.length, 4);
+  for (const job of work) await job();
+  assert.deepEqual(calls.slice(1), [
+    [1, { type: "addUser", quote: "고른 문장", comment: "내 생각", heading: "결정" }],
+    [1, { type: "addUser", quote: "제목 없는 곳", comment: "", heading: null }],
+    [1, { type: "addUser", quote: "heading 없음", comment: "", heading: null }],
+    [1, { type: "remove", id: 4 }],
+  ]);
+  assert.deepEqual(errors, []);
+
+  // Rust refuses (a 51st point, an empty quote, a point that is not theirs): the card is restored and the error shown.
+  const before = pushed.at(-1);
+  ipc.reviewAction = async () => { throw { code: "writeFailed" }; };
+  bridge.receive({ type: "reviewAddUser", quote: " ", comment: "", heading: null });
+  await work[4]();
+  assert.deepEqual(errors, ["save"]);
+  assert.deepEqual(pushed.at(-1), before);
+});
+
+test("a user point is published like any other, checked and with its comment", async () => {
+  const { bridge, review, ipc, work, pushed } = setup();
+  await review.open(first);
+  bridge.receive(ready);
+  const mine = { id: 2, source: "user", kind: "user", heading: null, quote: "고른 문장", note: null, checkedAt: 5_000, checkedBy: "user", comment: "내 생각" };
+  ipc.reviewAction = async () => status([point, mine]);
+  bridge.receive({ type: "reviewAddUser", quote: "고른 문장", comment: "내 생각", heading: null });
+  await work[0]();
+  assert.deepEqual(pushed.at(-1).points[1], { ...mine, checked: true, checkedAt: 5 });
+});
+
+test("seen: only an open that asks gets the stored text, once the attach is current", async () => {
+  const { review, ipc } = setup();
+  const opened = [];
+  ipc.openReview = async (path) => ({ documentId: 1, status: status(), seen: path === first.path ? "지난 글" : null });
+  await review.open(first, { onOpened: (o) => opened.push(o) });
+  assert.deepEqual(opened, [{ path: first.path, text: first.text, seen: "지난 글" }]);
+  await review.open(first); // re-selecting the open Document, an outside reload, a rename
+  assert.equal(opened.length, 1);
+  await review.open(second, { onOpened: (o) => opened.push(o) });
+  assert.deepEqual(opened[1], { path: second.path, text: second.text, seen: null });
+
+  // An earlier build's reply has no `seen`.
+  ipc.openReview = async () => ({ documentId: 2, status: status() });
+  await review.open(first, { onOpened: (o) => opened.push(o) });
+  assert.equal(opened[2].seen, null);
+
+  // Replaced before Rust answers: the old Document's callback never runs.
+  let finish;
+  ipc.openReview = () => new Promise((resolve) => { finish = resolve; });
+  const slow = review.open(first, { onOpened: () => opened.push("stale") });
+  ipc.openReview = async () => ({ documentId: 3, status: status(), seen: null });
+  await review.open(second);
+  finish({ documentId: 9, status: status(), seen: "x" });
+  await slow;
+  assert.equal(opened.length, 3);
+
+  // A failed open reports the error and calls nothing.
+  ipc.openReview = async () => { throw new Error("no"); };
+  await review.open(first, { onOpened: () => opened.push("failed") });
+  assert.equal(opened.length, 3);
+});
+
+test("markSeen stores a text once, compares it normalized, and follows 검토 완료", async () => {
+  const { bridge, review, ipc, calls, work, errors, pushed } = setup();
+  ipc.openReview = async (path, text) => { calls.push(["open", path, text]); return { documentId: 1, status: status(), seen: "본 글\n" }; };
+  await review.open(first);
+  bridge.receive(ready);
+  const published = pushed.length;
+  review.markSeen("\uFEFF본 글\r\n\r\n"); // the same text to the comparison: nothing is written
+  review.markSeen("새 글");
+  review.markSeen("새 글\n");
+  for (const job of work) await job();
+  assert.deepEqual(calls.slice(1), [[1, { type: "seen", text: "새 글" }]]);
+  assert.equal(pushed.length, published, "bookkeeping: the card is not redrawn");
+
+  bridge.receive({ type: "reviewComplete" }); // Rust stores the completed text as seen
+  await work.at(-1)();
+  review.markSeen("최신 본문");
+  await work.at(-1)();
+  assert.deepEqual(calls.slice(2), [[1, { type: "complete", text: "최신 본문" }]]);
+
+  // A failure is silent and the next call tries again; a stale attach (null) stores nothing either.
+  ipc.reviewAction = async (id, action) => { calls.push([id, action]); throw new Error("writeFailed"); };
+  review.markSeen("또 다른 글");
+  await work.at(-1)();
+  ipc.reviewAction = async (id, action) => { calls.push([id, action]); return null; };
+  review.markSeen("또 다른 글");
+  await work.at(-1)();
+  ipc.reviewAction = async (id, action) => { calls.push([id, action]); return status(); };
+  review.markSeen("또 다른 글");
+  await work.at(-1)();
+  review.markSeen("또 다른 글");
+  await work.at(-1)();
+  assert.equal(calls.filter(([, a]) => a?.type === "seen" && a.text === "또 다른 글").length, 3);
+  assert.deepEqual(errors, []);
+});
+
+test("markSeen waits for the review ID, and does nothing without a Document or after a switch", async () => {
+  const { review, ipc, calls, work } = setup();
+  review.markSeen("없음");
+  assert.equal(work.length, 0);
+  let finish;
+  ipc.openReview = () => new Promise((resolve) => { finish = resolve; });
+  const opening = review.open(first);
+  review.markSeen(first.text);
+  const storing = work[0]();
+  assert.deepEqual(calls, []);
+  finish({ documentId: 7, status: status(), seen: null });
+  await opening;
+  await storing;
+  assert.deepEqual(calls, [[7, { type: "seen", text: first.text }]]);
+
+  review.markSeen("늦은 글");
+  ipc.openReview = async () => ({ documentId: 8, status: status(), seen: null });
+  await review.open(second);
+  await work[1]();
+  assert.equal(calls.length, 1, "the earlier Document's text is not stored under the new one");
+});
+
+test("a save made while leaving a Document is recorded as seen for that Document, before the switch", async () => {
+  const { review, ipc, calls, work } = setup();
+  let documentId = 0;
+  ipc.openReview = async (path, text) => { calls.push(["open", path, text]); return { documentId: ++documentId, status: status(), seen: text }; };
+  await review.open(first);
+  // What the shell's serial openDocument job does: flush the edit (the write records itself), then switch.
+  const leaveAndOpen = async () => {
+    await review.markSaved(first.path, "떠나며 저장한 글");
+    await review.open(second);
+  };
+  await leaveAndOpen();
+  assert.deepEqual(calls.slice(1), [[1, { type: "seen", text: "떠나며 저장한 글" }], ["open", second.path, second.text]]);
+  assert.equal(work.length, 0, "nothing was left for the queue, which only runs after the switch");
+
+  // The queued form of the same call is what used to be dropped.
+  review.markSeen("대기열의 글");
+  await review.open(first);
+  await work[0]();
+  assert.equal(calls.filter(([, a]) => a?.text === "대기열의 글").length, 0);
+});
+
+test("markSaved skips an unchanged text and another path, waits for the review ID, and fails silently", async () => {
+  const { review, ipc, calls, errors } = setup();
+  await review.markSaved(first.path, "없음"); // no Document
+  let finish;
+  ipc.openReview = () => new Promise((resolve) => { finish = resolve; });
+  const opening = review.open(first);
+  const saving = review.markSaved(first.path, "저장한 글");
+  await Promise.resolve();
+  assert.deepEqual(calls, []);
+  finish({ documentId: 7, status: status(), seen: "본 글" });
+  await opening;
+  await saving;
+  assert.deepEqual(calls, [[7, { type: "seen", text: "저장한 글" }]]);
+  await review.markSaved(first.path, "저장한 글\r\n"); // the same text to the comparison
+  await review.markSaved(second.path, "다른 문서");
+  assert.equal(calls.length, 1);
+
+  ipc.reviewAction = async (id, action) => { calls.push([id, action]); throw new Error("writeFailed"); };
+  await review.markSaved(first.path, "실패한 글");
+  ipc.reviewAction = async (id, action) => { calls.push([id, action]); return status(); };
+  await review.markSaved(first.path, "실패한 글"); // not remembered as stored: tried again
+  assert.equal(calls.filter(([, a]) => a?.text === "실패한 글").length, 2);
+  assert.deepEqual(errors, []);
+});
+
 test("queued and in-flight messages cannot apply after replacement or reopen", async () => {
   const { bridge, review, ipc, calls, work, pushed } = setup();
   await review.open(first);

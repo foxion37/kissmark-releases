@@ -79,7 +79,7 @@ struct DocumentSearchModelTests {
         model.query = "x"
         #expect(model.submit() == nil)
         await settle(model)
-        #expect(model.phase == .failed("boom"))
+        #expect(model.phase == .failed(""))
         #expect(model.results.isEmpty)
     }
 

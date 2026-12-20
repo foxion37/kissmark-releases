@@ -63,6 +63,8 @@ export const SLOTS = [
   { id: "mode", glyph: "pencil", bar: true },
   { id: "pin", glyph: "pin", bar: true },
   { id: "archive", glyph: "archive", bar: false },
+  // Windows only: the Mac reaches 내보내기 from its File menu, which Windows has no counterpart of.
+  { id: "export", glyph: "share", bar: false, windowsOnly: true },
   { id: "copyPath", glyph: "copy", bar: true },
   { id: "reveal", glyph: "folder-open", bar: true },
   { id: "settings", glyph: "settings", bar: false },
@@ -103,6 +105,7 @@ export function describeSlots(s) {
     mode: { title: editing ? t("저장") : t("수정"), glyph: editing ? "save" : "pencil", on: editing, disabled: !s.hasDocument },
     pin: { title: s.pinned ? t("고정 해제") : t("문서 고정"), glyph: "pin", on: !!s.pinned, disabled: !s.canPin },
     archive: { title: t("보관"), glyph: "archive", disabled: !s.hasDocument },
+    export: { title: t("내보내기"), glyph: "share", disabled: !s.hasDocument },
     // A Draft has no file yet: nothing to copy or reveal until its first 저장.
     copyPath: { title: t("경로 복사"), glyph: "copy", disabled: !s.hasFile },
     reveal: { title: t("탐색기에서 열기"), glyph: "folder-open", disabled: !s.hasFile },
@@ -127,7 +130,7 @@ export function popMove(key, count, at) {
 }
 
 /**
- * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string), new, source, changes, find, mode, pin, copyPath, reveal, settings, close }} handlers
+ * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string), new, source, changes, find, mode, pin, archive, export, copyPath, reveal, settings, close }} handlers
  * @returns {{ el: HTMLElement, update(state): void, applyLayout({sidebar: boolean, wide: boolean, sidebarWidth: number}): void, focusTitle(): void }}
  */
 export function buildActionBar(handlers) {
@@ -147,6 +150,9 @@ export function buildActionBar(handlers) {
   const lane = mk("div", "km-lane", el);
   const sidebarBtn = button(t("사이드바 숨기기"), "panel-left", () => handlers.toggleSidebar());
   const searchBtn = button(t("문서 검색"), "file-search", () => handlers.toggleSearch());
+  // `data-slot` names each control for the E2E run (scripts/e2e.mjs); labels and glyphs change with state and language.
+  sidebarBtn.dataset.slot = "sidebar";
+  searchBtn.dataset.slot = "search";
   searchBtn.setAttribute("aria-pressed", "false");
   const folderCtl = mk("button", "km-folder-ctl", lane);
   folderCtl.type = "button";
@@ -175,9 +181,11 @@ export function buildActionBar(handlers) {
   const buttons = {};
   for (const slot of SLOTS) {
     buttons[slot.id] = button(slot.id, slot.glyph, () => handlers[slot.id]());
+    buttons[slot.id].dataset.slot = slot.id;
     cluster.append(buttons[slot.id]);
   }
   const more = button(t("더보기"), "chevron-right", () => togglePopover(), "km-btn more");
+  more.dataset.slot = "more";
   more.setAttribute("aria-haspopup", "menu");
   more.setAttribute("aria-expanded", "false");
   cluster.append(more);
@@ -216,6 +224,7 @@ export function buildActionBar(handlers) {
       const d = slots[slot.id];
       const row = mk("button", "km-pop-row", pop);
       row.type = "button";
+      row.dataset.slot = slot.id;
       row.disabled = !!d.disabled;
       row.setAttribute("role", popRole(d));
       if (d.on !== undefined) row.setAttribute("aria-checked", String(!!d.on));

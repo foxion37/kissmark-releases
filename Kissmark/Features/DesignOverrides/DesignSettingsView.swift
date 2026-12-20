@@ -81,7 +81,18 @@ struct DesignSettingsView: View {
 
             Section {
                 ForEach(DesignOverrides.ElementKey.allCases.filter { $0.supportsSize || $0.supportsWeight }) { key in
-                    DisclosureGroup(key.displayName, isExpanded: expansionBinding(key)) { elementControls(key) }
+                    // macOS 26의 grouped Form에서는 기본 라벨을 눌러도 펼쳐지지 않고 끝의 꺽쇠만 반응한다.
+                    // 라벨이 행 너비를 채우고 누르면 펼치거나 접게 해서 행 어디를 눌러도 같게 동작한다.
+                    DisclosureGroup(isExpanded: expansionBinding(key)) {
+                        elementControls(key)
+                    } label: {
+                        HStack {
+                            Text(key.displayName)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { expansionBinding(key).wrappedValue.toggle() }
+                    }
                 }
             } header: {
                 KissmarkSettingsSectionHeader(title: "요소")
@@ -228,7 +239,12 @@ struct DesignSpacingRow: View {
                 value: Binding(
                     get: { field.effectiveValue(in: overrides.spacing) },
                     set: { next in
-                        var updated = overrides
+                        // Merge into what is stored now, not into this view's copy: the
+                        // slider can call a setter made on an earlier render, and that
+                        // copy wrote the overrides back without the rows changed since.
+                        // (Both scenes use KissmarkDefaults.app as their AppStorage store.)
+                        var updated = KissmarkDefaults.app.string(forKey: DesignOverrides.storageKey)
+                            .map(DesignOverrides.decode) ?? overrides
                         field.set(value: next, in: &updated.spacing)
                         designJSON = updated.encoded()
                     }

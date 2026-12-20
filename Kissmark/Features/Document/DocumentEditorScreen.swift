@@ -10,6 +10,8 @@ struct DocumentEditorScreen: View {
     /// 검토 card data from the workspace (`nil` hides the card) and its action handler.
     var review: DocumentReview? = nil
     var onReviewAction: (ReviewAction) -> Void = { _ in }
+    /// 본 것으로 표시 on the surface's 지난번 본 뒤 바뀐 곳 card.
+    var onChangesSeen: () -> Void = {}
 
     @AppStorage(DocumentInfoBar.expansionStorageKey) private var isInfoExpanded = true
     @AppStorage(DocumentReview.expansionStorageKey) private var isReviewExpanded = true
@@ -23,12 +25,15 @@ struct DocumentEditorScreen: View {
             text: $session.text,
             mode: session.mode,
             viewMode: session.viewMode,
-            changes: DocumentChanges(enabled: session.showsChanges, baseline: session.changeBaseline),
+            changes: DocumentChanges(
+                enabled: session.showsChanges, baseline: session.changeBaseline, notice: session.changesNotice
+            ),
             info: info,
             onInfoExpanded: { isInfoExpanded = $0 },
             review: review.map { var card = $0; card.expanded = isReviewExpanded; return card },
             onReviewExpanded: { isReviewExpanded = $0 },
             onReviewAction: onReviewAction,
+            onChangesSeen: onChangesSeen,
             find: find
         )
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -128,7 +133,9 @@ struct DocumentEditorScreen: View {
         switch session.renameError {
         case .destinationExists:
             String.kissmarkLocalized("같은 이름의 문서가 이미 있습니다.")
-        case .invalidName, .changedExternally, .writeFailed, .none:
+        case .changedExternally, .writeFailed:
+            String.kissmarkLocalized("파일이 읽기 전용이거나 다른 프로그램이 사용 중일 수 있습니다.")
+        case .invalidName, .none:
             String.kissmarkLocalized("문서 이름을 다시 확인하세요.")
         }
     }

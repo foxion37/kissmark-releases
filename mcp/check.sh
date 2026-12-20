@@ -122,13 +122,13 @@ printf '%s\n' \
   > "$REQ"
 call "$REQ"
 
-# tools/list names 5 tools
+# tools/list names 6 tools
 LIST_LINE="$(printf '%s\n' "$OUT" | grep '"id":2')"
-for tool in open_document recent_documents search_documents add_review_points review_status; do
+for tool in open_document recent_documents search_documents add_review_points review_status wait_for_review; do
   printf '%s' "$LIST_LINE" | grep -q "\"name\":\"$tool\""; check "tools/list contains $tool" $?
 done
 COUNT="$(printf '%s' "$LIST_LINE" | tr ',' '\n' | grep -c '"name":"' || true)"
-[ "$COUNT" -eq 5 ]; check "tools/list lists exactly 5 tools" $?
+[ "$COUNT" -eq 6 ]; check "tools/list lists exactly 6 tools" $?
 
 # recent_documents: newest first (deploy-plan before 배포노트)
 RECENT="$(printf '%s\n' "$OUT" | grep '"id":3')"
@@ -239,5 +239,50 @@ OUT="$(KISSMARK_STORE_DIR="$STORE" KISSMARK_BUNDLE_ID=com.example.missing "$BIN"
 check "add_review_points missing bundle is error" $(printf '%s\n' "$OUT" | grep '"id":2' | grep -q '"isError":true' && echo 0 || echo 1)
 QCOUNT="$(ls "$STORE/queue" 2>/dev/null | grep -c '\.json$' || true)"
 check "failed add_review_points leaves no queue file" $([ "$QCOUNT" = 0 ] && echo 0 || echo 1)
+
+# wait_for_review: runs off the reading thread (a ping is answered first), times out with event
+# "timeout", and returns as soon as the person presses 검토 완료 or (any_change) checks a point.
+# EOF stops a wait without a reply, so stdin stays open (`sleep`) for as long as each case needs.
+STORE_WAIT="$(mktemp -d)"
+cp "$STORE_V5/memory.sqlite" "$STORE_WAIT/memory.sqlite"
+WAIT_PATH="$DOCS/p2/deploy-plan.md"
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"'"$WAIT_PATH"'","timeout_seconds":1}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"ping"}' \
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"'"$WAIT_PATH"'","until":"soon"}}}' > "$REQ"
+OUT="$({ cat "$REQ"; sleep 3; } | KISSMARK_STORE_DIR="$STORE_WAIT" "$BIN")"
+WAIT="$(printf '%s\n' "$OUT" | grep '"id":2' | sed 's/\\"/"/g')"
+check "wait_for_review with no activity returns event timeout" $(printf '%s' "$WAIT" | grep -q '"event":"timeout"' && printf '%s' "$WAIT" | grep -q '"quote":"Still open."' && echo 0 || echo 1)
+PING_LINE="$(printf '%s\n' "$OUT" | grep -n '"id":3' | cut -d: -f1)"
+WAIT_LINE="$(printf '%s\n' "$OUT" | grep -n '"id":2' | cut -d: -f1)"
+check "ping is answered while a review wait runs" $([ "${PING_LINE:-99}" -lt "${WAIT_LINE:-0}" ] && echo 0 || echo 1)
+check "wait_for_review rejects an unknown until" $(printf '%s\n' "$OUT" | grep '"id":4' | grep -q '"isError":true' && echo 0 || echo 1)
+
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"'"$WAIT_PATH"'","timeout_seconds":30}}}' > "$REQ"
+( sleep 2; /usr/bin/sqlite3 "$STORE_WAIT/memory.sqlite" "UPDATE review_completions SET completed_at = 1700009999" ) &
+# The wait (30 s) outlives stdin (8 s): only a reply to the completion can land.
+OUT="$({ cat "$REQ"; sleep 8; } | KISSMARK_STORE_DIR="$STORE_WAIT" "$BIN")"
+wait
+WAIT="$(printf '%s\n' "$OUT" | grep '"id":2' | sed 's/\\"/"/g')"
+check "wait_for_review returns event completed after 검토 완료" $(printf '%s' "$WAIT" | grep -q '"event":"completed"' && echo 0 || echo 1)
+
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"'"$WAIT_PATH"'","timeout_seconds":30}}}' > "$REQ"
+OUT="$({ cat "$REQ"; sleep 2; } | KISSMARK_STORE_DIR="$STORE_WAIT" "$BIN")"
+check "EOF stops a pending wait without a reply" $(! printf '%s\n' "$OUT" | grep -q '"id":2' && echo 0 || echo 1)
+
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"'"$WAIT_PATH"'","until":"any_change","timeout_seconds":30}}}' > "$REQ"
+( sleep 2; /usr/bin/sqlite3 "$STORE_WAIT/memory.sqlite" "UPDATE review_points SET checked_at = 1700010000, checked_by = 'user', comment = 'ok' WHERE quote = 'Still open.'" ) &
+OUT="$({ cat "$REQ"; sleep 8; } | KISSMARK_STORE_DIR="$STORE_WAIT" "$BIN")"
+wait
+WAIT="$(printf '%s\n' "$OUT" | grep '"id":2' | sed 's/\\"/"/g')"
+check "wait_for_review any_change returns event changed when a point is checked" $(printf '%s' "$WAIT" | grep -q '"event":"changed"' && echo 0 || echo 1)
+rm -rf "$STORE_WAIT"
 
 exit $fail

@@ -82,12 +82,12 @@ enum KissmarkUpdateClient {
 enum KissmarkUpdateSettings {
     static let enabledKey = "kissmark-updates-enabled"
 
-    static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+    static func isEnabled(in defaults: UserDefaults = KissmarkDefaults.app) -> Bool {
         if defaults.object(forKey: enabledKey) == nil { return true }
         return defaults.bool(forKey: enabledKey)
     }
 
-    static func setEnabled(_ enabled: Bool, in defaults: UserDefaults = .standard) {
+    static func setEnabled(_ enabled: Bool, in defaults: UserDefaults = KissmarkDefaults.app) {
         defaults.set(enabled, forKey: enabledKey)
     }
 }
@@ -99,10 +99,13 @@ final class KissmarkUpdateController {
     private(set) var isChecking = false
     private(set) var errorMessage: String?
     var isEnabled: Bool {
-        didSet { KissmarkUpdateSettings.setEnabled(isEnabled) }
+        didSet { KissmarkUpdateSettings.setEnabled(isEnabled, in: defaults) }
     }
+    /// The store the toggle was read from is the one it is written back to.
+    private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = KissmarkDefaults.app) {
+        self.defaults = defaults
         isEnabled = KissmarkUpdateSettings.isEnabled(in: defaults)
     }
 

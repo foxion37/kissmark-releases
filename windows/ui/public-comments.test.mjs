@@ -12,7 +12,7 @@ const inDir = (dir, re) => readdirSync(dir).filter((n) => re.test(n) && !SKIP.ha
 const FILES = [
   ...inDir(ui, /\.(js|mjs)$|^shell\.css$/),
   ...inDir(join(win, "src-tauri", "src"), /\.rs$/),
-  ...["check.ps1", "sync-editor.mjs", "make-fixtures.mjs"].map((n) => join(win, "scripts", n)),
+  ...["check.ps1", "e2e.ps1", "e2e.mjs", "sync-editor.mjs", "make-fixtures.mjs"].map((n) => join(win, "scripts", n)),
   join(win, "..", ".github", "workflows", "windows.yml"),
 ];
 

@@ -60,7 +60,7 @@ enum KissmarkDocumentToolbarItems {
                 active: isSourceView,
                 disabled: !hasDocument || isSourceOnly,
                 accessibilityIdentifier: "document-source-button",
-                accessibilityValue: isSourceView ? "on" : "off"
+                accessibilityValue: String.kissmarkLocalized(isSourceView ? "on" : "off")
             ) {
                 workspace.toggleDocumentViewMode(undoManager: undoManager)
             },
@@ -71,7 +71,7 @@ enum KissmarkDocumentToolbarItems {
                 active: showsChanges,
                 disabled: !hasDocument,
                 accessibilityIdentifier: "document-changes-button",
-                accessibilityValue: showsChanges ? "on" : "off"
+                accessibilityValue: String.kissmarkLocalized(showsChanges ? "on" : "off")
             ) {
                 workspace.toggleDocumentChanges(undoManager: undoManager)
             },
@@ -82,7 +82,7 @@ enum KissmarkDocumentToolbarItems {
                 active: isFinding,
                 disabled: !hasDocument,
                 accessibilityIdentifier: "document-find-button",
-                accessibilityValue: isFinding ? "on" : "off",
+                accessibilityValue: String.kissmarkLocalized(isFinding ? "on" : "off"),
                 primary: true
             ) {
                 workspace.session?.find.present()

@@ -20,7 +20,7 @@ export class Surface {
     window.__kissmarkReceive = (m) => {
       // The shim calls through synchronously. Message literals carry their creating iframe's realm.
       // WindowProxy survives navigation, so check the realm and reject the outgoing Document during load.
-      if (m?.type === "ready" || isReviewMessage(m)) {
+      if (m?.type === "ready" || m?.type === "changesSeen" || isReviewMessage(m)) {
         const realmObject = iframe.contentWindow?.Object;
         if (!realmObject || !(m instanceof realmObject) || iframe.contentDocument === this.#retiringDocument) return;
         if (m.type === "ready") {

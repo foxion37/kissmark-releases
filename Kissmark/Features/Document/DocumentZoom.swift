@@ -33,13 +33,13 @@ enum DocumentZoom {
         }
     }
 
-    static func stored(in defaults: UserDefaults = .standard) -> Double {
+    static func stored(in defaults: UserDefaults = KissmarkDefaults.app) -> Double {
         clamped(defaults.object(forKey: storageKey) as? Double ?? actualSize)
     }
 
     /// Applies `command` to the stored level; `false` when it does nothing.
     @discardableResult
-    static func perform(_ command: Command, defaults: UserDefaults = .standard) -> Bool {
+    static func perform(_ command: Command, defaults: UserDefaults = KissmarkDefaults.app) -> Bool {
         guard let next = target(of: command, from: stored(in: defaults)) else { return false }
         defaults.set(next, forKey: storageKey)
         return true

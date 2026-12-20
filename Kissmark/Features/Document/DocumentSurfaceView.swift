@@ -20,6 +20,8 @@ struct DocumentSurfaceView: View {
     var review: DocumentReview? = nil
     var onReviewExpanded: ((Bool) -> Void)? = nil
     var onReviewAction: ((ReviewAction) -> Void)? = nil
+    /// 본 것으로 표시 on the 지난번 본 뒤 바뀐 곳 card.
+    var onChangesSeen: (() -> Void)? = nil
     /// Find-in-Document state (`nil` = no find). Its requests are sent to the surface.
     var find: DocumentFindModel? = nil
     @State private var surfaceError: String?
@@ -59,6 +61,7 @@ struct DocumentSurfaceView: View {
                 review: review,
                 onReviewExpanded: onReviewExpanded,
                 onReviewAction: onReviewAction,
+                onChangesSeen: onChangesSeen,
                 onInfoExpanded: onInfoExpanded,
                 findRequest: find?.request ?? DocumentFindRequest(),
                 onFindResult: { find?.receive($0) },
@@ -77,17 +80,21 @@ struct DocumentSurfaceView: View {
             .accessibilityIdentifier(mode == .read ? "document-reader" : "document-editor")
 
             if let surfaceError {
-                VStack(spacing: 12) {
+                VStack(spacing: KissmarkMetrics.emptyStateIconTitleGap) {
                     Text("문서 화면을 불러오지 못했습니다")
                         .font(KissmarkType.font(.headline))
                     Text(surfaceError)
                         .font(KissmarkType.font(.caption))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    Button(String.kissmarkLocalized("새로고침")) {
+                        NotificationCenter.default.post(name: .kissmarkReload, object: nil)
+                    }
+                    .accessibilityIdentifier("document-surface-error-reload")
                 }
-                .padding(24)
-                .frame(maxWidth: 360)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(KissmarkMetrics.surfaceErrorCardInset)
+                .frame(maxWidth: KissmarkMetrics.emptyStateMaxTextWidth)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: KissmarkMetrics.surfaceErrorCardRadius))
                 .accessibilityIdentifier("document-surface-error")
             }
         }
@@ -174,6 +181,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
     var review: DocumentReview?
     var onReviewExpanded: ((Bool) -> Void)?
     var onReviewAction: ((ReviewAction) -> Void)?
+    var onChangesSeen: (() -> Void)?
     var onInfoExpanded: ((Bool) -> Void)?
     var findRequest = DocumentFindRequest()
     var onFindResult: ((DocumentFindResult) -> Void)?
@@ -225,6 +233,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         context.coordinator.onInfoExpanded = onInfoExpanded
         context.coordinator.onReviewExpanded = onReviewExpanded
         context.coordinator.onReviewAction = onReviewAction
+        context.coordinator.onChangesSeen = onChangesSeen
         context.coordinator.onFindResult = onFindResult
         context.coordinator.update(find: findRequest)
         context.coordinator.update(text: text, mode: mode, viewMode: viewMode, style: style, info: info, review: review)
@@ -245,6 +254,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         context.coordinator.onInfoExpanded = onInfoExpanded
         context.coordinator.onReviewExpanded = onReviewExpanded
         context.coordinator.onReviewAction = onReviewAction
+        context.coordinator.onChangesSeen = onChangesSeen
         applyPaperColor(to: webView)
         context.coordinator.attach(
             webView,
@@ -282,6 +292,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         var onInfoExpanded: ((Bool) -> Void)?
         var onReviewExpanded: ((Bool) -> Void)?
         var onReviewAction: ((ReviewAction) -> Void)?
+        var onChangesSeen: (() -> Void)?
         var onFindResult: ((DocumentFindResult) -> Void)?
         private var findRequest = DocumentFindRequest()
         private var sentFindID = 0
@@ -402,7 +413,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
               var raw = atob('\(Self.base64(changes.baseline))');
               var bytes = Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });
               var baseline = new TextDecoder('utf-8').decode(bytes);
-              if (window.KissmarkEditor) { window.KissmarkEditor.setChanges({ enabled: \(changes.enabled ? "true" : "false"), baseline: baseline }); }
+              if (window.KissmarkEditor) { window.KissmarkEditor.setChanges({ enabled: \(changes.enabled ? "true" : "false"), baseline: baseline, notice: \(changes.notice ? "true" : "false") }); }
             })();
             """)
         }
@@ -527,6 +538,17 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
                 onReviewAction?(.comment(id: id, comment: comment))
             case "reviewComplete":
                 onReviewAction?(.complete)
+            case "reviewAddUser":
+                guard let quote = body["quote"] as? String,
+                      !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                onReviewAction?(.addUser(
+                    quote: quote, comment: body["comment"] as? String, heading: body["heading"] as? String
+                ))
+            case "reviewRemove":
+                guard let id = Self.pointID(body), id > 0 else { return }
+                onReviewAction?(.remove(id: id))
+            case "changesSeen":
+                onChangesSeen?()
             case "reviewExpanded":
                 guard let expanded = body["expanded"] as? Bool else { return }
                 onReviewExpanded?(expanded)

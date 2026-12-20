@@ -26,6 +26,7 @@ struct KissmarkApp: App {
             AppRootView()
                 .environment(updateController)
                 .environment(mirror)
+                .defaultAppStorage(KissmarkDefaults.app)
                 .frame(
                     minWidth: KissmarkWindowChrome.minimumContentSize.width,
                     minHeight: KissmarkWindowChrome.minimumContentSize.height
@@ -55,6 +56,7 @@ struct KissmarkApp: App {
             KissmarkSettingsView()
                 .environment(updateController)
                 .environment(mirror)
+                .defaultAppStorage(KissmarkDefaults.app)
         }
         .defaultSize(
             width: KissmarkMetrics.settingsDefaultSize.width,
@@ -66,6 +68,7 @@ struct KissmarkApp: App {
             AppRootView()
                 .environment(updateController)
                 .environment(mirror)
+                .defaultAppStorage(KissmarkDefaults.app)
         }
         .commands {
             openCommands
@@ -100,6 +103,9 @@ struct KissmarkApp: App {
             .keyboardShortcut("r", modifiers: [.command])
         }
         #if os(macOS)
+        CommandGroup(after: .saveItem) {
+            KissmarkExportCommands()
+        }
         CommandGroup(before: .toolbar) {
             KissmarkChangesCommand()
             Divider()
@@ -201,7 +207,8 @@ private struct KissmarkSidebarCommand: View {
 /// 실제 크기 · 확대 · 축소 in the View menu: the app-wide `DocumentZoom`. The key monitor
 /// (`KissmarkSearchShortcuts`) handles the keys first so the web view cannot take them.
 private struct KissmarkZoomCommands: View {
-    @AppStorage(DocumentZoom.storageKey) private var zoom = DocumentZoom.actualSize
+    // Commands sit outside the window's view environment, so the store is named here.
+    @AppStorage(DocumentZoom.storageKey, store: KissmarkDefaults.app) private var zoom = DocumentZoom.actualSize
 
     var body: some View {
         Group {

@@ -18,6 +18,9 @@ const LENGTH: usize = 160;
 /// A `search-result` batch goes out at this many results or this much time, whichever comes first.
 const BATCH: usize = 20;
 const BATCH_AGE: Duration = Duration::from_millis(150);
+/// Bodies above this size are matched by title only: reading and folding one costs about 17 times
+/// its size in memory, on every search.
+const MAX_BODY_BYTES: u64 = 8 << 20;
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct SearchResult {
@@ -181,6 +184,14 @@ pub fn run(
             done.skipped_online += 1;
             continue;
         }
+        let stem = Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BODY_BYTES) {
+            let title = nfc(&stem);
+            if find(&fold(&title).0, &needle).is_some() {
+                batch.push(SearchResult { path, title: title.iter().collect(), snippet: String::new() });
+            }
+            continue;
+        }
         let Ok(mut bytes) = fs::read(&path) else {
             done.failures.push(path);
             continue;
@@ -192,7 +203,6 @@ pub fn run(
             done.failures.push(path);
             continue;
         };
-        let stem = Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let title = nfc(&stem);
         let body = nfc(&text);
         let (title_fold, _) = fold(&title);
@@ -401,6 +411,20 @@ mod tests {
         let (r, done) = search(&state(t.path()), "needle");
         assert_eq!(titles(&r), ["free"]);
         assert_eq!(done.failures, [locked]);
+    }
+
+    #[test]
+    fn an_oversized_body_is_matched_by_title_only() {
+        let t = tmp();
+        let big = put(t.path(), "big.md", b"needle");
+        fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(MAX_BODY_BYTES + 1).unwrap();
+        let titled = put(t.path(), "needle big.md", b"needle");
+        fs::OpenOptions::new().write(true).open(&titled).unwrap().set_len(MAX_BODY_BYTES + 1).unwrap();
+        put(t.path(), "small.md", b"needle");
+        let (r, done) = search(&state(t.path()), "needle");
+        assert_eq!(titles(&r), ["needle big", "small"]);
+        assert_eq!(r[0].snippet, "");
+        assert!(done.failures.is_empty());
     }
 
     #[test]

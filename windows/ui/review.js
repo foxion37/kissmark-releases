@@ -1,4 +1,5 @@
 // The shared editor owns the card and its marks. Rust owns the document ID and stored status.
+import { sameSeen } from "./seen.js";
 const EXPANSION_KEY = "kissmark.review.expanded";
 
 export function isReviewMessage(message) {
@@ -18,20 +19,24 @@ export class Review {
     this.#formatDate = formatDate;
   }
 
-  open({ path, text }) {
+  // `onOpened({ path, text, seen })`: called once this attach is the current one, with the text the reader last
+  // acknowledged (`null`: none stored). Only a normal open passes it; a reattach of the open Document does not.
+  open({ path, text }, { onOpened } = {}) {
     if (this.#current?.path !== path) this.clear();
-    const current = { path, id: null, status: null };
+    const current = { path, id: null, status: null, seen: null };
     this.#current = current;
-    current.ready = this.#attach(current, text);
+    current.ready = this.#attach(current, text, onOpened);
     return current.ready;
   }
 
-  async #attach(current, text) {
+  async #attach(current, text, onOpened) {
     try {
-      const { documentId, status } = await this.#ipc.openReview(current.path, text);
+      const { documentId, status, seen = null } = await this.#ipc.openReview(current.path, text);
       if (this.#current !== current) return;
       current.id = documentId;
+      current.seen = seen;
       this.#publish(current, status);
+      onOpened?.({ path: current.path, text, seen });
     } catch {
       if (this.#current !== current) return;
       this.clear();
@@ -59,6 +64,35 @@ export class Review {
     }
   }
 
+  // Stores `text` as what the reader last acknowledged, unless that is what is stored already. It joins the same
+  // queue as the card's actions. Bookkeeping: a failure is not reported, and the next call tries again.
+  markSeen(text) {
+    const current = this.#current;
+    if (!current) return;
+    this.#enqueue(async () => {
+      if (this.#current !== current) return;
+      if (current.id === null) await current.ready;
+      if (this.#current !== current || current.id === null || sameSeen(current.seen, text)) return;
+      try {
+        // `null`: a stale attach, nothing stored.
+        if (await this.#ipc.reviewAction(current.id, { type: "seen", text })) current.seen = text;
+      } catch { /* see above */ }
+    });
+  }
+
+  // The reader's own save of `path`: stores `text` as seen at once, without the queue. A save made while leaving the
+  // Document runs inside the queued job that switches Documents, so a queued `markSeen` would only run after the
+  // switch and be dropped. The caller awaits this before it goes on. Failures are silent, like `markSeen`.
+  async markSaved(path, text) {
+    const current = this.#current;
+    if (current?.path !== path) return;
+    if (current.id === null) await current.ready;
+    if (current.id === null || sameSeen(current.seen, text)) return;
+    try {
+      if (await this.#ipc.reviewAction(current.id, { type: "seen", text })) current.seen = text;
+    } catch { /* bookkeeping */ }
+  }
+
   receive(message, snapshot) {
     const current = this.#current;
     if (!current) return;
@@ -76,6 +110,7 @@ export class Review {
       }
       try {
         const status = await this.#ipc.reviewAction(current.id, action);
+        if (action.type === "complete" && status) current.seen = action.text; // Rust stores it with the completion
         if (this.#current === current) this.#publish(current, status ?? current.status);
       } catch {
         if (this.#current !== current) return;
@@ -105,12 +140,19 @@ function reviewAction(message, snapshot) {
     return typeof message.expanded === "boolean" ? { type: "expanded", expanded: message.expanded } : null;
   }
   if (message.type === "reviewComplete") return { type: "complete", text: snapshot() };
+  // 내 코멘트: Rust trims and bounds the texts and refuses an empty quote.
+  if (message.type === "reviewAddUser") {
+    const { quote, comment, heading = null } = message;
+    const ok = typeof quote === "string" && typeof comment === "string" && (heading === null || typeof heading === "string");
+    return ok ? { type: "addUser", quote, comment, heading } : null;
+  }
   const { id } = message;
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   switch (message.type) {
     case "reviewCheck": return { type: "check", id };
     case "reviewUncheck": return { type: "uncheck", id };
     case "reviewComment": return typeof message.comment === "string" ? { type: "comment", id, comment: message.comment } : null;
+    case "reviewRemove": return { type: "remove", id }; // Rust removes only a point of source "user"
     default: return null;
   }
 }

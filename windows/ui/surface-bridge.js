@@ -4,10 +4,10 @@ import { isReviewMessage } from "./review.js";
 import { formatNumber, t } from "./i18n.js";
 
 const READY_TIMEOUT_SECONDS = 5;
-const NO_CHANGES = { enabled: false, baseline: "" }; // what a freshly loaded page shows
+const NO_CHANGES = { enabled: false, baseline: "", notice: false }; // what a freshly loaded page shows
 
 export class SurfaceBridge {
-  #commands; #onTextChange; #onError; #onReady; #onReview;
+  #commands; #onTextChange; #onError; #onReady; #onReview; #onChangesSeen;
   #isReady = false;
   #lastPushed = null; #lastMode = null; #lastViewMode = "render"; #lastInfo = null;
   #suppressNextPush = false;
@@ -16,12 +16,13 @@ export class SurfaceBridge {
   #lastChanges = NO_CHANGES; #pendingChanges = NO_CHANGES;
   #pendingReview = null;
 
-  constructor({ commands, onTextChange, onError, onReady, onReview }) {
+  constructor({ commands, onTextChange, onError, onReady, onReview, onChangesSeen }) {
     this.#commands = commands;
     this.#onTextChange = onTextChange;
     this.#onError = onError;
     this.#onReady = onReady;
     this.#onReview = onReview;
+    this.#onChangesSeen = onChangesSeen;
   }
 
   get isReady() { return this.#isReady; }
@@ -55,10 +56,11 @@ export class SurfaceBridge {
     if (this.#isReady) this.#commands.setReview?.(review);
   }
 
-  // 변경 표시: a snapshot of { enabled, baseline }, like `updateInfo`. It is sent when `enabled` flips (turning off sends the
-  // current baseline too) and when the baseline changes while on; a baseline change while staying off is not sent.
-  updateChanges({ enabled, baseline }) {
-    this.#pendingChanges = { enabled: !!enabled, baseline };
+  // 변경 표시: a snapshot of { enabled, baseline, notice }, like `updateInfo`. It is sent when `enabled` flips (turning off
+  // sends the current baseline too) and when the baseline or `notice` changes while on; a baseline change while staying
+  // off is not sent. `notice` (the 지난번 본 뒤 바뀐 곳 card) only counts while on.
+  updateChanges({ enabled, baseline, notice = false }) {
+    this.#pendingChanges = { enabled: !!enabled, baseline, notice: !!enabled && !!notice };
     if (this.#isReady) this.#pushIfNeeded();
   }
 
@@ -90,6 +92,9 @@ export class SurfaceBridge {
       case "error":
         console.error("editor error:", msg.message); // detail stays in the log; the UI gets localized text
         this.#onError(t("편집기 오류"));
+        break;
+      case "changesSeen": // 본 것으로 표시 on the 지난번 본 뒤 바뀐 곳 card
+        if (this.#isReady && this.#pendingChanges.notice) this.#onChangesSeen?.();
         break;
       default:
         if (this.#isReady && isReviewMessage(msg)) this.#onReview?.(msg);
@@ -129,7 +134,7 @@ export class SurfaceBridge {
       this.#commands.setDocumentInfo(this.#pendingInfo);
     }
     const c = this.#pendingChanges, l = this.#lastChanges;
-    if (c.enabled !== l.enabled || (c.enabled && c.baseline !== l.baseline)) {
+    if (c.enabled !== l.enabled || (c.enabled && (c.baseline !== l.baseline || c.notice !== l.notice))) {
       this.#lastChanges = c;
       this.#commands.setChanges(c);
     }

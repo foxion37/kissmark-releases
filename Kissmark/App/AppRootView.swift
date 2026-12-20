@@ -113,7 +113,7 @@ struct AppRootView: View {
             if !AppLaunchRoute.isUITestGate(),
                ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
                NSClassFromString("XCTestCase") == nil {
-                ThemeAccentOverrides.migrateLegacy(in: .standard, theme: theme, scheme: effectiveScheme)
+                ThemeAccentOverrides.migrateLegacy(in: KissmarkDefaults.app, theme: theme, scheme: effectiveScheme)
             }
             await updateController.refresh()
         }
@@ -217,7 +217,7 @@ struct AppRootView: View {
     /// UI-test runs share the app container with the user's installed copy, so their
     /// picks persist into a throwaway suite, never the real Folder bookmark.
     private static var uiTestBookmarks: FolderBookmarks {
-        FolderBookmarks(defaults: UserDefaults(suiteName: "kissmark.ui-test")!)
+        FolderBookmarks(defaults: KissmarkDefaults.app)
     }
 
     private static func makeUITestModel(
@@ -278,6 +278,22 @@ struct AppRootView: View {
                 selectedFolder: SelectedFolder(url: folderURL, bookmarkData: Data()),
                 bookmarks: uiTestBookmarks
             )
+        case "single-file":
+            // A lone Markdown Document handed over from outside: the single-file workspace
+            // (FolderControl menu, no 새 문서) without the parent-Folder prompt.
+            let folderURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("KissmarkUITestSingleFile", isDirectory: true)
+            try? FileManager.default.removeItem(at: folderURL)
+            try? FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+            let documentURL = folderURL.appendingPathComponent("Solo QA.md")
+            try? "# Solo QA\n\nSingle-file workspace fixture.\n".write(
+                to: documentURL,
+                atomically: true,
+                encoding: .utf8
+            )
+            let model = FolderSelectionModel(bookmarks: uiTestBookmarks)
+            model.openExternal(documentURL)
+            return model
         case "review":
             // Korean report with 결정 / 위험 / 할 일 sections: rule points for the 검토 card.
             let folderURL = FileManager.default.temporaryDirectory

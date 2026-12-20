@@ -8,6 +8,9 @@ struct ShortcutsSettingsView: View {
         Form {
             Section {
                 shortcutRow("폴더 열기", "⌘O")
+                shortcutRow("새 문서", "⌘N")
+                shortcutRow("수정", "⌘E")
+                shortcutRow("저장", "⌘S")
                 shortcutRow("새로고침", "⌘R")
                 shortcutRow("실행 취소", "⌘Z")
                 shortcutRow("다시 실행", "⇧⌘Z")
@@ -17,6 +20,16 @@ struct ShortcutsSettingsView: View {
                 KissmarkSettingsSectionHeader(title: "문서")
             } footer: {
                 Text("새로고침은 창 전체를 디스크에서 다시 불러오고 열린 문서를 다시 엽니다. 저장되지 않은 변경이 있으면 새로고침하지 않습니다. 텍스트 정리는 설정 › 일반에서 끌 수 있습니다. 편집 모드에서만 동작합니다.")
+            }
+            .kissmarkSettingsRowInsets()
+
+            Section {
+                shortcutRow("문서에서 찾기…", "⌘F")
+                shortcutRow("다음 찾기", "⌘G")
+                shortcutRow("이전 찾기", "⇧⌘G")
+                shortcutRow("문서 검색…", "⇧⌘F")
+            } header: {
+                KissmarkSettingsSectionHeader(title: "검색")
             }
             .kissmarkSettingsRowInsets()
 

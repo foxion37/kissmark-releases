@@ -85,6 +85,12 @@ struct DocumentFileStore {
         return try load(from: destination)
     }
 
+    /// The file's version as it is on disk now, without reading its text. The open Document polls
+    /// it to notice a write from outside the app (an agent rewriting the file).
+    func currentVersion(of url: URL) throws -> DocumentFileVersion {
+        try version(of: url)
+    }
+
     private func version(of url: URL) throws -> DocumentFileVersion {
         let attributes = try fileManager.attributesOfItem(atPath: url.path)
         return DocumentFileVersion(
@@ -92,5 +98,25 @@ struct DocumentFileStore {
             fileSize: (attributes[.size] as? NSNumber)?.uint64Value ?? 0,
             creationDate: attributes[.creationDate] as? Date
         )
+    }
+}
+
+/// What the open Document does when its file changed on disk behind its back (ADR 0028, Updates).
+enum DocumentDiskChange: Equatable {
+    /// The disk still holds the version the session read or wrote last.
+    case unchanged
+    /// Read Mode with nothing unsaved: show the disk's text in place.
+    case reload
+    /// Edit Mode or unsaved text: keep the user's text; the next save reports the conflict.
+    case keepEdits
+
+    static func decide(
+        sessionVersion: DocumentFileVersion,
+        diskVersion: DocumentFileVersion,
+        mode: DocumentMode,
+        isDirty: Bool
+    ) -> DocumentDiskChange {
+        guard diskVersion != sessionVersion else { return .unchanged }
+        return mode == .read && !isDirty ? .reload : .keepEdits
     }
 }

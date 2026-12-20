@@ -24,7 +24,7 @@ Current releases are ad-hoc signed and not notarized by Apple. Follow the releas
 - 업데이트 확인은 새 버전을 알리고 [최신 릴리스](https://github.com/foxion37/kissmark-releases/releases/latest)를 브라우저에서 엽니다. 설치 파일은 사용자가 내려받아 실행합니다.
 - WebView2 런타임이 없는 PC에서는 설치 중에 내려받으므로 인터넷 연결이 필요합니다.
 - UTF-8 Markdown만 엽니다. CP949나 EUC-KR 파일은 열 수 없습니다.
-- 앱과 설치 화면은 한국어와 영어를 지원합니다. 설치에 포함된 `kissmark-mcp.exe`를 Claude Code, Codex, OMP에 등록할 수 있습니다. PowerShell 사용자 공통 등록 예시는 `& "$env:LOCALAPPDATA\Kissmark\kissmark-mcp.exe" install --client codex --scope user`입니다. 전체 명령은 [설치 안내](INSTALL.md#windows-설치)에 있습니다. Windows에서 실행 중인 Codex 세션 검색과 MCP 문서 기록 도구는 지원하지 않습니다.
+- 앱과 설치 화면은 한국어, 영어, 일본어, 간체 중국어를 지원합니다. 설치에 포함된 `kissmark-mcp.exe`를 Claude Code, Codex, OMP에 등록할 수 있습니다. PowerShell 사용자 공통 등록 예시는 `& "$env:LOCALAPPDATA\Kissmark\kissmark-mcp.exe" install --client codex --scope user`입니다. 전체 명령은 [설치 안내](INSTALL.md#windows-설치)에 있습니다. Windows에서 실행 중인 Codex 세션 검색과 MCP 문서 기록 도구는 지원하지 않습니다.
 - Windows 11 x64 한 대를 기준으로 검증합니다. Windows 10, WebView2가 없는 PC, 다른 표준 사용자, 그래픽 설치·제거 화면, 로그인한 데스크톱에서 시험 설치본 실행, 기존 설치 위 업그레이드, SmartScreen 경고와 스마트 앱 컨트롤 차단, 150% 배율, 물리 키보드와 한글 IME, SMB·FAT·exFAT, OneDrive 등 실제 클라우드 저장소, 실제 Claude Code·Codex·OMP 설정 등록, 두 번째 사용자와의 MCP 연결은 이번 릴리스의 검증 범위 밖입니다. 실행 환경과 결과는 첨부된 `validation.json`에 기록합니다.
 
 Each release also carries an unsigned Windows installer, `Kissmark-<version>-windows-x64-setup-<commit>.exe`. It installs for the current user without administrator rights and does not change the `.md` association. See the Windows section of [INSTALL.md](INSTALL.md).
@@ -33,7 +33,7 @@ Each release also carries an unsigned Windows installer, `Kissmark-<version>-win
 - The update check shows a notice and opens the [latest release](https://github.com/foxion37/kissmark-releases/releases/latest) in the browser. Download and run the installer yourself.
 - On a PC without the WebView2 runtime the installer downloads it, so it needs an internet connection.
 - Only UTF-8 Markdown opens; CP949 and EUC-KR files do not.
-- The app and installer support Korean and English. Register the bundled `kissmark-mcp.exe` with Claude Code, Codex, or OMP. For example, run `& "$env:LOCALAPPDATA\Kissmark\kissmark-mcp.exe" install --client codex --scope user` in PowerShell for user-wide Codex registration. See [INSTALL.md](INSTALL.md#windows-installation) for all commands. Windows does not support discovery of running Codex sessions or the MCP document-history tools.
+- The app and installer support Korean, English, Japanese and Simplified Chinese. Register the bundled `kissmark-mcp.exe` with Claude Code, Codex, or OMP. For example, run `& "$env:LOCALAPPDATA\Kissmark\kissmark-mcp.exe" install --client codex --scope user` in PowerShell for user-wide Codex registration. See [INSTALL.md](INSTALL.md#windows-installation) for all commands. Windows does not support discovery of running Codex sessions or the MCP document-history tools.
 - Validation targets one Windows 11 x64 PC. Windows 10, a PC without WebView2, a second standard user, graphical install and uninstall screens, launching the test copy on the signed-in desktop, upgrading an existing installation, SmartScreen and Smart App Control prompts or blocks, 150% scaling, physical keyboard input and Hangul IME, SMB/FAT/exFAT, real cloud storage such as OneDrive, real Claude Code/Codex/OMP configuration registration, and cross-user MCP connections are outside this release's verification scope. The attached `validation.json` records the runtime and results.
 
 Windows 빌드는 Windows에서 저장소 루트의 `pwsh windows/scripts/check.ps1`로 합니다. 에디터 테스트, 셸 테스트, `cargo test --locked`, `tauri build`를 차례로 실행하고 설치 파일의 경로와 SHA-256을 출력합니다. PowerShell 7(`pwsh`), Node 24, Rust 1.92 이상(MSVC)과 Git이 필요하고, 저장소는 `core.autocrlf=false`로 받아야 합니다(`git clone -c core.autocrlf=false …`).
@@ -44,16 +44,18 @@ To build for Windows, run `pwsh windows/scripts/check.ps1` from the repository r
 
 - **읽기와 편집:** 폴더 탐색, 읽기·편집 모드, 자동 저장, Markdown 원문 보기.
   - **Read and edit:** folder browsing, read/edit modes, autosave, and Markdown source view.
-- **검토와 기록:** 검토 카드, 본문 강조, 코멘트, 최근 문서와 로컬 검색.
-  - **Review and history:** review cards, highlights, comments, recent documents, and local search.
+- **검토와 기록:** 검토 카드, 본문 강조, 코멘트, 최근 문서와 로컬 검색. 에이전트가 고친 문서는 자동으로 다시 보여 주고, 지난번 본 뒤 바뀐 곳을 표시합니다.
+  - **Review and history:** review cards, highlights, comments, recent documents, and local search. Documents an agent changes refresh automatically, with changes since you last viewed marked.
+- **다이어그램, 수식, 내보내기:** Mermaid·수식 코드 블록을 그리고, PDF·Word·PowerPoint·한글(.hwpx)·Google 드라이브·Notion으로 내보냅니다.
+  - **Diagrams, math and export:** Mermaid and math code blocks render, and documents export to PDF, Word, PowerPoint, Hangul (.hwpx), Google Drive and Notion.
 - **문서 내 검색:** 오른쪽 위 돋보기 또는 ⌘F로 본문 위 찾기 바를 엽니다. 대소문자·단어·정규식 조건, ⌘G / ⇧⌘G 이동, Escape 닫기를 지원합니다.
   - **Find in Document:** the top-right magnifier or ⌘F opens a clearly separated find bar above the body, with case/word/regex options and ⌘G / ⇧⌘G navigation.
 - **문서 검색:** 사이드바 토글 옆 문서+돋보기 버튼으로 검색창을 여닫습니다. 기본은 숨김이며, 펼치면 헤더 구분선 아래 여백을 두고 나타납니다. Enter 또는 검색 버튼으로 폴더 전체·열어 본 문서에서 찾습니다. 검색어는 숨기거나 패널을 닫아도 유지되며 ⇧⌘F도 사용할 수 있습니다.
   - **Search Documents:** the document-and-magnifier button beside the sidebar toggle reveals/hides the field. It starts hidden and retains its query. Return or the submit button opens Folder / Opened Documents results; ⇧⌘F remains available.
 - **문서 관리:** 보관 폴더로 복사하고, 선택한 미러 폴더에 한 방향 사본을 저장합니다.
   - **Document management:** copy documents to an archive and maintain one-way copies in selected mirror folders.
-- **언어와 모양:** 한국어·영어 UI, 테마, 글자 크기와 간격, 영문 OS 기본·Inter 글꼴 선택. 언어와 영문 글꼴은 다음 실행부터 적용하며 문서 원문은 번역하지 않습니다.
-  - **Language and appearance:** Korean/English UI, themes, text size and spacing, and OS-default/Inter English fonts. Language and English-font changes apply on the next launch; document content is never translated.
+- **언어와 모양:** 한국어·영어·일본어·간체 중국어 UI, 테마, 글자 크기와 간격, 영문 OS 기본·Inter 글꼴 선택. 언어와 영문 글꼴은 다음 실행부터 적용하며 문서 원문은 번역하지 않습니다.
+  - **Language and appearance:** Korean, English, Japanese and Simplified Chinese UI, themes, text size and spacing, and OS-default/Inter English fonts. Language and English-font changes apply on the next launch; document content is never translated.
 
 기록과 검토 정보는 이 Mac의 앱 컨테이너 안에 있는 SQLite에 저장됩니다. 문서 파일의 동기화와 앱의 로컬 검토 기록은 별개입니다.
 
@@ -82,6 +84,7 @@ The app bundles `kissmark-mcp` at `Contents/Helpers/kissmark-mcp` and the Claude
 | `open_document` | 문서 열기 / Open a document |
 | `add_review_points` | 검토 항목 추가 / Add review points |
 | `review_status` | 검토 결과 읽기 / Read review status |
+| `wait_for_review` | 검토 완료까지 기다렸다가 결과 받기 / Wait for the review to finish, then read it |
 | `recent_documents` | 최근 문서 조회 / List recent documents |
 | `search_documents` | 기록된 문서 검색 / Search recorded documents |
 

@@ -7,6 +7,8 @@ export const discoverConnectionClients = () => call("discover_connection_clients
 
 export const readDocument = (path) => call("read_document", { path });
 export const openDocument = (path) => call("open_document", { path });
+// The open Document's version on disk, without its text: polled to notice an outside write (disk-watch.js).
+export const documentVersion = (path) => call("document_version", { path });
 export const closeDocument = () => call("close_document");
 export const openReview = (path, text) => call("review_open", { path, text });
 export const reviewAction = (documentId, action) => call("review_action", { documentId, action });

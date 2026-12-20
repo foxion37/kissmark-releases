@@ -132,7 +132,7 @@ enum FolderBookmarkKind: Hashable {
 struct FolderBookmarks {
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = KissmarkDefaults.app) {
         self.defaults = defaults
     }
 

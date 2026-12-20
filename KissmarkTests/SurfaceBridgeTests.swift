@@ -20,7 +20,7 @@ struct SurfaceBridgeTests {
             log.append("review:\(review.points.count),\(review.expanded)")
         }
         func setChanges(_ changes: DocumentChanges) {
-            log.append("changes:\(changes.enabled),\(changes.baseline)")
+            log.append("changes:\(changes.enabled),\(changes.baseline)" + (changes.notice ? ",notice" : ""))
         }
     }
 
@@ -90,6 +90,20 @@ struct SurfaceBridgeTests {
         bridge.didStartLoading()
         bridge.receive(.ready(markdown: "# A", mode: .read))
         #expect(recorder.log.last == "changes:false,# Old", "a crash reload re-sends the changes")
+    }
+
+    @Test("The 지난번 본 뒤 바뀐 곳 notice travels with the changes and a flip alone is pushed")
+    func changesNoticeIsPushed() {
+        let (bridge, recorder, _, _) = makeBridge()
+        bridge.didStartLoading()
+        bridge.update(text: "# A", mode: .read, viewMode: .render, style: [:])
+        #expect(DocumentChanges(enabled: true, baseline: "# Old").notice == false, "missing notice is false")
+        bridge.update(changes: DocumentChanges(enabled: true, baseline: "# Old", notice: true))
+        bridge.receive(.ready(markdown: "# A", mode: .read))
+        #expect(recorder.log.last == "changes:true,# Old,notice")
+
+        bridge.update(changes: DocumentChanges(enabled: true, baseline: "# Old", notice: false))
+        #expect(recorder.log.last == "changes:true,# Old", "clearing the notice alone is a change")
     }
 
     @Test("Nothing is pushed before ready; ready seeds the last-pushed state")

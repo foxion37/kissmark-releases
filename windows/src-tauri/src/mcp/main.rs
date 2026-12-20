@@ -1,8 +1,10 @@
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc::{self, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 #[path = "path.rs"]
@@ -27,6 +29,11 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Tool calls that may wait behind the one being delivered. More are refused as busy, so reading
 /// stdin, and with it the presence ping replies, never blocks.
 const MAX_QUEUED_CALLS: usize = 8;
+/// `wait_for_review` calls that may run at once, each on its own thread beside the delivery worker.
+const MAX_WAITS: usize = 8;
+const WAIT_DEFAULT_SECS: u64 = 600;
+const WAIT_MAX_SECS: u64 = 3600;
+const WAIT_POLL: Duration = Duration::from_secs(1);
 
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
@@ -56,12 +63,28 @@ impl<W: Write> Output<W> {
 /// or noticing EOF. EOF or a stdio error stops presence at once, even during a delivery; a clean
 /// EOF then still waits for the accepted deliveries so their responses are written.
 fn serve_stdio<W: Write + Send + 'static>(
+    input: impl BufRead,
+    output: W,
+    deliver: impl FnMut(Call) -> Result<String, Reason> + Send + 'static,
+    presence: &Presence,
+) -> io::Result<()> {
+    serve_stdio_with(input, output, deliver, Arc::new(wait_for_review), presence)
+}
+
+/// `wait_for_review` for one call: `Ok(None)` when it was cancelled (no reply is sent then).
+type WaitFn = dyn Fn(Call, &dyn Fn() -> bool) -> Result<Option<String>, Reason> + Send + Sync;
+
+/// `serve_stdio` with the review wait passed in. Waits run on their own threads, so a pending review never holds up
+/// a delivery, a status call or a ping. EOF means the client is gone: every wait stops without a reply.
+fn serve_stdio_with<W: Write + Send + 'static>(
     mut input: impl BufRead,
     output: W,
     mut deliver: impl FnMut(Call) -> Result<String, Reason> + Send + 'static,
+    wait: Arc<WaitFn>,
     presence: &Presence,
 ) -> io::Result<()> {
     let output = Arc::new(Output(Mutex::new(output)));
+    let mut waits = Waits { run: wait, cancelled: Arc::default(), threads: Vec::new() };
     let (queue, jobs) = mpsc::sync_channel::<(Value, Call)>(MAX_QUEUED_CALLS);
     let worker = {
         let (output, presence) = (output.clone(), presence.clone());
@@ -78,20 +101,79 @@ fn serve_stdio<W: Write + Send + 'static>(
             }
         })
     };
-    let result = serve_requests(&mut input, &output, &queue, presence);
+    let result = serve_requests(&mut input, &output, &queue, &mut waits, presence);
     presence.stop();
     presence.join();
     drop(queue);
+    waits.close();
     if result.is_ok() {
         let _ = worker.join();
+        waits.join();
     }
     result
+}
+
+/// The running `wait_for_review` calls. A cancelled id (or EOF, which cancels all) ends its wait at the next poll.
+struct Waits {
+    run: Arc<WaitFn>,
+    cancelled: Arc<Mutex<WaitCancels>>,
+    threads: Vec<thread::JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct WaitCancels {
+    ids: HashSet<String>,
+    all: bool,
+}
+
+impl Waits {
+    fn start<W: Write + Send + 'static>(&mut self, id: Value, call: Call, output: &Arc<Output<W>>) -> io::Result<()> {
+        self.threads.retain(|thread| !thread.is_finished());
+        if self.threads.len() >= MAX_WAITS {
+            return output.send(&tool_result(id, &refusal(Reason::Busy), true));
+        }
+        let (run, cancelled, output) = (self.run.clone(), self.cancelled.clone(), output.clone());
+        self.threads.push(thread::spawn(move || {
+            let key = id.to_string();
+            let is_cancelled = || {
+                let cancels = cancelled.lock().unwrap_or_else(PoisonError::into_inner);
+                cancels.all || cancels.ids.contains(&key)
+            };
+            let reply = match run(call, &is_cancelled) {
+                Ok(Some(text)) => Some(tool_result(id, &text, false)),
+                Ok(None) => None,
+                Err(reason) => Some(tool_result(id, &refusal(reason), true)),
+            };
+            cancelled.lock().unwrap_or_else(PoisonError::into_inner).ids.remove(&key);
+            if let Some(reply) = reply {
+                let _ = output.send(&reply);
+            }
+        }));
+        Ok(())
+    }
+
+    fn cancel(&self, id: &Value) {
+        if id.is_string() || id.is_number() {
+            self.cancelled.lock().unwrap_or_else(PoisonError::into_inner).ids.insert(id.to_string());
+        }
+    }
+
+    fn close(&self) {
+        self.cancelled.lock().unwrap_or_else(PoisonError::into_inner).all = true;
+    }
+
+    fn join(self) {
+        for thread in self.threads {
+            let _ = thread.join();
+        }
+    }
 }
 
 fn serve_requests<W: Write + Send + 'static>(
     input: &mut impl BufRead,
     output: &Arc<Output<W>>,
     queue: &mpsc::SyncSender<(Value, Call)>,
+    waits: &mut Waits,
     presence: &Presence,
 ) -> io::Result<()> {
     let mut frame = Vec::new();
@@ -110,6 +192,10 @@ fn serve_requests<W: Write + Send + 'static>(
         if presence.receive_response(&request) {
             continue;
         }
+        if request["method"] == "notifications/cancelled" && request.get("id").is_none() {
+            waits.cancel(&request["params"]["requestId"]);
+            continue;
+        }
         match respond(&request) {
             Outcome::Silent => {}
             Outcome::Reply(reply) => output.send(&reply)?,
@@ -121,6 +207,7 @@ fn serve_requests<W: Write + Send + 'static>(
                 let output = output.clone();
                 presence.did_initialize(move |ping| output.send(ping));
             }
+            Outcome::Deliver(id, call) if matches!(call.tool, Tool::Wait(_)) => waits.start(id, call, output)?,
             Outcome::Deliver(id, path) => match queue.try_send((id, path)) {
                 Ok(()) => {}
                 Err(TrySendError::Full((id, _))) => output.send(&tool_result(id, &refusal(Reason::Busy), true))?,
@@ -196,6 +283,20 @@ enum Tool {
     Open(Vec<review::AgentPoint>),
     Add(Vec<review::AgentPoint>),
     Status,
+    Wait(WaitSpec),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WaitSpec {
+    timeout: Duration,
+    until: Until,
+}
+
+/// `completed` returns on 검토 완료 only; `any_change` also on a point checked, unchecked or commented.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Until {
+    Completed,
+    AnyChange,
 }
 
 fn tools() -> Value {
@@ -232,9 +333,25 @@ fn tools() -> Value {
             "description":concat!("Report the review state of a document: completion time and its review points in creation order. ",
                 "A point's checked_at is null while it is unchecked. checked_by is \"user\" when the person checked that point ",
                 "themselves (possibly with a comment) and \"completion\" when pressing Review complete checked it as one of the ",
-                "remaining points, which does not show they looked at it individually. Read-only."),
+                "remaining points, which does not show they looked at it individually. ",
+                "Points with source \"user\" are ones the person added by selecting text in the document: quote is the selected text and comment is their remark. ",
+                "Read-only."),
             "inputSchema":{"type":"object", "required":["path"], "properties":{
                 "path":{"type":"string", "description":"Path of the document; relative paths resolve against the server's working directory."}
+            }}
+        },
+        {
+            "name":"wait_for_review",
+            "description":concat!("Wait until the person finishes reviewing a document in Kissmark, then return its review state: ",
+                "the same report as review_status plus \"event\". Call it after open_document or add_review_points when you ",
+                "should continue once the review is done, instead of polling review_status. event is \"completed\" when they ",
+                "pressed Review complete after this call started, \"changed\" (only with until \"any_change\") when they checked, ",
+                "unchecked or commented on a point, and \"timeout\" when timeout_seconds passed first; call it again to keep ",
+                "waiting. Read-only."),
+            "inputSchema":{"type":"object", "required":["path"], "properties":{
+                "path":{"type":"string", "description":"Path of the document; relative paths resolve against the server's working directory."},
+                "timeout_seconds":{"type":"integer", "description":format!("How long to wait before returning with event \"timeout\" (1-{WAIT_MAX_SECS}, default {WAIT_DEFAULT_SECS}).")},
+                "until":{"type":"string", "enum":["completed", "any_change"], "description":"\"completed\" (default) returns when the person presses Review complete; \"any_change\" also returns when they check, uncheck or comment on a point."}
             }}
         }
     ]})
@@ -244,6 +361,8 @@ fn parse_call(name: &str, arguments: &Value) -> Result<Call, String> {
     let path = arguments["path"].as_str().filter(|p| !p.is_empty()).ok_or("Missing required argument: path")?;
     let tool = if name == "review_status" {
         Tool::Status
+    } else if name == "wait_for_review" {
+        Tool::Wait(parse_wait(arguments)?)
     } else {
         let points = parse_points(arguments)?;
         if name == "open_document" {
@@ -255,6 +374,20 @@ fn parse_call(name: &str, arguments: &Value) -> Result<Call, String> {
         }
     };
     Ok(Call { path: path.into(), tool })
+}
+
+fn parse_wait(arguments: &Value) -> Result<WaitSpec, String> {
+    let until = match arguments.get("until").and_then(Value::as_str) {
+        None | Some("completed") => Until::Completed,
+        Some("any_change") => Until::AnyChange,
+        Some(_) => return Err("until must be \"completed\" or \"any_change\"".into()),
+    };
+    let seconds = match arguments.get("timeout_seconds") {
+        None | Some(Value::Null) => WAIT_DEFAULT_SECS,
+        Some(value) => value.as_f64().filter(|n| n.is_finite()).ok_or("timeout_seconds must be a number")?
+            .clamp(1.0, WAIT_MAX_SECS as f64) as u64,
+    };
+    Ok(WaitSpec { timeout: Duration::from_secs(seconds), until })
 }
 
 fn parse_points(arguments: &Value) -> Result<Vec<review::AgentPoint>, String> {
@@ -318,7 +451,7 @@ fn respond(request: &Value) -> Outcome {
         "ping" => json!({}),
         "tools/list" => tools(),
         "tools/call" => {
-            let Some(name @ ("open_document" | "add_review_points" | "review_status")) = params["name"].as_str() else {
+            let Some(name @ ("open_document" | "add_review_points" | "review_status" | "wait_for_review")) = params["name"].as_str() else {
                 return Outcome::Reply(error(id, -32602, "Unknown tool"));
             };
             return match parse_call(name, &params["arguments"]) {
@@ -343,6 +476,8 @@ fn deliver(call: Call) -> Result<String, Reason> {
     let points = match call.tool {
         Tool::Open(points) | Tool::Add(points) => points,
         Tool::Status => return review_status(&review_data_dir()?, &cwd, &path),
+        // serve_requests runs waits on their own threads; one never reaches the delivery worker.
+        Tool::Wait(_) => return Err(Reason::InvalidReply),
     };
     let count = points.len();
     let id = REQUEST_ID.fetch_add(1, Ordering::Relaxed);
@@ -371,18 +506,98 @@ fn review_data_dir() -> Result<std::path::PathBuf, Reason> {
 
 #[cfg(windows)]
 fn review_status(dir: &std::path::Path, cwd: &std::path::Path, path: &std::path::Path) -> Result<String, Reason> {
-    // The working project's Git root matches the Mac's project default. An ordinary Folder uses cwd.
+    check_review_project(cwd, path)?;
+    let status = review::read_canonical_status(dir, path).map_err(|_| Reason::ReviewUnavailable)?;
+    status_json(path, status, None)
+}
+
+/// The working project's Git root matches the Mac's project default. An ordinary Folder uses cwd.
+#[cfg(windows)]
+fn check_review_project(cwd: &std::path::Path, path: &std::path::Path) -> Result<(), Reason> {
     let cwd = dunce::canonicalize(cwd).map_err(|_| Reason::InvalidPath)?;
     let project = cwd.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(&cwd);
     if !path.starts_with(project) { return Err(Reason::OutsideReviewProject); }
+    Ok(())
+}
+
+/// The review_status report; `wait_for_review` adds its `event`.
+#[cfg(windows)]
+fn status_json(path: &std::path::Path, status: review::Status, event: Option<&str>) -> Result<String, Reason> {
     let shown_path = path.to_str().ok_or(Reason::InvalidPath)?;
-    let status = review::read_canonical_status(dir, path).map_err(|_| Reason::ReviewUnavailable)?;
     let points: Vec<_> = status.points.into_iter().map(|point| json!({
         "id":point.id, "source":point.source, "kind":point.kind, "heading":point.heading,
         "quote":point.quote, "note":point.note, "agent":point.agent, "comment":point.comment,
         "checked_at":point.checked_at.and_then(iso_time), "checked_by":point.checked_by,
     })).collect();
-    Ok(json!({"path":shown_path, "completed_at":status.completed_at.and_then(iso_time), "points":points}).to_string())
+    let mut report = json!({"path":shown_path, "completed_at":status.completed_at.and_then(iso_time), "points":points});
+    if let Some(event) = event { report["event"] = json!(event); }
+    Ok(report.to_string())
+}
+
+#[cfg(windows)]
+fn wait_for_review(call: Call, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, Reason> {
+    let Tool::Wait(spec) = call.tool else { return Err(Reason::InvalidReply) };
+    let cwd = std::env::current_dir().map_err(|_| Reason::InvalidPath)?;
+    let path = document_path::from_helper(&call.path, &cwd)?;
+    check_review_project(&cwd, &path)?;
+    let dir = review_data_dir()?;
+    let read = || review::read_canonical_status(&dir, &path).map_err(|_| Reason::ReviewUnavailable);
+    match poll_review(read, spec, WAIT_POLL, cancelled)? {
+        Some((status, event)) => status_json(&path, status, Some(event)).map(Some),
+        None => Ok(None),
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_for_review(_: Call, _: &dyn Fn() -> bool) -> Result<Option<String>, Reason> {
+    Err(Reason::PipeUnavailable)
+}
+
+/// What `wait_for_review` compares between polls, as on the Mac: the completion time and every checked point's check
+/// time, checker and comment. Rule points a disk change regenerates are unchecked, so they never count as activity.
+#[derive(Debug, PartialEq, Eq)]
+struct ReviewSignature {
+    completed_at: Option<i64>,
+    checks: Vec<(u32, i64, Option<review::CheckedBy>, Option<String>)>,
+}
+
+impl ReviewSignature {
+    fn of(status: &review::Status) -> Self {
+        let mut checks: Vec<_> = status.points.iter()
+            .filter_map(|p| p.checked_at.map(|at| (p.id, at, p.checked_by, p.comment.clone())))
+            .collect();
+        checks.sort_unstable_by_key(|check| check.0);
+        Self { completed_at: status.completed_at, checks }
+    }
+
+    /// The event the change from `baseline` means, or `None` to keep waiting.
+    fn event(&self, baseline: &Self, until: Until) -> Option<&'static str> {
+        if self.completed_at.is_some() && self.completed_at != baseline.completed_at { return Some("completed"); }
+        if until == Until::AnyChange && self.checks != baseline.checks { return Some("changed"); }
+        None
+    }
+}
+
+/// Reads the review every `interval` until it reaches `spec.until` or `spec.timeout` passes (event `timeout`).
+/// `Ok(None)` when cancelled.
+fn poll_review(
+    read: impl Fn() -> Result<review::Status, Reason>,
+    spec: WaitSpec,
+    interval: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<(review::Status, &'static str)>, Reason> {
+    let start = Instant::now();
+    let baseline = ReviewSignature::of(&read()?);
+    loop {
+        let remaining = spec.timeout.saturating_sub(start.elapsed());
+        if !remaining.is_zero() { thread::sleep(remaining.min(interval)); }
+        if cancelled() { return Ok(None); }
+        let status = read()?;
+        if let Some(event) = ReviewSignature::of(&status).event(&baseline, spec.until) {
+            return Ok(Some((status, event)));
+        }
+        if start.elapsed() >= spec.timeout { return Ok(Some((status, "timeout"))); }
+    }
 }
 
 #[cfg(windows)]

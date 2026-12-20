@@ -22,9 +22,6 @@ var clientHost: String?
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-/// JSON-safe optional string (nil becomes NSNull, which serializes as null).
-func jsonValue(_ string: String?) -> Any { string ?? NSNull() }
-
 /// Schema of one review point, shared by `open_document` and `add_review_points`.
 let reviewPointSchema: [String: Any] = [
     "type": "object",
@@ -151,7 +148,9 @@ let reviewStatusTool: [String: Any] = [
     "description": "Report the review state of a document: completion time and its review points in creation order. "
         + "A point's checked_at is null while it is unchecked. checked_by is \"user\" when the person checked that point "
         + "themselves (possibly with a comment) and \"completion\" when pressing Review complete checked it as one of the "
-        + "remaining points, which does not show they looked at it individually. Read-only.",
+        + "remaining points, which does not show they looked at it individually. "
+        + "Points with source \"user\" are ones the person added by selecting text in the document: quote is the "
+        + "selected text and comment is their remark. Read-only.",
     "inputSchema": [
         "type": "object",
         "properties": [
@@ -164,7 +163,37 @@ let reviewStatusTool: [String: Any] = [
     ]
 ]
 
-enum ToolError: Error { case message(String) }
+let reviewWaitTimeoutRange = 1...3600
+let reviewWaitDefaultTimeout = 600
+
+let waitForReviewTool: [String: Any] = [
+    "name": "wait_for_review",
+    "description": "Wait until the person finishes reviewing a document in Kissmark, then return its review state: "
+        + "the same report as review_status plus \"event\". Call it after open_document or add_review_points when you "
+        + "should continue once the review is done, instead of polling review_status. event is \"completed\" when they "
+        + "pressed Review complete after this call started, \"changed\" (only with until \"any_change\") when they checked, "
+        + "unchecked or commented on a point, and \"timeout\" when timeout_seconds passed first; call it again to keep "
+        + "waiting. Read-only.",
+    "inputSchema": [
+        "type": "object",
+        "properties": [
+            "path": [
+                "type": "string",
+                "description": "Path of the document; relative paths resolve against the server's working directory."
+            ],
+            "timeout_seconds": [
+                "type": "integer",
+                "description": "How long to wait before returning with event \"timeout\" (\(reviewWaitTimeoutRange.lowerBound)-\(reviewWaitTimeoutRange.upperBound), default \(reviewWaitDefaultTimeout))."
+            ],
+            "until": [
+                "type": "string",
+                "enum": ["completed", "any_change"],
+                "description": "\"completed\" (default) returns when the person presses Review complete; \"any_change\" also returns when they check, uncheck or comment on a point."
+            ]
+        ],
+        "required": ["path"]
+    ]
+]
 
 func storeDirectory() -> URL {
     if let override = storeOverride, !override.isEmpty {
@@ -173,26 +202,6 @@ func storeDirectory() -> URL {
     return FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Containers/\(bundleID)/Data/Library/Application Support/Kissmark",
                                 isDirectory: true)
-}
-
-/// The one normalized path form shared with the app.
-func normalizedPath(_ rawPath: String) -> String {
-    let expanded = (rawPath as NSString).expandingTildeInPath
-    let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-    return URL(fileURLWithPath: expanded, relativeTo: cwd)
-        .standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
-}
-
-/// The `project` argument, else the git root of the working directory, else the working directory.
-func derivedProject() -> String {
-    let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        .standardizedFileURL.resolvingSymlinksInPath()
-    var dir = cwd
-    while FileManager.default.fileExists(atPath: dir.appendingPathComponent(".git").path) == false {
-        guard dir.path != "/" else { return cwd.path }
-        dir = dir.deletingLastPathComponent()
-    }
-    return dir.path
 }
 
 /// Writes the provenance queue entry the app consumes when it opens the file.
@@ -232,6 +241,9 @@ func validatedMarkdownPath(_ rawPath: String) throws -> String {
     return path
 }
 
+/// How long `/usr/bin/open` may take before the call fails instead of hanging.
+let launchTimeout: TimeInterval = 15
+
 /// Asks LaunchServices to open the file in Kissmark; throws when that fails.
 func launchInKissmark(path: String) throws {
     let process = Process()
@@ -240,12 +252,19 @@ func launchInKissmark(path: String) throws {
     let stderr = Pipe()
     process.standardError = stderr
     process.standardOutput = FileHandle.nullDevice
+    // `open` normally returns at once; a stalled LaunchServices must not hang this server, which
+    // answers every request (and the app's presence pings) from one thread.
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     do {
         try process.run()
     } catch {
         throw ToolError.message("Could not launch /usr/bin/open: \(error)")
     }
-    process.waitUntilExit()
+    guard exited.wait(timeout: .now() + launchTimeout) == .success else {
+        process.terminate()
+        throw ToolError.message("Kissmark did not respond within \(Int(launchTimeout)) seconds. Is it busy or stuck?")
+    }
     guard process.terminationStatus == 0 else {
         let detail = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -289,80 +308,64 @@ func addReviewPoints(_ rawPath: String, points: [[String: Any]], agent: String?,
         try? FileManager.default.removeItem(at: entry)
         throw error
     }
-    return "Queued \(points.count) review point(s) for \(path); Kissmark ingests them on the open."
+    return "Queued \(points.count) review point(s) for \(path); Kissmark ingests them on the open. "
+        + "To continue once the user finishes the review, call wait_for_review."
 }
 
-/// Validates the `points` tool argument; nil when absent or empty.
-func pointsArgument(_ arguments: [String: Any]) throws -> [[String: Any]]? {
-    guard let raw = arguments["points"] else { return nil }
-    guard let list = raw as? [[String: Any]] else {
-        throw ToolError.message("points must be an array of point objects")
-    }
-    guard list.count <= 20 else {
-        throw ToolError.message("At most 20 review points, got \(list.count)")
-    }
-    var points: [[String: Any]] = []
-    for item in list {
-        guard let quote = item["quote"] as? String, !quote.isEmpty else {
-            throw ToolError.message("Each review point needs a non-empty quote")
-        }
-        guard quote.count <= 500 else {
-            throw ToolError.message("Review point quotes are limited to 500 characters")
-        }
-        points.append(["heading": jsonValue(item["heading"] as? String),
-                       "quote": quote,
-                       "note": jsonValue(item["note"] as? String)])
-    }
-    return points.isEmpty ? nil : points
-}
+let documentColumns = "d.path, d.title, d.last_opened_at, o.opener, o.project, o.host, o.agent"
+let latestOpenJoin = "JOIN opens o ON o.id = (SELECT id FROM opens WHERE path = d.path ORDER BY opened_at DESC, id DESC LIMIT 1)"
 
-/// `%`-escapes a LIKE pattern and wraps it for a substring match.
-func likePattern(_ query: String) -> String {
-    let escaped = query
-        .replacingOccurrences(of: "\\", with: "\\\\")
-        .replacingOccurrences(of: "%", with: "\\%")
-        .replacingOccurrences(of: "_", with: "\\_")
-    return "%\(escaped)%"
-}
-
-let documentColumns = """
-    SELECT d.path, d.title, d.last_opened_at, o.opener, o.project, o.host, o.agent, t.body
-    FROM documents d
-    JOIN opens o ON o.id = (SELECT id FROM opens WHERE path = d.path ORDER BY opened_at DESC, id DESC LIMIT 1)
-    LEFT JOIN document_text t ON t.path = d.path
-    """
+/// Shared by every reader: ISO8601DateFormatter is thread-safe and costly to create per row.
+let isoFormatter = ISO8601DateFormatter()
 
 /// Reads documents from the read-only memory database; missing DB means no history yet.
 func fetchDocuments(searchQuery: String?, project: String?, agent: String?, limit: Int) throws -> [[String: Any]] {
     let dbPath = storeDirectory().appendingPathComponent("memory.sqlite").path
     guard FileManager.default.fileExists(atPath: dbPath) else { return [] }
-    var db: OpaquePointer?
-    // Read-write handle, query-only: a SQLITE_OPEN_READONLY handle cannot open a WAL
-    // store whose -shm is missing (restored or copied stores). query_only still
-    // guarantees this process never changes data; the app stays the only writer.
-    guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db,
-          sqlite3_exec(db, "PRAGMA query_only = ON", nil, nil, nil) == SQLITE_OK else {
-        sqlite3_close(db)
-        throw ToolError.message("Could not open memory database: \(dbPath)")
-    }
+    let db = try openMemoryDatabase(dbPath)
     defer { sqlite3_close(db) }
 
-    var sql = documentColumns + "\nWHERE 1=1\n"
-    var bindings: [String] = []
-    if let searchQuery {
-        let pattern = likePattern(searchQuery)
-        sql += " AND (d.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\')\n"
-        bindings += [pattern, pattern]
-    }
+    var filters = ""
+    var filterBindings: [String] = []
     if let project {
-        sql += " AND EXISTS (SELECT 1 FROM opens p WHERE p.path = d.path AND p.project = ?)\n"
-        bindings.append(project)
+        filters += " AND EXISTS (SELECT 1 FROM opens p WHERE p.path = d.path AND p.project = ?)"
+        filterBindings.append(project)
     }
     if let agent {
-        sql += " AND EXISTS (SELECT 1 FROM opens p WHERE p.path = d.path AND (p.agent = ? OR p.host = ?))\n"
-        bindings += [agent, agent]
+        filters += " AND EXISTS (SELECT 1 FROM opens p WHERE p.path = d.path AND (p.agent = ? OR p.host = ?))"
+        filterBindings += [agent, agent]
     }
-    sql += " ORDER BY d.last_opened_at DESC, d.path LIMIT ?"
+    // `document_text.path` is UNINDEXED: joining `documents` to it rescans the whole FTS table per
+    // document (seconds at ~1,500 documents, with this server blocked). Recents need no body, and
+    // search drives from one scan of the FTS table, adding title matches that have no stored text.
+    let sql: String
+    let bindings: [String]
+    if let searchQuery {
+        let pattern = likePattern(searchQuery)
+        sql = """
+            SELECT \(documentColumns), t.body
+            FROM document_text t CROSS JOIN documents d ON d.path = t.path
+            \(latestOpenJoin)
+            WHERE (d.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\')\(filters)
+            UNION ALL
+            SELECT \(documentColumns), NULL
+            FROM documents d
+            \(latestOpenJoin)
+            WHERE d.path NOT IN (SELECT path FROM document_text WHERE path IS NOT NULL)
+              AND d.title LIKE ? ESCAPE '\\'\(filters)
+            ORDER BY 3 DESC, 1 LIMIT ?
+            """
+        bindings = [pattern, pattern] + filterBindings + [pattern] + filterBindings
+    } else {
+        sql = """
+            SELECT \(documentColumns), NULL
+            FROM documents d
+            \(latestOpenJoin)
+            WHERE 1=1\(filters)
+            ORDER BY d.last_opened_at DESC, d.path LIMIT ?
+            """
+        bindings = filterBindings
+    }
 
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
@@ -375,7 +378,10 @@ func fetchDocuments(searchQuery: String?, project: String?, agent: String?, limi
     sqlite3_bind_int(stmt, Int32(bindings.count + 1), Int32(limit))
 
     var rows: [[String: Any]] = []
-    while sqlite3_step(stmt) == SQLITE_ROW {
+    while true {
+        let code = sqlite3_step(stmt)
+        if code == SQLITE_DONE { break }
+        guard code == SQLITE_ROW else { throw stepFailure(db, code) }
         func text(_ column: Int32) -> String? {
             guard let cString = sqlite3_column_text(stmt, column) else { return nil }
             return String(cString: cString)
@@ -385,7 +391,7 @@ func fetchDocuments(searchQuery: String?, project: String?, agent: String?, limi
         var row: [String: Any] = [
             "path": text(0) ?? "",
             "title": title,
-            "last_opened_at": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))),
+            "last_opened_at": isoFormatter.string(from: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))),
             "opener": text(3) ?? "user",
             "project": jsonValue(text(4)),
             "host": jsonValue(text(5)),
@@ -399,30 +405,13 @@ func fetchDocuments(searchQuery: String?, project: String?, agent: String?, limi
     return rows
 }
 
-/// Up to 160 characters of body around the first (case-insensitive) match.
-func snippet(body: String, query: String) -> String {
-    guard let range = body.range(of: query, options: .caseInsensitive) else {
-        return String(body.prefix(160))
-    }
-    let offset = body.distance(from: body.startIndex, to: range.lowerBound)
-    let start = body.index(body.startIndex, offsetBy: max(0, offset - 48), limitedBy: body.endIndex) ?? body.endIndex
-    let end = body.index(start, offsetBy: 160, limitedBy: body.endIndex) ?? body.endIndex
-    return String(body[start..<end])
-}
-
 /// The review state of one document; missing store or pre-v2 store yields null/empty.
 func fetchReviewStatus(_ rawPath: String) throws -> [String: Any] {
     let path = normalizedPath(rawPath)
     var status: [String: Any] = ["path": path, "completed_at": NSNull(), "points": []]
     let dbPath = storeDirectory().appendingPathComponent("memory.sqlite").path
     guard FileManager.default.fileExists(atPath: dbPath) else { return status }
-    var db: OpaquePointer?
-    // Read-write handle, query-only: see fetchDocuments.
-    guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db,
-          sqlite3_exec(db, "PRAGMA query_only = ON", nil, nil, nil) == SQLITE_OK else {
-        sqlite3_close(db)
-        throw ToolError.message("Could not open memory database: \(dbPath)")
-    }
+    let db = try openMemoryDatabase(dbPath)
     defer { sqlite3_close(db) }
 
     func text(_ stmt: OpaquePointer, _ column: Int32) -> String? {
@@ -430,30 +419,41 @@ func fetchReviewStatus(_ rawPath: String) throws -> [String: Any] {
         return String(cString: cString)
     }
     func iso(_ stmt: OpaquePointer, _ column: Int32) -> String {
-        ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: sqlite3_column_double(stmt, column)))
+        isoFormatter.string(from: Date(timeIntervalSince1970: sqlite3_column_double(stmt, column)))
     }
 
-    if let stmt = try? preparedStatement(db, "SELECT completed_at FROM review_completions WHERE path = ?", [path]) {
+    // A statement that fails to prepare means an older store without that table or column, which
+    // reads as "nothing yet". A step that fails (busy, I/O) is an error, not an empty review:
+    // wait_for_review would otherwise see every check disappear and report a change.
+    if let stmt = try optionalStatement(db, "SELECT completed_at FROM review_completions WHERE path = ?", [path]) {
         defer { sqlite3_finalize(stmt) }
-        if sqlite3_step(stmt) == SQLITE_ROW {
+        let code = sqlite3_step(stmt)
+        if code == SQLITE_ROW {
             status["completed_at"] = iso(stmt, 0)
+        } else if code != SQLITE_DONE {
+            throw stepFailure(db, code)
         }
     }
     // `checked_by` exists from store v5; an older store reads every check as the person's own.
     var hasCheckedBy = false
-    if let stmt = try? preparedStatement(db, "SELECT 1 FROM pragma_table_info('review_points') WHERE name = 'checked_by'", []) {
-        hasCheckedBy = sqlite3_step(stmt) == SQLITE_ROW
-        sqlite3_finalize(stmt)
+    if let stmt = try optionalStatement(db, "SELECT 1 FROM pragma_table_info('review_points') WHERE name = 'checked_by'", []) {
+        defer { sqlite3_finalize(stmt) }
+        let code = sqlite3_step(stmt)
+        guard code == SQLITE_ROW || code == SQLITE_DONE else { throw stepFailure(db, code) }
+        hasCheckedBy = code == SQLITE_ROW
     }
     let checkedBy = hasCheckedBy ? "COALESCE(checked_by, 'user')" : "'user'"
-    if let stmt = try? preparedStatement(db, """
+    if let stmt = try optionalStatement(db, """
         SELECT id, source, kind, heading, quote, note, checked_at, comment, agent,
                CASE WHEN checked_at IS NULL THEN NULL ELSE \(checkedBy) END
         FROM review_points WHERE path = ? ORDER BY created_at, id
         """, [path]) {
         defer { sqlite3_finalize(stmt) }
         var points: [[String: Any]] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        while true {
+            let code = sqlite3_step(stmt)
+            if code == SQLITE_DONE { break }
+            guard code == SQLITE_ROW else { throw stepFailure(db, code) }
             points.append([
                 "id": Int(sqlite3_column_int64(stmt, 0)),
                 "source": text(stmt, 1) ?? "",
@@ -472,6 +472,17 @@ func fetchReviewStatus(_ rawPath: String) throws -> [String: Any] {
     return status
 }
 
+/// Like `preparedStatement`, but nil when the SQL names a table or column an older store lacks
+/// (SQLITE_ERROR). Busy, I/O and other failures still throw.
+private func optionalStatement(_ db: OpaquePointer, _ sql: String, _ bindings: [String]) throws -> OpaquePointer? {
+    do {
+        return try preparedStatement(db, sql, bindings)
+    } catch {
+        if sqlite3_errcode(db) == SQLITE_ERROR { return nil }
+        throw error
+    }
+}
+
 /// Prepares a bound statement; throws when the SQL fails (e.g. pre-v2 store).
 private func preparedStatement(_ db: OpaquePointer, _ sql: String, _ bindings: [String]) throws -> OpaquePointer {
     var stmt: OpaquePointer?
@@ -484,25 +495,56 @@ private func preparedStatement(_ db: OpaquePointer, _ sql: String, _ bindings: [
     return stmt
 }
 
-func optionalArgument(_ arguments: [String: Any], _ name: String) -> String? {
-    guard let value = arguments[name] as? String, !value.isEmpty else { return nil }
-    return value
-}
+let reviewWaits = ReviewWaits()
 
-func limitArgument(_ arguments: [String: Any]) -> Int {
-    let raw = (arguments["limit"] as? NSNumber)?.intValue ?? 20
-    return min(max(raw, 1), 100)
-}
-
-func toolResult(_ text: String, isError: Bool) -> [String: Any] {
-    ["content": [["type": "text", "text": text]], "isError": isError]
-}
-
-func documentsResult(_ documents: [[String: Any]]) -> [String: Any] {
-    let json = ["documents": documents]
-    let text = (try? JSONSerialization.data(withJSONObject: json, options: [.withoutEscapingSlashes, .sortedKeys]))
-        .flatMap { String(data: $0, encoding: .utf8) } ?? "{\"documents\": []}"
-    return toolResult(text, isError: false)
+func startReviewWait(id: Any, params: [String: Any]) {
+    let arguments = params["arguments"] as? [String: Any] ?? [:]
+    let progressToken = (params["_meta"] as? [String: Any])?["progressToken"]
+    let key = ReviewWaits.key(id)
+    func reply(_ text: String, isError: Bool) {
+        send(["jsonrpc": "2.0", "id": id, "result": toolResult(text, isError: isError)])
+    }
+    guard let path = arguments["path"] as? String, !path.isEmpty else {
+        reply("Missing required argument: path", isError: true)
+        return
+    }
+    let rawGoal = arguments["until"] as? String ?? ReviewWaitGoal.completed.rawValue
+    guard let goal = ReviewWaitGoal(rawValue: rawGoal) else {
+        reply("until must be \"completed\" or \"any_change\"", isError: true)
+        return
+    }
+    let requested = (arguments["timeout_seconds"] as? NSNumber)?.intValue ?? reviewWaitDefaultTimeout
+    let timeout = min(max(requested, reviewWaitTimeoutRange.lowerBound), reviewWaitTimeoutRange.upperBound)
+    reviewWaits.group.enter()
+    DispatchQueue.global(qos: .utility).async {
+        defer {
+            reviewWaits.finish(key)
+            reviewWaits.group.leave()
+        }
+        do {
+            guard let status = try waitForReview(
+                path,
+                timeout: TimeInterval(timeout),
+                goal: goal,
+                isCancelled: { reviewWaits.isCancelled(key) },
+                progress: { elapsed in
+                    guard let progressToken else { return }
+                    send(["jsonrpc": "2.0", "method": "notifications/progress", "params": [
+                        "progressToken": progressToken,
+                        "progress": Int(elapsed),
+                        "total": timeout,
+                        "message": "Waiting for the review in Kissmark"
+                    ]])
+                }
+            ) else { return }  // Cancelled: the client expects no reply.
+            let json = try JSONSerialization.data(withJSONObject: status, options: [.withoutEscapingSlashes, .sortedKeys])
+            reply(String(data: json, encoding: .utf8) ?? "{}", isError: false)
+        } catch ToolError.message(let message) {
+            reply(message, isError: true)
+        } catch {
+            reply("\(error)", isError: true)
+        }
+    }
 }
 
 /// Returns the JSON-RPC result, or an error object; nil means a notification (no reply).
@@ -520,7 +562,7 @@ func handle(method: String, params: [String: Any]) -> (result: Any?, error: [Str
         return ([String: Any](), nil)
     case "tools/list":
         return (["tools": [openDocumentTool, recentDocumentsTool, searchDocumentsTool,
-                           addReviewPointsTool, reviewStatusTool]], nil)
+                           addReviewPointsTool, reviewStatusTool, waitForReviewTool]], nil)
     case "tools/call":
         let arguments = params["arguments"] as? [String: Any] ?? [:]
         switch params["name"] as? String {
@@ -632,6 +674,15 @@ while let line = readLine() {
         connectionPresence.didInitialize()
         continue
     }
+    if method == "notifications/cancelled" {
+        if let requestID = (message["params"] as? [String: Any])?["requestId"] { reviewWaits.cancel(requestID) }
+        continue
+    }
+    if method == "tools/call", let id = message["id"], !(id is NSNull),
+       let params = message["params"] as? [String: Any], params["name"] as? String == "wait_for_review" {
+        startReviewWait(id: id, params: params)
+        continue
+    }
     let (result, error) = handle(method: method, params: message["params"] as? [String: Any] ?? [:])
     // Notifications (no id) never get a reply.
     guard let id = message["id"], !(id is NSNull) else { continue }
@@ -648,3 +699,6 @@ while let line = readLine() {
         }
     }
 }
+// EOF: the client is gone, so review waits still running stop (within a poll) without a reply.
+reviewWaits.cancelAll()
+reviewWaits.group.wait()

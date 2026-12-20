@@ -39,6 +39,141 @@ struct DocumentSessionTests {
         #expect(session.isDirty)
     }
 
+    @Test("An outside write to a source-only Document moves the baseline without 변경 표시 or the notice")
+    func replaceFromDiskSourceOnly() {
+        let huge = String(repeating: "a", count: DocumentSession.sourceOnlyByteLimit + 1)
+        let session = DocumentSession(snapshot: snapshot(text: huge))
+        #expect(session.isSourceOnly)
+
+        #expect(session.replaceFromDisk(snapshot(text: huge + "\nAgent added this.")))
+        #expect(session.text == huge + "\nAgent added this.")
+        #expect(session.changeBaseline == huge, "the text shown before is still the baseline")
+        #expect(!session.showsChanges, "no diff is forced on a huge file")
+        #expect(!session.changesNotice)
+
+        // 변경 표시 the reader turned on by hand stays on, still without the notice.
+        session.showsChanges = true
+        #expect(session.replaceFromDisk(snapshot(text: huge + "\nAnd this.")))
+        #expect(session.changeBaseline == huge + "\nAgent added this.")
+        #expect(session.showsChanges)
+        #expect(!session.changesNotice)
+    }
+
+    @Test("An outside write replaces a clean Read-Mode Document without writing it back")
+    func replaceFromDiskInReadMode() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KM_Disk_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("Plan.md")
+        try "# Plan".write(to: url, atomically: true, encoding: .utf8)
+        let store = DocumentFileStore()
+        let session = DocumentSession(snapshot: try store.load(from: url))
+
+        try "# Plan\n\nAgent added this.".write(to: url, atomically: true, encoding: .utf8)
+        let changed = try store.load(from: url)
+        #expect(session.replaceFromDisk(changed))
+        #expect(session.text == "# Plan\n\nAgent added this.")
+        #expect(!session.isDirty)
+        #expect(session.version == changed.version)
+        #expect(session.changeBaseline == "# Plan", "변경 표시 shows what the outside write changed")
+        #expect(session.showsChanges, "an outside write turns 변경 표시 on")
+        #expect(session.changesNotice, "and raises the 지난번 본 뒤 바뀐 곳 notice")
+        #expect(try store.currentVersion(of: url) == changed.version, "nothing was written back")
+
+        // A second outside write before the reader acknowledged the first keeps the first baseline.
+        try "# Plan\n\nAgent added this.\n\nAnd this.".write(to: url, atomically: true, encoding: .utf8)
+        let changedAgain = try store.load(from: url)
+        #expect(session.replaceFromDisk(changedAgain))
+        #expect(session.changeBaseline == "# Plan", "a pending notice keeps its baseline")
+
+        session.markChangesSeen()
+        #expect(session.changeBaseline == "# Plan\n\nAgent added this.\n\nAnd this.")
+        #expect(!session.showsChanges)
+        #expect(!session.changesNotice)
+    }
+
+    @Test("A seen baseline raises the notice; 수정 and 검토 완료 clear it")
+    func seenBaselineAndNotice() {
+        let session = DocumentSession(snapshot: snapshot(text: "# New"))
+        #expect(!session.showsChanges)
+        #expect(!session.changesNotice)
+
+        session.showChanges(since: "# Old")
+        #expect(session.changeBaseline == "# Old")
+        #expect(session.showsChanges)
+        #expect(session.changesNotice)
+
+        session.showsChanges.toggle()
+        #expect(session.changesNotice, "the manual toggle leaves the notice alone")
+        session.showsChanges.toggle()
+
+        session.clearChangesNotice()
+        #expect(!session.changesNotice)
+        #expect(session.showsChanges, "검토 완료 keeps 변경 표시 as it is")
+        #expect(session.changeBaseline == "# Old")
+
+        session.showChanges(since: "# Old")
+        session.setMode(.edit)
+        #expect(!session.changesNotice, "starting 수정 clears the notice")
+        #expect(session.changeBaseline == "# New", "and resets the baseline as before")
+    }
+
+    @Test("Seen texts compare without BOM, CRLF and trailing whitespace")
+    func seenNormalization() {
+        #expect(DocumentSession.normalizedForSeen("\u{FEFF}# A\r\n\r\nb  \r\n\n") == "# A\n\nb")
+        #expect(DocumentSession.normalizedForSeen("# A\n\nb") == "# A\n\nb")
+        #expect(DocumentSession.normalizedForSeen("  # A") == "  # A", "leading whitespace stays")
+        #expect(DocumentSession.normalizedForSeen("") == "")
+    }
+
+    @Test("A successful save reports the saved text; a failed one does not")
+    func saveReportsSavedText() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KM_Saved_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("Plan.md")
+        try "# Plan".write(to: url, atomically: true, encoding: .utf8)
+        let store = DocumentFileStore()
+        let session = DocumentSession(snapshot: try store.load(from: url))
+        var saved: [String] = []
+        session.onSaved = { _, text in saved.append(text) }
+
+        session.setMode(.edit)
+        session.text = "# Plan edited"
+        session.flushToDisk(using: store)
+        #expect(saved == ["# Plan edited"])
+        session.flushToDisk(using: store)
+        #expect(saved == ["# Plan edited"], "nothing dirty, nothing saved")
+    }
+
+    @Test("Edit Mode and unsaved text keep the user's words over an outside write")
+    func replaceFromDiskRefusedWhileEditing() {
+        let session = DocumentSession(snapshot: snapshot(text: "# Original"))
+        let outside = DocumentFileSnapshot(
+            url: URL(fileURLWithPath: "/tmp/Reader.md"),
+            text: "# From the agent",
+            version: DocumentFileVersion(modificationDate: Date(timeIntervalSince1970: 10), fileSize: 16)
+        )
+        session.setMode(.edit)
+        #expect(!session.replaceFromDisk(outside))
+        #expect(session.text == "# Original")
+        session.text = "# Mine"
+        #expect(!session.replaceFromDisk(outside))
+        #expect(session.text == "# Mine")
+    }
+
+    @Test("Only a changed disk version in clean Read Mode reloads")
+    func diskChangeDecision() {
+        let a = DocumentFileVersion(modificationDate: Date(timeIntervalSince1970: 1), fileSize: 3)
+        let b = DocumentFileVersion(modificationDate: Date(timeIntervalSince1970: 2), fileSize: 3)
+        #expect(DocumentDiskChange.decide(sessionVersion: a, diskVersion: a, mode: .read, isDirty: false) == .unchanged)
+        #expect(DocumentDiskChange.decide(sessionVersion: a, diskVersion: b, mode: .read, isDirty: false) == .reload)
+        #expect(DocumentDiskChange.decide(sessionVersion: a, diskVersion: b, mode: .edit, isDirty: false) == .keepEdits)
+        #expect(DocumentDiskChange.decide(sessionVersion: a, diskVersion: b, mode: .read, isDirty: true) == .keepEdits)
+    }
+
     @Test("Discard returns to the last saved text")
     func discardChanges() {
         let session = DocumentSession(snapshot: snapshot(text: "# Original"))

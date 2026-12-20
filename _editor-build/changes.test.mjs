@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { Schema } from "@milkdown/kit/prose/model";
 
-import { docChanges, textChanges } from "./changes.mjs";
+import { countChanges, docChanges, textChanges } from "./changes.mjs";
 
 /** The words `changes` marks as inserted into `text`. */
 const insertedWords = (text, changes) => changes.inserted.map(({ from, to }) => text.slice(from, to));
@@ -75,4 +75,24 @@ test("a heading whose id follows its text is a word change, not a new block", ()
   const changes = docChanges(before, after);
   assert.deepEqual(changes.inserted.map((r) => after.textBetween(r.from, r.to)), ["요약"]);
   assert.deepEqual(changes.deleted.map((d) => d.text), ["결과"]);
+});
+
+test("countChanges counts changed places, a replaced word once", () => {
+  assert.equal(countChanges(null), 0);
+  assert.equal(countChanges({ inserted: [], deleted: [] }), 0);
+  assert.equal(countChanges(textChanges("같은 문장", "같은 문장")), 0);
+  // One word replaced: a deletion and an insertion at the same place.
+  assert.equal(countChanges(textChanges("오늘은 날씨가 좋다.", "오늘은 날씨가 나쁘다.")), 1);
+  // Two separate words replaced.
+  assert.equal(countChanges(textChanges("red apple on the big table", "green apple on the big chair")), 2);
+  // Only added, only removed.
+  assert.equal(countChanges(textChanges("one three", "one two three")), 1);
+  assert.equal(countChanges(textChanges("one two three", "one three")), 1);
+});
+
+test("countChanges merges touching and overlapping spans, in any order", () => {
+  assert.equal(countChanges({ inserted: [{ from: 10, to: 12 }, { from: 2, to: 5 }], deleted: [{ at: 5, text: "x" }] }), 2);
+  assert.equal(countChanges({ inserted: [{ from: 2, to: 5 }, { from: 5, to: 8 }, { from: 4, to: 6 }], deleted: [] }), 1);
+  assert.equal(countChanges({ inserted: [], deleted: [{ at: 3, text: "a" }, { at: 3, text: "b" }, { at: 9, text: "c" }] }), 2);
+  assert.equal(countChanges({ inserted: [{ from: 1, to: 2 }], deleted: [{ at: 3, text: "a" }] }), 2);
 });

@@ -1,3 +1,75 @@
+# Kissmark 2.3.35 (51)
+
+## 한국어
+
+### 에이전트와 함께 검토하기
+
+- **자동 갱신:** 읽기 모드에서 저장하지 않은 편집이 없으면, 에이전트가 열린 문서를 고치는 즉시(1초 안) 화면이 새 내용으로 바뀝니다. 편집 중이면 글을 지키고 바깥 변경을 한 번 알려 줍니다.
+- **`wait_for_review`:** 에이전트가 사용자의 **검토 완료**를 기다렸다가 결과를 받아 바로 이어서 일할 수 있습니다(Mac·Windows MCP 도우미).
+- **내 코멘트:** 읽기 모드에서 본문을 골라 **코멘트**를 남깁니다. 에이전트는 `review_status`로 이 코멘트를 읽습니다.
+- **지난번 본 뒤 바뀐 곳:** 문서를 열거나 바깥에서 바뀌면, 마지막으로 본 내용과 비교해 **지난번 본 뒤 바뀐 곳 N개** 카드와 변경 표시를 보여 줍니다. **본 것으로 표시**로 기준을 새로 잡습니다.
+
+### 읽기와 내보내기
+
+- **다이어그램과 수식:** ` ```mermaid ` 코드 블록(흐름도, 시퀀스 다이어그램, 원그래프)은 그림으로, ` ```math `·` ```latex ` 코드 블록은 수식으로 그립니다. 인터넷 연결이 필요 없습니다. 문장 안의 `$…$` 수식은 글자 그대로 둡니다.
+- **내보내기:** Mac은 **파일 › 내보내기**, Windows는 더보기 메뉴의 **내보내기**에서 PDF, Word(.docx), PowerPoint(.pptx), 한글(.hwpx)로 저장하거나 Google 드라이브와 Notion으로 보냅니다. 원본 문서는 바꾸지 않습니다. Word·PowerPoint·한글·Notion에서는 다이어그램과 수식이 코드로 들어갑니다. Windows의 PDF는 인쇄 창에서 PDF로 저장합니다. Google 드라이브는 사용자의 OAuth 클라이언트 ID가 필요할 수 있습니다.
+
+### 언어
+
+- **日本語와 简体中文**을 고를 수 있습니다. 시스템 언어가 일본어나 간체 중국어면 자동으로 따라갑니다. 번체 중국어는 아직 지원하지 않습니다.
+- 영어 번역을 다듬었고, 영어 화면에 남아 있던 한국어 글꼴 안내를 고쳤습니다. CLI 안내는 한국어와 영어로 나오며, 일본어·중국어 환경에서는 영어로 나옵니다.
+- Windows 설치 화면도 일본어와 간체 중국어를 지원합니다.
+
+### 속도와 안정성
+
+- 기억(메모리) 검색과 최근 문서가 훨씬 빨라졌습니다. 문서 1,500개 기준 검색이 약 2.5초에서 0.02초로 줄어, 에이전트가 검색하는 동안 연결이 멈추지 않습니다.
+- 앱이 기록을 쓰는 순간에 검토 상태를 읽으면 "검토 없음" 대신 잠시 기다리거나 오류로 알립니다.
+- 폴더 검색은 `node_modules`를 건너뛰고, iCloud 문서를 검색 때문에 내려받지 않습니다. 8MB가 넘는 본문은 제목으로만 찾습니다.
+- Windows에서 64MB가 넘는 문서는 열지 않고 거절해, 아주 큰 파일 때문에 앱이 꺼지지 않습니다.
+
+### 다듬은 곳
+
+- 빈 폴더, 읽기 실패, 이름 바꾸기 실패 때 무엇이 일어났고 무엇을 하면 되는지 알려 줍니다. 한국어 화면은 "폴더"로 통일했습니다.
+- Mac 설정에 **자동으로 업데이트 확인** 스위치와 "최신 버전입니다." 안내가 생겼습니다. 업데이트 스위치가 다른 저장소에 쓰던 문제, 코드 글꼴 칸에 예전 이름이 남던 문제를 고쳤습니다.
+- Windows에 F3·Ctrl+G(다음 찾기)와 Shift+F3·Ctrl+Shift+G(이전 찾기)가 생겼고, 성공 알림은 5초 뒤 사라집니다. 업데이트 알림의 버튼 이름이 글자로 섞이던 문제, Escape 한 번에 찾기 막대까지 닫히던 문제, 설정을 불러오지 못하면 탭이 눌리지 않던 문제를 고쳤습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 내려받습니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. Claude Desktop을 사용한다면 새 앱에 포함된 MCPB를 다시 설치하세요. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+### Reviewing with agents
+
+- **Auto-refresh:** in Read Mode with no unsaved edits, the view shows an agent's change to the open document within a second. While you edit, your text is kept and an outside change is announced once.
+- **`wait_for_review`:** agents can wait for your **Review complete** and pick up the result right away (Mac and Windows MCP helpers).
+- **Your comments:** select text in Read Mode and add a **Comment**. Agents read it through `review_status`.
+- **Changes since you last viewed:** when a document opens or changes outside the app, Kissmark compares it with what you last saw and shows an "N changes since you last viewed" card with change marks. **Mark as seen** sets a new baseline.
+
+### Reading and export
+
+- **Diagrams and math:** ` ```mermaid ` code blocks (flowchart, sequence diagram, pie) render as diagrams and ` ```math ` / ` ```latex ` code blocks as formulas, offline. Inline `$…$` stays text.
+- **Export:** **File › Export** on the Mac, or **Export** in the overflow menu on Windows, saves PDF, Word (.docx), PowerPoint (.pptx) or Hangul (.hwpx), or sends the document to Google Drive or Notion. The source document is never changed. Word, PowerPoint, Hangul and Notion keep diagrams and math as code. On Windows, PDF is saved from the print dialog. Google Drive may need your own OAuth client ID.
+
+### Languages
+
+- **日本語** and **简体中文** are available and follow a Japanese or Simplified Chinese system language. Traditional Chinese is not supported yet.
+- English wording was revised and a Korean font hint left on the English screen was fixed. CLI messages are Korean or English; Japanese and Chinese systems get English.
+- The Windows installer also offers Japanese and Simplified Chinese.
+
+### Speed and stability
+
+- Memory search and recent documents are much faster: about 0.02 s instead of 2.5 s for 1,500 documents, so the agent connection no longer stalls during a search.
+- Reading review status while the app writes its records now waits briefly or reports an error instead of returning "no review".
+- Folder search skips `node_modules`, does not download iCloud documents, and matches bodies over 8 MB by title only.
+- On Windows, documents over 64 MB are refused instead of crashing the app.
+
+### Polish
+
+- Empty folders, read failures and rename failures now say what happened and what to do.
+- Mac Settings gains a **Check for Updates Automatically** switch and a "You’re up to date." notice. Fixed the update switch writing to the wrong store and the code-font field keeping a stale name.
+- Windows gains F3 / Ctrl+G (find next) and Shift+F3 / Ctrl+Shift+G (find previous), and success notices hide after 5 seconds. Fixed the update notice swallowing its button label, one Escape also closing the find bar, and Settings tabs not responding after a failed load.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. Setup downloads WebView2 if it is missing. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. Claude Desktop users should reinstall the MCPB from the new app. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
 # Kissmark 2.3.34 (50)
 
 ## 한국어

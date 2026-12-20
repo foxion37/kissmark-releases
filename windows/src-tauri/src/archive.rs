@@ -4,7 +4,6 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri_plugin_dialog::DialogExt;
 
 fn archive_subdirectory(parent: &Path, name: &str) -> Result<PathBuf, FileError> {
     let path = parent.join(name);
@@ -77,10 +76,9 @@ pub async fn archive_folder(app: tauri::AppHandle, state: tauri::State<'_, Mutex
 
 #[tauri::command]
 pub async fn pick_archive_folder(title: String, app: tauri::AppHandle, state: tauri::State<'_, Mutex<State>>) -> Result<Option<String>, FileError> {
-    let Some(picked) = app.dialog().file().set_title(title).blocking_pick_folder() else {
+    let Some(selected) = crate::files::pick_folder_path(&app, title)? else {
         return Ok(None);
     };
-    let selected = picked.into_path().map_err(|_| FileError::NotFound)?;
     let canonical = dunce::canonicalize(selected).map_err(|_| FileError::NotFound)?;
     if !canonical.is_dir() {
         return Err(FileError::NotFound);

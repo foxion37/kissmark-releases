@@ -27,7 +27,9 @@ nonisolated struct FolderBrowserStore {
     private let fileManager: FileManager
     init(fileManager: FileManager = .default) { self.fileManager = fileManager }
 
-    func contents(of directory: URL, within root: URL) throws -> [FolderBrowserItem] {
+    /// `downloadPlaceholders` starts fetching evicted iCloud Documents as the sidebar lists them;
+    /// a search passes false so typing a query does not download the whole tree.
+    func contents(of directory: URL, within root: URL, downloadPlaceholders: Bool = true) throws -> [FolderBrowserItem] {
         guard contains(directory, within: root) else { throw FolderBrowserError.outsideSelectedFolder }
         let urls = try fileManager.contentsOfDirectory(
             at: directory,
@@ -39,7 +41,7 @@ nonisolated struct FolderBrowserStore {
             guard values.isSymbolicLink != true else { return nil }
             if values.isDirectory == true { return FolderBrowserItem(url: url, kind: .folder) }
             let isPlaceholder = url.pathExtension.lowercased() == "icloud"
-            if isPlaceholder {
+            if isPlaceholder && downloadPlaceholders {
                 try? fileManager.startDownloadingUbiquitousItem(at: url)
             }
             let documentURL = isPlaceholder ? url.deletingPathExtension() : url
