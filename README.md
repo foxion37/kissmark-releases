@@ -8,9 +8,9 @@ Kissmark is a macOS app for opening, editing, and reviewing Markdown documents f
 
 [최신 배포 파일 / Latest release](https://github.com/foxion37/kissmark-releases/releases/latest) · [설치 안내 / Installation](INSTALL.md) · [변경 사항 / Release notes](RELEASE_NOTES.md)
 
-macOS 14 이상을 대상으로 하며 Apple Silicon과 Intel 바이너리를 제공합니다. 실제 실행 검증은 Apple Silicon의 macOS 27.0.1에서 진행했습니다. Intel과 macOS 14의 실제 실행은 미검증입니다. iOS 타깃은 포함하지만 배포하지 않습니다.
+macOS 14 이상을 대상으로 하며 Apple Silicon과 Intel 바이너리를 제공합니다. 실제 실행 검증은 Apple Silicon의 macOS 27에서 진행했고, UI 테스트는 macOS 26.6.2 가상 머신에서도 돌렸습니다. Intel과 macOS 14의 실제 실행은 미검증입니다. iOS 타깃은 포함하지만 배포하지 않습니다.
 
-The app targets macOS 14 or later and includes Apple Silicon and Intel binaries. Runtime verification was performed on Apple Silicon with macOS 27.0.1. Intel and macOS 14 runtime remain unverified. An iOS target is included but is not distributed.
+The app targets macOS 14 or later and includes Apple Silicon and Intel binaries. Runtime verification was performed on Apple Silicon with macOS 27, and the UI tests were also run on a macOS 26.6.2 virtual machine. Intel and macOS 14 runtime remain unverified. An iOS target is included but is not distributed.
 
 현재 배포물은 ad-hoc 서명이며 Apple 공증은 없습니다. 처음 실행할 때는 배포 페이지의 보안 승인 안내를 따르세요. 앱 내장 iCloud 폴더 기능은 제외되어 있지만, Finder의 iCloud Drive 폴더를 직접 선택해 사용할 수 있습니다.
 

@@ -355,6 +355,8 @@ struct KissmarkSettingsView: View {
                     Color.secondary.opacity(KissmarkMetrics.iconButtonOutlineOpacity),
                     lineWidth: KissmarkMetrics.iconButtonOutlineWidth
                 )
+                // On macOS 26 the outline takes every click meant for the tabs under it.
+                .allowsHitTesting(false)
             }
             Spacer(minLength: KissmarkMetrics.settingsHeaderLabelPad)
             KissmarkIconButton(

@@ -1,3 +1,29 @@
+# Kissmark 2.3.36 (52)
+
+## 한국어
+
+macOS 26에서 생기던 문제 두 가지를 고쳤습니다.
+
+- **설정 창의 탭**을 클릭해도 다른 탭으로 넘어가지 않던 문제를 고쳤습니다.
+- **보관**을 눌렀을 때 보관 폴더를 고르는 창이 뜨지 않던 문제를 고쳤습니다. 보관 폴더를 아직 정하지 않은 경우에 생기던 문제입니다.
+
+Windows 앱은 버전 번호만 바뀌었고 기능은 2.3.35와 같습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 내려받습니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. Claude Desktop을 사용한다면 새 앱에 포함된 MCPB를 다시 설치하세요. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes two problems on macOS 26.
+
+- **Settings tabs** did not switch when clicked.
+- **Archive** did not show the panel for choosing an archive folder when none had been set yet.
+
+The Windows app only changes its version number; its features are the same as in 2.3.35.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. Setup downloads WebView2 if it is missing. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. Claude Desktop users should reinstall the MCPB from the new app. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.35 (51)
 
 ## 한국어
