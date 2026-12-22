@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 /// Draft and discard confirmations, 보관 폴더 picker, error alert, and notice — shared by every platform layout.
 struct FolderBrowserDialogs: ViewModifier {
@@ -23,12 +26,20 @@ struct FolderBrowserDialogs: ViewModifier {
             } message: {
                 Text("저장하지 않으면 새 문서의 내용이 사라집니다.")
             }
+            #if os(macOS)
+            // Not `fileImporter`: `AppRootView` already carries one, and on macOS 26 the
+            // inner of two nested importers never shows its panel.
+            .onChange(of: workspace.isArchiveFolderPickerPresented) { _, isPresented in
+                if isPresented { presentArchiveFolderPanel() }
+            }
+            #else
             .fileImporter(
                 isPresented: $workspace.isArchiveFolderPickerPresented,
                 allowedContentTypes: [.folder],
                 allowsMultipleSelection: false,
                 onCompletion: { workspace.chooseArchiveFolder($0) }
             )
+            #endif
             .confirmationDialog(
                 "저장하지 않은 변경을 버릴까요?",
                 isPresented: Binding(
@@ -63,4 +74,21 @@ struct FolderBrowserDialogs: ViewModifier {
                 Text(workspace.notice?.message ?? "")
             }
     }
+
+    #if os(macOS)
+    private func presentArchiveFolderPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.begin { response in
+            Task { @MainActor in
+                workspace.isArchiveFolderPickerPresented = false
+                guard response == .OK, let url = panel.url else { return }
+                workspace.chooseArchiveFolder(.success([url]))
+            }
+        }
+    }
+    #endif
 }
