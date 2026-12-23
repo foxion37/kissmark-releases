@@ -1,6 +1,7 @@
 import Foundation
 #if os(macOS)
 import AppKit
+import KissmarkConnections
 #endif
 import Testing
 @testable import Kissmark
@@ -495,6 +496,72 @@ struct FolderBrowserWorkspaceTests {
         let copied = archive.appendingPathComponent("Inbox/Kissmark/Note.md")
         #expect(try String(contentsOf: copied, encoding: .utf8) == "# Note")
         #expect(workspace.notice?.message.contains(copied.path) == true)
+    }
+
+    @Test("보관 archives the Document it was asked for, even if another one opens behind the picker")
+    func archiveKeepsTheRequestedDocumentWhenAnotherOpens() throws {
+        let root = try makeFolder()
+        let archive = try makeFolder()
+        let suiteName = "KM_WS_\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: archive)
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+        }
+        let requested = root.appendingPathComponent("Requested.md")
+        let other = root.appendingPathComponent("Other.md")
+        try "# Requested".write(to: requested, atomically: true, encoding: .utf8)
+        try "# Other".write(to: other, atomically: true, encoding: .utf8)
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let workspace = FolderBrowserWorkspace(
+            folder: SelectedFolder(url: root, bookmarkData: Data()),
+            bookmarks: FolderBookmarks(defaults: defaults)
+        )
+        workspace.start()
+        defer { workspace.stop() }
+        workspace.selectDocument(requested)
+        workspace.archive()
+        #expect(workspace.isArchiveFolderPickerPresented)
+
+        workspace.selectDocument(other)
+        #expect(workspace.session?.sourceURL?.lastPathComponent == "Other.md")
+        workspace.isArchiveFolderPickerPresented = false
+        workspace.chooseArchiveFolder(.success([archive]))
+
+        let inbox = archive.appendingPathComponent("Inbox/Kissmark")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path) == ["Requested.md"])
+        #expect(workspace.notice?.message.contains(inbox.appendingPathComponent("Requested.md").path) == true)
+    }
+
+    @Test("보관 still archives and reports after another Folder replaced the workspace behind the picker")
+    func archiveFinishesAfterTheWorkspaceStopped() throws {
+        let root = try makeFolder()
+        let archive = try makeFolder()
+        let suiteName = "KM_WS_\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: archive)
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+        }
+        let requested = root.appendingPathComponent("Requested.md")
+        try "# Requested".write(to: requested, atomically: true, encoding: .utf8)
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let workspace = FolderBrowserWorkspace(
+            folder: SelectedFolder(url: root, bookmarkData: Data()),
+            bookmarks: FolderBookmarks(defaults: defaults)
+        )
+        workspace.start()
+        workspace.selectDocument(requested)
+        workspace.archive()
+        #expect(workspace.isArchiveFolderPickerPresented)
+
+        workspace.stop()
+        workspace.isArchiveFolderPickerPresented = false
+        workspace.chooseArchiveFolder(.success([archive]))
+
+        let inbox = archive.appendingPathComponent("Inbox/Kissmark")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path) == ["Requested.md"])
+        #expect(workspace.notice?.message.contains(inbox.appendingPathComponent("Requested.md").path) == true)
     }
 
     @Test("경로 복사 puts the path on the clipboard and names it in a notice")
@@ -1305,6 +1372,47 @@ struct FolderBrowserWorkspaceTests {
         #expect(workspace.review?.points.contains { $0.kind == "changed" && $0.quote == "에이전트가 덧붙인 문단입니다." } == true)
         #expect(workspace.notice == nil)
     }
+
+    #if os(macOS)
+    @Test("An agent's reply to a comment on the open Document shows without ⌘R, and the reader reopens it")
+    func agentReplyShowsOnTheOpenDocument() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = root.appendingPathComponent("Plan.md")
+        try "고칠 문장입니다.".write(to: document, atomically: true, encoding: .utf8)
+        let store = root.appendingPathComponent("memory", isDirectory: true)
+        let memory = MemoryStore(directory: store)
+        let workspace = FolderBrowserWorkspace(folder: SelectedFolder(url: root, bookmarkData: Data()), memory: memory)
+        workspace.start()
+        defer { workspace.stop() }
+        workspace.selectDocument(document)
+        workspace.performReviewAction(.addUser(quote: "고칠 문장입니다.", comment: "더 짧게", heading: nil))
+        func row() throws -> DocumentReview.Point { try #require(workspace.review?.points.first { $0.source == "user" }) }
+        #expect(try row().replies.isEmpty)
+
+        let point = try #require(memory.reviewPoints(for: document).first { $0.source == "user" })
+        try ReviewReply(path: memory.normalize(document), point: point.id, pointCreatedAt: point.createdAt.timeIntervalSince1970,
+                        author: .agent, agent: "omp", body: "줄였습니다", resolved: true, comment: "더 짧게").append(store: store)
+        workspace.checkAgentActivity()
+        #expect(try row().replies == [.init(author: "agent", agent: "omp", body: "줄였습니다")])
+        #expect(try row().resolved)
+
+        workspace.performReviewAction(.resolve(id: point.id, resolved: false))
+        #expect(try !row().resolved)
+        workspace.performReviewAction(.resolve(id: point.id, resolved: true))
+        workspace.performReviewAction(.comment(id: point.id, comment: "아직 길다"))
+        #expect(try !row().resolved, "a changed comment is open again")
+
+        let wait = ReviewWaitMarker(store: store, path: memory.normalize(document))
+        #expect(workspace.review?.waiting == false)
+        wait.begin()
+        workspace.checkAgentActivity()
+        #expect(workspace.review?.waiting == true)
+        wait.end()
+        workspace.checkAgentActivity()
+        #expect(workspace.review?.waiting == false)
+    }
+    #endif
 
     @Test("An outside write while editing keeps the user's text and says so once")
     func outsideWriteKeepsEdits() throws {

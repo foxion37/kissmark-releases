@@ -184,9 +184,9 @@ extension MemoryStore {
     private func insertPoint(
         path: String, source: String, kind: String,
         heading: String?, quote: String, note: String?, at: Date,
-        host: String?, agent: String?, session: String?
+        host: String?, agent: String?, session: String?, body: String? = nil
     ) throws {
-        let statement = try prepare("INSERT INTO review_points (path, source, kind, heading, quote, note, created_at, host, agent, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        let statement = try prepare("INSERT INTO review_points (path, source, kind, heading, quote, note, created_at, host, agent, session, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         defer { sqlite3_finalize(statement) }
         bind(statement, 1, path)
         bind(statement, 2, source)
@@ -198,13 +198,15 @@ extension MemoryStore {
         bind(statement, 8, host)
         bind(statement, 9, agent)
         bind(statement, 10, session)
+        bind(statement, 11, body)
         try step(statement)
     }
 
     /// Deletes the path's unchecked rule points and regenerates them from `text`. While unchecked
     /// agent points exist only `changed` points are regenerated: those whose paragraph no agent
     /// quote covers, in the slots the agent points leave under the cap. Checked (kind, heading,
-    /// quote) triples are never regenerated.
+    /// quote) triples are never regenerated, except a `changed` one whose paragraph differs from the
+    /// one checked, or that was checked by the last 검토 완료 or before: the snapshot is newer than it.
     private func refreshRulePoints(path: String, text: String, at: Date) throws {
         let delete = try prepare("DELETE FROM review_points WHERE path = ? AND source = 'rule' AND checked_at IS NULL")
         defer { sqlite3_finalize(delete) }
@@ -217,10 +219,13 @@ extension MemoryStore {
         let snapshot = try query("SELECT snapshot FROM review_completions WHERE path = ?") {
             self.bind($0, 1, path)
         }.first?.first.flatMap { $0 }
-        let checked = try query("SELECT kind, heading, quote FROM review_points WHERE path = ? AND checked_at IS NOT NULL") {
+        let checked = try query("""
+            SELECT kind, heading, quote, body FROM review_points WHERE path = ?1 AND checked_at IS NOT NULL
+              AND (kind != 'changed' OR checked_at > COALESCE((SELECT completed_at FROM review_completions WHERE path = ?1), 0))
+            """) {
             self.bind($0, 1, path)
         }.compactMap { row in
-            row[0].map { ReviewRules.Point(kind: $0, heading: row[1], quote: row[2] ?? "") }
+            row[0].map { ReviewRules.Point(kind: $0, heading: row[1], quote: row[2] ?? "", body: row[3]) }
         }
         var points = ReviewRules.points(in: text, snapshot: snapshot, checked: checked, covering: agentQuotes)
         if !agentQuotes.isEmpty {
@@ -230,7 +235,7 @@ extension MemoryStore {
             try insertPoint(
                 path: path, source: "rule", kind: point.kind,
                 heading: point.heading, quote: point.quote, note: nil,
-                at: at, host: nil, agent: nil, session: nil
+                at: at, host: nil, agent: nil, session: nil, body: point.body
             )
         }
     }

@@ -46,7 +46,8 @@ extension FolderBrowserWorkspace {
         // 보관 copies what is on disk, so a draft gets its file first.
         if let session, session.sourceURL == nil, !saveDraft() { return }
         if session != nil, (try? bookmarks.load(.archive)) == nil {
-            // `chooseArchiveFolder` archives again once a folder is picked.
+            // `chooseArchiveFolder` archives this file once a folder is picked.
+            archiveRequest = session?.sourceURL.map { ($0, externalDocumentAccess?.retained() ?? folder.acquire()) }
             isArchiveFolderPickerPresented = true
             return
         }
@@ -57,10 +58,18 @@ extension FolderBrowserWorkspace {
         reportMirrorFailures(mirror(session: session))
     }
 
-    /// The 보관 폴더 picked from the 보관 prompt; the open Document is archived right away.
+    /// The 보관 폴더 picked from the 보관 prompt; the Document 보관 was asked for is archived right away.
     func chooseArchiveFolder(_ result: Result<[URL], any Error>) {
+        let request = archiveRequest
+        archiveRequest = nil
+        defer { request?.access.release() }
         guard ManagedFolderConfiguration.apply(result, for: .archive, store: bookmarks) else {
             errorMessage = String.kissmarkLocalized("폴더를 저장하지 못했습니다. 다시 선택해 주세요.")
+            return
+        }
+        // Another Document or Folder opened behind the picker: archive the requested file as it is on disk.
+        if let requested = request?.url, !hasStarted || requested != session?.sourceURL {
+            notice = WorkspaceNotice(title: String.kissmarkLocalized("보관"), message: archiveMessage(copying: requested))
             return
         }
         archive()
@@ -76,7 +85,10 @@ extension FolderBrowserWorkspace {
         guard let source = session.sourceURL else {
             return String.kissmarkLocalized("이 문서는 아직 디스크에 없습니다.")
         }
+        return archiveMessage(copying: source)
+    }
 
+    private func archiveMessage(copying source: URL) -> String {
         do {
             guard let archiveFolder = try bookmarks.load(.archive) else {
                 return String.kissmarkLocalized("설정에서 보관 폴더를 먼저 고르세요.")

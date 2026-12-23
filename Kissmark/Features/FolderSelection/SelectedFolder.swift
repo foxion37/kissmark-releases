@@ -108,6 +108,9 @@ final class FolderAccess {
         url.stopAccessingSecurityScopedResource()
     }
 
+    /// A second, independently released grant for the same item (the system counts them).
+    func retained() -> FolderAccess { FolderAccess(url: url) }
+
     deinit { release() }
 }
 

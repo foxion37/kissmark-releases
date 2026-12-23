@@ -254,6 +254,7 @@ fn main() {
             files::close_document,
             review::review_open,
             review::review_action,
+            review::review_refresh,
             #[cfg(windows)]
             pipe::take_external_open,
             #[cfg(windows)]

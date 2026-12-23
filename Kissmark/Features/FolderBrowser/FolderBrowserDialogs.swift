@@ -37,7 +37,8 @@ struct FolderBrowserDialogs: ViewModifier {
                 isPresented: $workspace.isArchiveFolderPickerPresented,
                 allowedContentTypes: [.folder],
                 allowsMultipleSelection: false,
-                onCompletion: { workspace.chooseArchiveFolder($0) }
+                onCompletion: { workspace.chooseArchiveFolder($0) },
+                onCancellation: { workspace.archiveRequest = nil }
             )
             #endif
             .confirmationDialog(
@@ -82,13 +83,32 @@ struct FolderBrowserDialogs: ViewModifier {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.begin { response in
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
             Task { @MainActor in
                 workspace.isArchiveFolderPickerPresented = false
-                guard response == .OK, let url = panel.url else { return }
+                guard response == .OK, let url = panel.url else {
+                    workspace.archiveRequest = nil
+                    return
+                }
                 workspace.chooseArchiveFolder(.success([url]))
+                if !workspace.hasStarted { showOutcomeWithoutView() }
             }
         }
+        // A sheet keeps the Document from being switched while the folder is picked. The main
+        // window, not the key one: that can be the overflow popover 보관 was clicked in.
+        if let window = NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
+        }
+    }
+
+    /// Another Folder opened behind the panel replaced this view, so its alerts can no longer show.
+    private func showOutcomeWithoutView() {
+        let alert = NSAlert()
+        alert.messageText = workspace.notice?.title ?? String.kissmarkLocalized("작업을 완료하지 못했습니다")
+        alert.informativeText = workspace.notice?.message ?? workspace.errorMessage ?? ""
+        alert.runModal()
     }
     #endif
 }

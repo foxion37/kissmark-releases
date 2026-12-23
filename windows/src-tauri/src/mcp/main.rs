@@ -33,6 +33,10 @@ const MAX_QUEUED_CALLS: usize = 8;
 const MAX_WAITS: usize = 8;
 const WAIT_DEFAULT_SECS: u64 = 600;
 const WAIT_MAX_SECS: u64 = 3600;
+/// Characters of a reply and of the agent name on it, and entries one point holds.
+const MAX_REPLY: usize = 2000;
+const MAX_REPLY_AGENT: usize = 64;
+const MAX_REPLIES: usize = 50;
 const WAIT_POLL: Duration = Duration::from_secs(1);
 
 fn main() {
@@ -256,6 +260,9 @@ fn refusal(reason: Reason) -> String {
         Reason::DocumentSwitched => return "The document changed or closed before Kissmark could add the review points (document_switched).".into(),
         Reason::ReviewUnavailable => return "Kissmark could not access the review record (review_unavailable).".into(),
         Reason::OutsideReviewProject => return "The requested review document is outside the working project (outside_review_project).".into(),
+        Reason::UnknownPoint => return "This document has no review point with that point_id; use an id from review_status (unknown_point).".into(),
+        Reason::NotAComment => return "That review point has no comment from the person to answer (not_a_comment).".into(),
+        Reason::TooManyReplies => return format!("That comment already has {MAX_REPLIES} replies, the most it can hold (too_many_replies)."),
         Reason::RequestTooLarge => return "The review point request is too large for the Kissmark connection (request_too_large).".into(),
         _ => (),
     }
@@ -283,6 +290,8 @@ enum Tool {
     Open(Vec<review::AgentPoint>),
     Add(Vec<review::AgentPoint>),
     Status,
+    /// The point id and the entry; its comment and time are set when it is written.
+    Reply(i64, review::Reply),
     Wait(WaitSpec),
 }
 
@@ -292,7 +301,8 @@ struct WaitSpec {
     until: Until,
 }
 
-/// `completed` returns on 검토 완료 only; `any_change` also on a point checked, unchecked or commented.
+/// `completed` returns on 검토 완료 only; `any_change` also on a point checked, unchecked or
+/// commented, or on an entry of the person's under a comment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Until {
     Completed,
@@ -335,6 +345,8 @@ fn tools() -> Value {
                 "themselves (possibly with a comment) and \"completion\" when pressing Review complete checked it as one of the ",
                 "remaining points, which does not show they looked at it individually. ",
                 "Points with source \"user\" are ones the person added by selecting text in the document: quote is the selected text and comment is their remark. ",
+                "replies is the conversation under a comment, oldest first; author is \"agent\" or \"user\", and body may be null when the person only reopened it. ",
+                "resolved tells whether the comment has been handled, and unresolved_comments counts the comments that have not; answer them with reply_to_comment. ",
                 "Read-only."),
             "inputSchema":{"type":"object", "required":["path"], "properties":{
                 "path":{"type":"string", "description":"Path of the document; relative paths resolve against the server's working directory."}
@@ -346,12 +358,26 @@ fn tools() -> Value {
                 "the same report as review_status plus \"event\". Call it after open_document or add_review_points when you ",
                 "should continue once the review is done, instead of polling review_status. event is \"completed\" when they ",
                 "pressed Review complete after this call started, \"changed\" (only with until \"any_change\") when they checked, ",
-                "unchecked or commented on a point, and \"timeout\" when timeout_seconds passed first; call it again to keep ",
-                "waiting. Read-only."),
+                "unchecked or commented on a point, or replied to or reopened a comment, and \"timeout\" when timeout_seconds passed first; call it again to keep ",
+                "waiting. Each point has replies and resolved, and unresolved_comments counts the comments still to handle; ",
+                "a reply by an agent never ends the wait. Read-only."),
             "inputSchema":{"type":"object", "required":["path"], "properties":{
                 "path":{"type":"string", "description":"Path of the document; relative paths resolve against the server's working directory."},
                 "timeout_seconds":{"type":"integer", "description":format!("How long to wait before returning with event \"timeout\" (1-{WAIT_MAX_SECS}, default {WAIT_DEFAULT_SECS}).")},
-                "until":{"type":"string", "enum":["completed", "any_change"], "description":"\"completed\" (default) returns when the person presses Review complete; \"any_change\" also returns when they check, uncheck or comment on a point."}
+                "until":{"type":"string", "enum":["completed", "any_change"], "description":"\"completed\" (default) returns when the person presses Review complete; \"any_change\" also returns when they check, uncheck or comment on a point, or reply to or reopen a comment."}
+            }}
+        },
+        {
+            "name":"reply_to_comment",
+            "description":concat!("Answer a comment the person left on a document in Kissmark: a review point with a comment, or one they added. ",
+                "Set resolved to true when the comment has been handled; the person can reopen it. ",
+                "Does not open or focus the app, and works while it is closed."),
+            "inputSchema":{"type":"object", "required":["path", "point_id", "body"], "properties":{
+                "path":{"type":"string", "description":"Path of the document; relative paths resolve against the server's working directory."},
+                "point_id":{"type":"integer", "description":"The id of the point, from review_status."},
+                "body":{"type":"string", "description":format!("The reply (1-{MAX_REPLY} characters).")},
+                "agent":{"type":"string", "description":"Name of the calling agent, shown with the reply."},
+                "resolved":{"type":"boolean", "description":"true when the comment has been handled, false to mark it unresolved; leave it out to keep the current state."}
             }}
         }
     ]})
@@ -363,6 +389,8 @@ fn parse_call(name: &str, arguments: &Value) -> Result<Call, String> {
         Tool::Status
     } else if name == "wait_for_review" {
         Tool::Wait(parse_wait(arguments)?)
+    } else if name == "reply_to_comment" {
+        parse_reply(arguments)?
     } else {
         let points = parse_points(arguments)?;
         if name == "open_document" {
@@ -374,6 +402,30 @@ fn parse_call(name: &str, arguments: &Value) -> Result<Call, String> {
         }
     };
     Ok(Call { path: path.into(), tool })
+}
+
+fn parse_reply(arguments: &Value) -> Result<Tool, String> {
+    let point = match arguments.get("point_id") {
+        None => return Err("Missing required argument: point_id".into()),
+        Some(id) => id.as_i64().ok_or("point_id must be an integer")?,
+    };
+    let body = arguments["body"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("A reply needs a non-empty body")?;
+    if body.chars().nth(MAX_REPLY).is_some() {
+        return Err(format!("Replies are limited to {MAX_REPLY} characters"));
+    }
+    let agent = arguments["agent"].as_str().map(|s| {
+        let clean: String = s.chars().filter(|c| !c.is_control()).collect();
+        clean.trim().chars().take(MAX_REPLY_AGENT).collect::<String>().trim_end().to_string()
+    });
+    let resolved = arguments.get("resolved").map(|v| v.as_bool().ok_or("resolved must be true or false")).transpose()?;
+    Ok(Tool::Reply(point, review::Reply {
+        author: review::Author::Agent,
+        agent: agent.filter(|s| !s.is_empty()),
+        body: Some(body.into()),
+        resolved,
+        comment: None,
+        created_at: 0,
+    }))
 }
 
 fn parse_wait(arguments: &Value) -> Result<WaitSpec, String> {
@@ -451,7 +503,7 @@ fn respond(request: &Value) -> Outcome {
         "ping" => json!({}),
         "tools/list" => tools(),
         "tools/call" => {
-            let Some(name @ ("open_document" | "add_review_points" | "review_status" | "wait_for_review")) = params["name"].as_str() else {
+            let Some(name @ ("open_document" | "add_review_points" | "review_status" | "wait_for_review" | "reply_to_comment")) = params["name"].as_str() else {
                 return Outcome::Reply(error(id, -32602, "Unknown tool"));
             };
             return match parse_call(name, &params["arguments"]) {
@@ -476,6 +528,7 @@ fn deliver(call: Call) -> Result<String, Reason> {
     let points = match call.tool {
         Tool::Open(points) | Tool::Add(points) => points,
         Tool::Status => return review_status(&review_data_dir()?, &cwd, &path),
+        Tool::Reply(point, reply) => return reply_to_comment(&review_data_dir()?, &cwd, &path, point, reply),
         // serve_requests runs waits on their own threads; one never reaches the delivery worker.
         Tool::Wait(_) => return Err(Reason::InvalidReply),
     };
@@ -504,7 +557,33 @@ fn review_data_dir() -> Result<std::path::PathBuf, Reason> {
         .map(|dir| dir.join(identifier)).ok_or(Reason::ReviewUnavailable)
 }
 
-#[cfg(windows)]
+/// Adds an agent's entry under a comment without the app. Repeating the newest entry writes nothing.
+// ponytail: no lock between helpers, so replies sent at the same moment can pass the limit by a few.
+#[cfg(any(windows, test))]
+fn reply_to_comment(
+    dir: &std::path::Path,
+    cwd: &std::path::Path,
+    path: &std::path::Path,
+    point: i64,
+    mut reply: review::Reply,
+) -> Result<String, Reason> {
+    const SAVED: &str = "Reply saved.";
+    check_review_project(cwd, path)?;
+    let status = review::read_canonical_status(dir, path).map_err(|_| Reason::ReviewUnavailable)?;
+    let point = status.points.iter().find(|p| i64::from(p.id) == point).ok_or(Reason::UnknownPoint)?;
+    if !point.answerable() { return Err(Reason::NotAComment); }
+    reply.comment.clone_from(&point.comment);
+    reply.created_at = review::now_ms();
+    if let Some(last) = point.replies.last() {
+        if *last == (review::Reply { created_at: last.created_at, ..reply.clone() }) { return Ok(SAVED.into()); }
+    }
+    if point.replies.len() >= MAX_REPLIES { return Err(Reason::TooManyReplies); }
+    let uuid = presence::random_id().ok_or(Reason::ReviewUnavailable)?;
+    review::save_reply(dir, path, point, reply, &uuid).map_err(|_| Reason::ReviewUnavailable)?;
+    Ok(SAVED.into())
+}
+
+#[cfg(any(windows, test))]
 fn review_status(dir: &std::path::Path, cwd: &std::path::Path, path: &std::path::Path) -> Result<String, Reason> {
     check_review_project(cwd, path)?;
     let status = review::read_canonical_status(dir, path).map_err(|_| Reason::ReviewUnavailable)?;
@@ -512,7 +591,7 @@ fn review_status(dir: &std::path::Path, cwd: &std::path::Path, path: &std::path:
 }
 
 /// The working project's Git root matches the Mac's project default. An ordinary Folder uses cwd.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn check_review_project(cwd: &std::path::Path, path: &std::path::Path) -> Result<(), Reason> {
     let cwd = dunce::canonicalize(cwd).map_err(|_| Reason::InvalidPath)?;
     let project = cwd.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(&cwd);
@@ -521,15 +600,23 @@ fn check_review_project(cwd: &std::path::Path, path: &std::path::Path) -> Result
 }
 
 /// The review_status report; `wait_for_review` adds its `event`.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn status_json(path: &std::path::Path, status: review::Status, event: Option<&str>) -> Result<String, Reason> {
     let shown_path = path.to_str().ok_or(Reason::InvalidPath)?;
+    let unresolved = status.points.iter().filter(|p| p.answerable() && !p.resolved).count();
     let points: Vec<_> = status.points.into_iter().map(|point| json!({
+        "resolved":point.resolved,
+        "replies":point.replies.iter().map(|r| json!({
+            "author":r.author, "agent":r.agent, "body":r.body, "resolved":r.resolved, "created_at":iso_time(r.created_at),
+        })).collect::<Vec<_>>(),
         "id":point.id, "source":point.source, "kind":point.kind, "heading":point.heading,
         "quote":point.quote, "note":point.note, "agent":point.agent, "comment":point.comment,
         "checked_at":point.checked_at.and_then(iso_time), "checked_by":point.checked_by,
     })).collect();
-    let mut report = json!({"path":shown_path, "completed_at":status.completed_at.and_then(iso_time), "points":points});
+    let mut report = json!({
+        "path":shown_path, "completed_at":status.completed_at.and_then(iso_time), "points":points,
+        "unresolved_comments":unresolved,
+    });
     if let Some(event) = event { report["event"] = json!(event); }
     Ok(report.to_string())
 }
@@ -541,8 +628,7 @@ fn wait_for_review(call: Call, cancelled: &dyn Fn() -> bool) -> Result<Option<St
     let path = document_path::from_helper(&call.path, &cwd)?;
     check_review_project(&cwd, &path)?;
     let dir = review_data_dir()?;
-    let read = || review::read_canonical_status(&dir, &path).map_err(|_| Reason::ReviewUnavailable);
-    match poll_review(read, spec, WAIT_POLL, cancelled)? {
+    match marked_wait(&dir, &path, spec, WAIT_POLL, cancelled)? {
         Some((status, event)) => status_json(&path, status, Some(event)).map(Some),
         None => Ok(None),
     }
@@ -553,12 +639,34 @@ fn wait_for_review(_: Call, _: &dyn Fn() -> bool) -> Result<Option<String>, Reas
     Err(Reason::PipeUnavailable)
 }
 
+/// `poll_review` on the stored review, with the marker that shows the wait on the card. Every ending deletes the
+/// marker, except a timeout.
+#[cfg(any(windows, test))]
+fn marked_wait(
+    dir: &std::path::Path,
+    path: &std::path::Path,
+    spec: WaitSpec,
+    interval: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<(review::Status, &'static str)>, Reason> {
+    let marker = review::WaitMarker::start(dir, path);
+    let read = || {
+        marker.touch();
+        review::read_canonical_status(dir, path).map_err(|_| Reason::ReviewUnavailable)
+    };
+    let result = poll_review(read, spec, interval, cancelled);
+    if matches!(result, Ok(Some((_, "timeout")))) { marker.hold(); }
+    result
+}
+
 /// What `wait_for_review` compares between polls, as on the Mac: the completion time and every checked point's check
-/// time, checker and comment. Rule points a disk change regenerates are unchecked, so they never count as activity.
+/// time, checker and comment, and the person's own entries under the comments (an agent's never count). Rule points a
+/// disk change regenerates are unchecked, so they never count as activity.
 #[derive(Debug, PartialEq, Eq)]
 struct ReviewSignature {
     completed_at: Option<i64>,
     checks: Vec<(u32, i64, Option<review::CheckedBy>, Option<String>)>,
+    user_replies: Vec<(u32, review::Reply)>,
 }
 
 impl ReviewSignature {
@@ -567,13 +675,18 @@ impl ReviewSignature {
             .filter_map(|p| p.checked_at.map(|at| (p.id, at, p.checked_by, p.comment.clone())))
             .collect();
         checks.sort_unstable_by_key(|check| check.0);
-        Self { completed_at: status.completed_at, checks }
+        let user_replies = status.points.iter()
+            .flat_map(|p| p.replies.iter().filter(|r| r.author == review::Author::User).map(|r| (p.id, r.clone())))
+            .collect();
+        Self { completed_at: status.completed_at, checks, user_replies }
     }
 
     /// The event the change from `baseline` means, or `None` to keep waiting.
     fn event(&self, baseline: &Self, until: Until) -> Option<&'static str> {
         if self.completed_at.is_some() && self.completed_at != baseline.completed_at { return Some("completed"); }
-        if until == Until::AnyChange && self.checks != baseline.checks { return Some("changed"); }
+        if until == Until::AnyChange && (&self.checks, &self.user_replies) != (&baseline.checks, &baseline.user_replies) {
+            return Some("changed");
+        }
         None
     }
 }
@@ -600,20 +713,22 @@ fn poll_review(
     }
 }
 
-#[cfg(windows)]
+/// Unix milliseconds as UTC, to the second.
+#[cfg(any(windows, test))]
 fn iso_time(ms: i64) -> Option<String> {
-    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    #[link(name = "kernel32", kind = "raw-dylib")]
-    extern "system" { fn FileTimeToSystemTime(file: *const FILETIME, time: *mut SYSTEMTIME) -> i32; }
-
-    // FILETIME uses 100 ns ticks since 1601-01-01, unlike the store's Unix milliseconds.
-    const UNIX_EPOCH_MS: i64 = 11_644_473_600_000;
-    let ticks = ms.checked_add(UNIX_EPOCH_MS)?.checked_mul(10_000)? as u64;
-    let file = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-    let mut time = SYSTEMTIME::default();
-    (unsafe { FileTimeToSystemTime(&file, &mut time) } != 0).then(|| format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
+    let seconds = ms.div_euclid(1000);
+    let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Days to a civil date, counted in 400-year eras from 0000-03-01 so the leap day ends a year.
+    let days = days + 719_468;
+    let (era, day) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let date = day - (153 * month + 2) / 5 + 1;
+    let (month, next) = if month < 10 { (month + 3, 0) } else { (month - 9, 1) };
+    let year = year + era * 400 + next;
+    (0..=9999).contains(&year).then(|| format!(
+        "{year:04}-{month:02}-{date:02}T{:02}:{:02}:{:02}Z", time / 3600, time / 60 % 60, time % 60
     ))
 }
 

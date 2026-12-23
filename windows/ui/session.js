@@ -8,7 +8,7 @@ export class DocumentSession {
   id; // names this session's recovery file
   #baseline = ""; // 변경 표시's baseline: the text when 수정 last started (at open until then; a Draft's is empty), or what the shell set
   #orig; #ipc; #em; #dir = null; #timer = null; #chain = Promise.resolve();
-  #mirrored = false; #mirrorTimer = null; #mirrorQ = Promise.resolve(); #recoveredFrom = null;
+  #writing = false; #mirrored = false; #mirrorTimer = null; #mirrorQ = Promise.resolve(); #recoveredFrom = null;
 
   // ipc: { writeDocument, createDocument, saveDraftRecovery, deleteDraftRecovery }; editorMode: { toRead, toEdit }
   constructor(ipc, editorMode, id = crypto.randomUUID()) { this.#ipc = ipc; this.#em = editorMode; this.id = id; }
@@ -32,6 +32,8 @@ export class DocumentSession {
   }
 
   get isDirty() { return this.text !== this.#orig; }
+  // A write is in flight: the disk may already hold it while `version` is still the one before (disk-watch.js).
+  get isSaving() { return this.#writing; }
   get changeBaseline() { return this.#baseline; }
   // 지난번 본 뒤 바뀐 곳: the shell compares against what the reader last acknowledged, or makes the text on screen the
   // baseline when they acknowledge it (seen.js).
@@ -101,12 +103,15 @@ export class DocumentSession {
     }
     const t = this.text;
     let ok = true;
+    this.#writing = true;
     try {
       this.version = await this.#ipc.writeDocument(this.path, t, this.bom, this.version);
       this.#orig = t; this.saveError = null;
     } catch (e) {
       this.saveError = e?.code === "changedExternally" ? "changedExternally" : "writeFailed";
       ok = false;
+    } finally {
+      this.#writing = false;
     }
     await this.#syncRecovery();
     if (ok && send) this.#sendMirror();

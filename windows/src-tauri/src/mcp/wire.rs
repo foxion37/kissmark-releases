@@ -93,6 +93,9 @@ pub(crate) enum Reason {
     ReviewUnavailable,
     RequestTooLarge,
     OutsideReviewProject,
+    UnknownPoint,
+    NotAComment,
+    TooManyReplies,
 }
 
 impl Reason {
@@ -119,6 +122,9 @@ impl Reason {
             Self::ReviewUnavailable => "review_unavailable",
             Self::RequestTooLarge => "request_too_large",
             Self::OutsideReviewProject => "outside_review_project",
+            Self::UnknownPoint => "unknown_point",
+            Self::NotAComment => "not_a_comment",
+            Self::TooManyReplies => "too_many_replies",
         }
     }
 }

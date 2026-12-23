@@ -15,6 +15,7 @@ import {
   reviewIntroSource,
   reviewKindLabel,
   reviewQuoteText,
+  reviewReplies,
   reviewRows,
   reviewShowsMark,
 } from "./review.mjs";
@@ -123,6 +124,7 @@ test("body highlights: unchecked points, and the reader's own comments even when
   assert.equal(reviewShowsMark({ kind: "user", quote: "q", checked: true }), true);
   assert.equal(reviewShowsMark({ kind: "user", quote: "q", checked: false }), true);
   assert.equal(reviewShowsMark({ kind: "user", quote: "", checked: true }), false);
+  assert.equal(reviewShowsMark({ kind: "user", quote: "q", checked: true, resolved: true }), false);
   assert.equal(reviewShowsMark(null), false);
 });
 
@@ -178,4 +180,26 @@ test("the card shows the reader's own quote as selected and other quotes without
   assert.equal(reviewQuoteText({ kind: "user", quote: "[a](b) text" }), "[a](b) text");
   assert.equal(reviewQuoteText({ kind: "agent", quote: "**굵게** [a](b)" }), normalizeQuote("**굵게** [a](b)"));
   assert.equal(reviewQuoteText({ kind: "agent", quote: "2024. 12. 20 일정" }), normalizeQuote("2024. 12. 20 일정"));
+});
+
+test("a row shows the answers with text, named by their writer", () => {
+  const rows = reviewReplies({ kind: "user", replies: [
+    { author: "agent", agent: "omp", body: "고쳤습니다" },
+    { author: "user", agent: null, body: null },
+    { author: "agent", agent: null, body: "확인했습니다" },
+    // A name never comes from an entry that is not the agent's.
+    { author: "user", agent: "omp", body: "다시 봐 주세요" },
+    { author: "agent", agent: REVIEW_KIND_LABELS.user, body: "사칭" },
+  ] });
+  assert.deepEqual(rows, [
+    { name: "omp", body: "고쳤습니다" },
+    { name: REVIEW_KIND_LABELS.agent, body: "확인했습니다" },
+    { name: REVIEW_KIND_LABELS.user, body: "다시 봐 주세요" },
+    { name: REVIEW_KIND_LABELS.agent, body: "사칭" },
+  ]);
+  // The reader cleared the comment on an agent's point: nothing is left to resolve.
+  const replies = [{ author: "agent", agent: null, body: "답" }];
+  assert.equal(reviewReplies({ kind: "agent", comment: "왜?", replies }).length, 1);
+  assert.equal(reviewReplies({ kind: "agent", comment: null, replies }).length, 0);
+  assert.deepEqual(reviewReplies({}), []);
 });

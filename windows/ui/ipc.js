@@ -12,6 +12,8 @@ export const documentVersion = (path) => call("document_version", { path });
 export const closeDocument = () => call("close_document");
 export const openReview = (path, text) => call("review_open", { path, text });
 export const reviewAction = (documentId, action) => call("review_action", { documentId, action });
+// The review status when an agent replied since the last one the shell got, else null.
+export const refreshReview = (documentId) => call("review_refresh", { documentId });
 
 const externalOpen = {
   take: () => call("take_external_open"),

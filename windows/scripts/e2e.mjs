@@ -1212,6 +1212,9 @@ test("first", "row.menu-actions", "each row menu item does its job: 열기, 고�
 
   await choose("alpha", 0); // 문서 고정
   await main.waitFor("alpha pinned", () => window.__kmShell.store().pinned.length === 1);
+  // The 고정 section enters the sidebar and the rows move down: aim only once the layout has settled.
+  await main.waitFor("the 고정 section", () => !!window.__e2e.sectionHead("pinned"));
+  await sleep(300);
   await main.rightClick((n) => window.__e2e.treeRow(n), "alpha");
   await main.waitFor("the row menu", () => document.querySelector(".km-row-menu")?.matches(":popover-open"));
   assert.equal(await main.eval(() => document.querySelector(".km-row-menu button").textContent), tr("고정 해제"));
@@ -2220,6 +2223,8 @@ async function run(o) {
 
   const main = await Page.attach(o, isMainTarget, "main", 30000);
   await main.waitUntil("the debug test hook window.__kmShell (build with src-tauri/tauri.debug.conf.json)", 30000, () => !!window.__kmShell && !!window.__kissmarkLocalization);
+  // WebView2 drops input sent before the first paint, and a fast launch gets here earlier than that.
+  await main.waitUntil("the first paint", 30000, () => performance.getEntriesByName("first-contentful-paint").length > 0);
   await main.install();
   const X = makeContext(o, main, strings);
   X.lang = await main.eval(() => document.documentElement.lang);

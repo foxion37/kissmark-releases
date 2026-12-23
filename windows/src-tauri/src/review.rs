@@ -10,13 +10,14 @@ use crate::files::{self, FileError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 const VERSION: u32 = 1;
@@ -39,6 +40,9 @@ pub struct RulePoint {
     pub kind: String,
     pub heading: Option<String>,
     pub quote: String,
+    /// The whole paragraph of a `changed` point: the quote is only its first line, so a later edit further down
+    /// would otherwise look like the paragraph already checked. None for other kinds and for older records.
+    pub body: Option<String>,
 }
 
 /// No BOM, LF only. The Mac splits on "\n" only; a Windows file is often CRLF.
@@ -195,16 +199,19 @@ struct Scan<'a> {
 }
 
 impl<'a> Scan<'a> {
-    fn add(&mut self, kind: &str, heading: Option<String>, quote: &str) {
+    fn add(&mut self, kind: &str, heading: Option<String>, quote: &str, body: Option<&str>) {
         let bucket = &mut self.buckets[ORDER.iter().position(|k| *k == kind).expect("known kind")];
         if bucket.len() == CAP {
             return;
         }
         let quote: String = quote.trim().chars().take(MAX_QUOTE).collect();
-        if quote.is_empty() || self.checked.iter().any(|c| c.kind == kind && c.heading == heading && c.quote == quote) {
+        let seen = |c: &RulePoint| {
+            c.kind == kind && c.heading == heading && c.quote == quote && (c.body.is_none() || c.body.as_deref() == body)
+        };
+        if quote.is_empty() || self.checked.iter().any(seen) {
             return;
         }
-        bucket.push(RulePoint { kind: kind.to_string(), heading, quote });
+        bucket.push(RulePoint { kind: kind.to_string(), heading, quote, body: body.map(str::to_string) });
     }
 
     /// An agent quote inside this paragraph, or the paragraph inside a longer agent quote. The shorter side
@@ -227,7 +234,7 @@ impl<'a> Scan<'a> {
             if task_quote(line).is_none() && !list_item(line).is_some_and(|r| r.starts_with('[')) {
                 let quote = strip_markers(line);
                 if !quote.is_empty() {
-                    self.add(kind, Some(heading), quote);
+                    self.add(kind, Some(heading), quote, None);
                     break;
                 }
             }
@@ -252,7 +259,7 @@ impl<'a> Scan<'a> {
             return;
         }
         let heading = self.heading.clone();
-        self.add("changed", heading, body.split('\n').next().unwrap_or(body));
+        self.add("changed", heading, body.split('\n').next().unwrap_or(body), Some(body));
     }
 }
 
@@ -326,7 +333,7 @@ pub fn rule_points(text: &str, snapshot: Option<&str>, checked: &[RulePoint], co
         }
         if let Some(task) = task_quote(line) {
             let heading = scan.heading.clone();
-            scan.add("task", heading, &task);
+            scan.add("task", heading, &task, None);
         }
         if let Some((_, Some(_), lines)) = &mut scan.section {
             lines.push(line);
@@ -375,6 +382,9 @@ struct Stored {
     checked_at: Option<i64>,
     checked_by: Option<CheckedBy>,
     comment: Option<String>,
+    /// `RulePoint::body`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
     #[serde(flatten, skip_serializing)]
     extra: Map<String, Value>,
 }
@@ -423,6 +433,49 @@ pub struct Point {
     pub checked_at: Option<i64>,
     pub checked_by: Option<CheckedBy>,
     pub comment: Option<String>,
+    #[serde(skip)]
+    pub created_at: i64,
+    /// Oldest first. `attach_replies` fills it and `resolved`; the record holds neither.
+    pub replies: Vec<Reply>,
+    /// The newest entry that sets it decides, while the comment still reads as it did then.
+    pub resolved: bool,
+}
+
+impl Point {
+    /// A comment of the person's: a remark on a point, or a point they added.
+    pub fn answerable(&self) -> bool {
+        self.comment.is_some() || self.source == Source::User
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Author {
+    Agent,
+    User,
+}
+
+/// One entry of the conversation under a comment. `body` may be null in a `user` entry (a reopen).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub author: Author,
+    pub agent: Option<String>,
+    pub body: Option<String>,
+    pub resolved: Option<bool>,
+    /// The comment this answered. `resolved` holds only while the person has not changed it.
+    pub comment: Option<String>,
+    pub created_at: i64,
+}
+
+/// A reply file: snake_case, as on the Mac.
+#[derive(Serialize, Deserialize)]
+struct ReplyEntry {
+    version: u32,
+    path: String,
+    point: u32,
+    point_created_at: i64,
+    #[serde(flatten)]
+    reply: Reply,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Default)]
@@ -430,6 +483,8 @@ pub struct Point {
 pub struct Status {
     pub points: Vec<Point>,
     pub completed_at: Option<i64>,
+    /// An agent waits for this review now. Only `ReviewState::show` sets it; the record does not hold it.
+    pub waiting: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -457,6 +512,8 @@ pub enum Action {
     },
     /// Deletes a point of source `user`; any other point is refused.
     Remove { id: u32 },
+    /// The person resolves or reopens a comment: a reply entry, never a change of the record.
+    Resolve { id: u32, resolved: bool },
     /// The reader acknowledged `text` (지난번 본 뒤 바뀐 곳).
     Seen { text: String },
 }
@@ -517,9 +574,13 @@ impl Record {
                     checked_at: p.checked_at,
                     checked_by: p.checked_by,
                     comment: p.comment.clone(),
+                    created_at: p.created_at,
+                    replies: Vec::new(),
+                    resolved: false,
                 })
                 .collect(),
             completed_at: self.completion.as_ref().map(|c| c.completed_at),
+            waiting: false,
         }
     }
 
@@ -529,15 +590,18 @@ impl Record {
 
     /// Replaces the unchecked rule points with those `text` gives now. While unchecked agent points exist only
     /// `changed` points are regenerated: those whose paragraph no agent quote covers, in the slots the agent
-    /// points leave under the cap. Checked points are never regenerated. A rule point that is still found keeps
-    /// its id and time, so reopening an unchanged Document changes nothing.
+    /// points leave under the cap. Checked points are never regenerated, except a `changed` one whose paragraph
+    /// differs from the one checked, or that was checked by the last 검토 완료 or before: the snapshot is newer
+    /// than it. A rule point that is still found keeps its id and time, so reopening an unchanged Document
+    /// changes nothing.
     fn refresh_rules(&mut self, text: &str, at: i64) {
         let agents: Vec<String> = self.unchecked_agents().map(|p| p.quote.clone()).collect();
+        let completed = self.completion.as_ref().map(|c| c.completed_at);
         let checked: Vec<RulePoint> = self
             .points
             .iter()
-            .filter(|p| p.checked_at.is_some())
-            .map(|p| RulePoint { kind: p.kind.clone(), heading: p.heading.clone(), quote: p.quote.clone() })
+            .filter(|p| p.checked_at.is_some() && (p.kind != "changed" || p.checked_at > completed))
+            .map(|p| RulePoint { kind: p.kind.clone(), heading: p.heading.clone(), quote: p.quote.clone(), body: p.body.clone() })
             .collect();
         let snapshot = self.completion.as_ref().map(|c| c.snapshot.as_str());
         let mut fresh = rule_points(text, snapshot, &checked, &agents);
@@ -551,7 +615,7 @@ impl Record {
         for rule in fresh {
             let kept = old.iter().position(|p| p.kind == rule.kind && p.heading == rule.heading && p.quote == rule.quote);
             points.push(match kept {
-                Some(i) => old.remove(i),
+                Some(i) => Stored { body: rule.body, ..old.remove(i) },
                 None => {
                     next = next.saturating_add(1);
                     Stored {
@@ -567,6 +631,7 @@ impl Record {
                         checked_at: None,
                         checked_by: None,
                         comment: None,
+                        body: rule.body,
                         extra: Map::new(),
                     }
                 }
@@ -608,6 +673,7 @@ impl Record {
                 checked_at: None,
                 checked_by: None,
                 comment: None,
+                body: None,
                 extra: Map::new(),
             });
         }
@@ -668,6 +734,7 @@ impl Record {
                     checked_at: Some(at),
                     checked_by: Some(CheckedBy::User),
                     comment,
+                    body: None,
                     extra: Map::new(),
                 });
             }
@@ -679,6 +746,7 @@ impl Record {
                     self.points.remove(i);
                 }
             }
+            Action::Resolve { .. } => {} // `record_action` writes a reply entry instead
             Action::Seen { text } => self.seen = Some(text),
         }
         Ok(())
@@ -695,7 +763,7 @@ impl Stored {
 
 // ---------- disk ----------
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
@@ -705,9 +773,12 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// Windows paths compare without case, so the hash and the stored-path equality use the lower-cased path.
+fn path_key(path: &Path) -> String {
+    format!("{:016x}", fnv1a(path.to_string_lossy().to_lowercase().as_bytes()))
+}
+
 fn record_file(app_data: &Path, path: &Path) -> PathBuf {
-    let key = path.to_string_lossy().to_lowercase();
-    app_data.join("reviews").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
+    app_data.join("reviews").join(format!("{}.json", path_key(path)))
 }
 
 /// Earlier builds hashed the path as spelled.
@@ -860,7 +931,151 @@ fn status_of(app_data: &Path, canonical_path: &Path) -> Result<Status, FileError
 pub fn read_canonical_status(app_data: &Path, path: &Path) -> Result<Status, FileError> {
     let mut status = status_of(app_data, path)?;
     status.points.sort_unstable_by_key(|point| point.id);
+    attach_replies(&mut status, read_replies(app_data, path)?);
     Ok(status)
+}
+
+fn attach_replies(status: &mut Status, entries: Vec<(PathBuf, ReplyEntry)>) {
+    for (_, ReplyEntry { point, point_created_at, reply, .. }) in entries {
+        if let Some(p) = status.points.iter_mut().find(|p| (p.id, p.created_at) == (point, point_created_at)) {
+            if let Some(resolved) = reply.resolved {
+                p.resolved = resolved && reply.comment == p.comment;
+            }
+            p.replies.push(reply);
+        }
+    }
+}
+
+fn replies_dir(app_data: &Path, path: &Path) -> PathBuf {
+    app_data.join("replies").join(path_key(path))
+}
+
+/// What tells that the replies folder changed: its modified time and how many entries it holds. The count catches an
+/// entry renamed into place within the same clock tick as its temporary file. `None`: no folder.
+type RepliesMark = Option<(SystemTime, usize)>;
+
+fn replies_mark(app_data: &Path, path: &Path) -> RepliesMark {
+    let dir = replies_dir(app_data, path);
+    let modified = fs::metadata(&dir).ok()?.modified().ok()?;
+    let entries = fs::read_dir(&dir).ok()?.flatten().filter(|e| Path::new(&e.file_name()).extension() == Some(OsStr::new("json")));
+    Some((modified, entries.count()))
+}
+
+/// How long a wait marker counts after its modified time, how far ahead a wait that timed out dates it (the agent
+/// usually calls again), the furthest ahead that counts, and the age at which the next wait deletes it.
+const WAIT_LIVE: Duration = Duration::from_secs(5);
+const WAIT_HELD: Duration = Duration::from_secs(25);
+const WAIT_AHEAD: Duration = Duration::from_secs(60);
+const WAIT_STALE: Duration = Duration::from_secs(60);
+
+fn waits_dir(app_data: &Path, path: &Path) -> PathBuf {
+    app_data.join("waits").join(path_key(path))
+}
+
+fn wait_markers(app_data: &Path, path: &Path) -> impl Iterator<Item = (PathBuf, SystemTime)> {
+    fs::read_dir(waits_dir(app_data, path)).into_iter().flatten().flatten().filter_map(|e| {
+        let file = e.path();
+        // Not the entry's own metadata: on Windows that is the directory's copy, which may lag.
+        let modified = fs::metadata(&file).ok()?.modified().ok()?;
+        Some((file, modified))
+    })
+}
+
+fn is_waiting(app_data: &Path, path: &Path) -> bool {
+    let now = SystemTime::now();
+    wait_markers(app_data, path).any(|(_, modified)| match now.duration_since(modified) {
+        Ok(age) => age <= WAIT_LIVE,
+        Err(ahead) => ahead.duration() <= WAIT_AHEAD,
+    })
+}
+
+/// The file that tells the app this process waits for the Document's review. Dropping it deletes the file. Every
+/// failure is ignored: the marker never affects the wait.
+#[allow(dead_code)] // Used by the stdio helper.
+pub struct WaitMarker {
+    file: PathBuf,
+    held: bool,
+}
+
+#[allow(dead_code)]
+impl WaitMarker {
+    pub fn start(app_data: &Path, path: &Path) -> Self {
+        for (file, modified) in wait_markers(app_data, path) {
+            if modified.elapsed().is_ok_and(|age| age > WAIT_STALE) {
+                let _ = fs::remove_file(file);
+            }
+        }
+        let dir = waits_dir(app_data, path);
+        let _ = fs::create_dir_all(&dir);
+        let marker = WaitMarker { file: dir.join(std::process::id().to_string()), held: false };
+        marker.touch();
+        marker
+    }
+
+    pub fn touch(&self) {
+        let _ = fs::write(&self.file, b"1");
+    }
+
+    /// The wait timed out: the file stays, dated ahead, until the next wait of this process takes it over.
+    pub fn hold(mut self) {
+        self.touch();
+        let file = fs::OpenOptions::new().write(true).open(&self.file);
+        let _ = file.and_then(|f| f.set_modified(SystemTime::now() + WAIT_HELD));
+        self.held = true;
+    }
+}
+
+impl Drop for WaitMarker {
+    fn drop(&mut self) {
+        if !self.held {
+            let _ = fs::remove_file(&self.file);
+        }
+    }
+}
+
+/// The Document's reply files by creation time, then file name. A file that is not a version 1 entry of this
+/// Document is skipped, and so is a temporary one (`replace_file` names it `.tmp`).
+fn read_replies(app_data: &Path, path: &Path) -> Result<Vec<(PathBuf, ReplyEntry)>, FileError> {
+    let dir = match fs::read_dir(replies_dir(app_data, path)) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(FileError::WriteFailed),
+    };
+    let key = path.to_string_lossy();
+    let ours = |stored: &str| {
+        stored == key
+            || stored.to_lowercase() == key.to_lowercase() && same_document(stored, path, |p| dunce::canonicalize(p))
+    };
+    let mut entries: Vec<_> = dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|file| file.extension() == Some(OsStr::new("json")))
+        .filter_map(|file| {
+            let entry: ReplyEntry = serde_json::from_slice(&fs::read(&file).ok()?).ok()?;
+            (entry.version == VERSION && ours(&entry.path)).then_some((file, entry))
+        })
+        .collect();
+    entries.sort_unstable_by(|(a, x), (b, y)| (x.reply.created_at, a).cmp(&(y.reply.created_at, b)));
+    Ok(entries)
+}
+
+/// Writes one entry as `<ms>-<suffix>.json`. The review record is not touched.
+pub fn save_reply(app_data: &Path, path: &Path, point: &Point, mut reply: Reply, suffix: &str) -> Result<(), FileError> {
+    // The newest entry decides `resolved`, so it must sort last even within one millisecond.
+    if let Some(last) = point.replies.last() {
+        reply.created_at = reply.created_at.max(last.created_at.saturating_add(1));
+    }
+    let dir = replies_dir(app_data, path);
+    fs::create_dir_all(&dir).map_err(|_| FileError::WriteFailed)?;
+    let file = dir.join(format!("{}-{suffix}.json", reply.created_at));
+    let entry = ReplyEntry {
+        version: VERSION,
+        path: path.to_string_lossy().into_owned(),
+        point: point.id,
+        point_created_at: point.created_at,
+        reply,
+    };
+    files::replace_file(&file, &serde_json::to_vec_pretty(&entry).map_err(|_| FileError::WriteFailed)?)
 }
 
 /// The stored status of the Document `path`, for the agent side. `path` must pass `State::reveal_target` (the
@@ -881,15 +1096,47 @@ pub fn read_status(app_data: &Path, files: &Mutex<files::State>, path: &str) -> 
 pub struct ReviewState {
     last: u32,
     active: Option<(u32, PathBuf)>,
+    /// The replies folder and `waiting` as of the last status the shell got.
+    shown: Cell<(RepliesMark, bool)>,
 }
 
 /// A refused action (a 51st point of the person's own, an empty quote, removing a point that is not theirs)
-/// writes nothing and is reported like a storage failure.
+/// writes nothing and is reported like a storage failure. Removing a point also deletes its replies.
 fn record_action(app_data: &Path, path: &Path, action: Action, at: i64) -> Result<Status, FileError> {
+    if let Action::Resolve { id, resolved } = action {
+        return resolve(app_data, path, id, resolved, at);
+    }
     let mut refused = false;
-    let status = transact(app_data, path, |rec| refused = rec.act(action, at).is_err())?;
+    let mut removed = None;
+    let status = transact(app_data, path, |rec| {
+        if let Action::Remove { id } = action {
+            removed = rec.points.iter().find(|p| p.id == id).map(|p| (p.id, p.created_at));
+        }
+        refused = rec.act(action, at).is_err();
+    })?;
     if refused {
         return Err(FileError::WriteFailed);
+    }
+    if let Some(point) = removed {
+        // A file that stays is harmless: its creation time matches no later point.
+        for (file, entry) in read_replies(app_data, path).unwrap_or_default() {
+            if (entry.point, entry.point_created_at) == point {
+                let _ = fs::remove_file(file);
+            }
+        }
+    }
+    Ok(status)
+}
+
+/// Writes the person's entry unless the point is unknown, not a comment or already in that state.
+fn resolve(app_data: &Path, path: &Path, id: u32, resolved: bool, at: i64) -> Result<Status, FileError> {
+    let status = status_of(app_data, path)?;
+    let mut current = status.clone();
+    attach_replies(&mut current, read_replies(app_data, path)?);
+    if let Some(point) = current.points.iter().find(|p| p.id == id && p.answerable() && p.resolved != resolved) {
+        let comment = point.comment.clone();
+        let reply = Reply { author: Author::User, agent: None, body: None, resolved: Some(resolved), comment, created_at: at };
+        save_reply(app_data, path, point, reply, &format!("user-{id}"))?;
     }
     Ok(status)
 }
@@ -912,13 +1159,58 @@ impl ReviewState {
 
     fn open_at(&mut self, app_data: &Path, path: &Path, text: &str, at: i64) -> Result<OpenedReview, FileError> {
         let mut seen = None;
-        let status = transact(app_data, path, |rec| {
+        let mut status = transact(app_data, path, |rec| {
             rec.refresh_rules(text, at);
             seen = rec.seen.clone();
         })?;
+        let (_, waited) = self.shown.get();
+        let _ = self.show(app_data, path, &mut status);
+        // A reattach (an agent rewrote the file, then waits) must not hide the start of the wait from `refresh`.
+        if !waited && self.active.as_ref().is_some_and(|(_, p)| p == path) {
+            self.shown.set((self.shown.get().0, false));
+        }
         self.last = self.last.wrapping_add(1).max(1);
         self.active = Some((self.last, path.to_path_buf()));
         Ok(OpenedReview { document_id: self.last, status, seen })
+    }
+
+    /// Completes a status for the shell with `waiting` and the replies. The folder's mark is read before its files, so an entry
+    /// written in between is found by the next `refresh`. A failure leaves the replies out and the mark empty: the
+    /// record itself was read or saved, and `refresh` tries again.
+    fn show(&self, app_data: &Path, path: &Path, status: &mut Status) -> Result<(), FileError> {
+        status.waiting = is_waiting(app_data, path);
+        self.shown.set((None, status.waiting));
+        let mark = replies_mark(app_data, path);
+        attach_replies(status, read_replies(app_data, path)?);
+        self.shown.set((mark, status.waiting));
+        Ok(())
+    }
+
+    fn act(&self, app_data: &Path, path: &Path, action: Action, at: i64) -> Result<Status, FileError> {
+        // The shell drops the status of `seen`, so what is new in it still has to reach the card.
+        let unshown = matches!(action, Action::Seen { .. }).then(|| self.shown.get());
+        let mut status = record_action(app_data, path, action, at)?;
+        let _ = self.show(app_data, path, &mut status);
+        if let Some(mark) = unshown {
+            self.shown.set(mark);
+        }
+        Ok(status)
+    }
+
+    /// The status when the replies folder or `waiting` changed since the shell last got one, else `None`; also
+    /// `None` when stale, like `apply`. Writes nothing.
+    pub fn refresh(&self, app_data: &Path, files: &Mutex<files::State>, document_id: u32) -> Result<Option<Status>, FileError> {
+        self.guarded(files, document_id, |path| {
+            let before = self.shown.get();
+            if (replies_mark(app_data, path), is_waiting(app_data, path)) == before {
+                return Ok(None);
+            }
+            let mut status = status_of(app_data, path)?;
+            // On a failure the shell gets nothing, so `waiting` is still what it was.
+            self.show(app_data, path, &mut status).inspect_err(|_| self.shown.set((None, before.1)))?;
+            Ok(Some(status))
+        })
+        .unwrap_or(Ok(None))
     }
 
     /// The canonical path attached as `document_id`, if that is still the current attach.
@@ -951,12 +1243,12 @@ impl ReviewState {
         document_id: u32,
         action: Action,
     ) -> Result<Option<Status>, FileError> {
-        self.guarded(files, document_id, |path| record_action(app_data, path, action, now_ms())).transpose()
+        self.guarded(files, document_id, |path| self.act(app_data, path, action, now_ms())).transpose()
     }
 
     #[cfg(test)]
     fn apply_at(&self, app_data: &Path, document_id: u32, action: Action, at: i64) -> Result<Option<Status>, FileError> {
-        self.path_of(document_id).map(|p| record_action(app_data, p, action, at)).transpose()
+        self.path_of(document_id).map(|p| self.act(app_data, p, action, at)).transpose()
     }
 
     /// Adds agent points to the attached Document's record and refreshes its rule points from `text`, which the
@@ -974,7 +1266,10 @@ impl ReviewState {
         // A Document switch cannot pass between this last check and the agent commit.
         let files = files.lock().unwrap_or_else(|e| e.into_inner());
         if files.open_document_path() != Some(path) { return Ok(None); }
-        record_points(app_data, path, text, points, now_ms()).map(Some)
+        let (mut status, added) = record_points(app_data, path, text, points, now_ms())?;
+        drop(files);
+        let _ = self.show(app_data, path, &mut status);
+        Ok(Some((status, added)))
     }
 
     #[cfg(test)]
@@ -1035,6 +1330,30 @@ pub async fn review_action(
     let dir = app_data(&app)?;
     let review = review.lock().unwrap_or_else(|e| e.into_inner());
     review.apply(&dir, &files, document_id, action)
+}
+
+/// Polled by the shell: the status when an agent replied, or began or ended a wait, since the last one, else `null`.
+/// The taskbar button flashes when a wait begins while the window is in the background.
+#[tauri::command]
+pub async fn review_refresh(
+    app: tauri::AppHandle,
+    files: tauri::State<'_, Mutex<files::State>>,
+    review: tauri::State<'_, Mutex<ReviewState>>,
+    document_id: u32,
+) -> Result<Option<Status>, FileError> {
+    let dir = app_data(&app)?;
+    let review = review.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, waited) = review.shown.get();
+    let status = review.refresh(&dir, &files, document_id)?;
+    drop(review);
+    if !waited && status.as_ref().is_some_and(|s| s.waiting) {
+        // As on the Mac, any focused window (Settings too) means the person is in the app.
+        let active = app.webview_windows().values().any(|w| w.is_focused().unwrap_or(true));
+        if let Some(window) = app.get_webview_window("main").filter(|_| !active) {
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
+    }
+    Ok(status)
 }
 
 // ---------- tests ----------
@@ -1170,7 +1489,7 @@ mod tests {
 
     #[test]
     fn checked_points_are_skipped() {
-        let checked = [RulePoint { kind: "warning".into(), heading: Some("경고".into()), quote: "조심".into() }];
+        let checked = [RulePoint { kind: "warning".into(), heading: Some("경고".into()), quote: "조심".into(), body: None }];
         assert!(rule_points("## 경고\n조심", None, &checked, &[]).is_empty());
         assert_eq!(pts("## 경고\n조심").len(), 1);
     }
@@ -1187,7 +1506,7 @@ mod tests {
         let p = pts("## 경고\n조심\n## 결정\n조심");
         assert_eq!(triples(&p), [tr("warning", "경고", "조심"), tr("decision", "결정", "조심")]);
         // A checked warning hides only the warning, not the changed paragraph with the same quote.
-        let checked = [RulePoint { kind: "warning".into(), heading: Some("경고".into()), quote: "조심".into() }];
+        let checked = [RulePoint { kind: "warning".into(), heading: Some("경고".into()), quote: "조심".into(), body: None }];
         let p = rule_points("## 경고\n조심", Some(""), &checked, &[]);
         assert_eq!(triples(&p), [tr("changed", "경고", "조심")]);
         let p = rule_points("## 경고\n조심\n새 문장", Some("## 경고\n조심\n이전 문장"), &checked, &[]);
@@ -1433,6 +1752,44 @@ mod tests {
         assert!(unchecked(&open(&mut s, t.path(), &p, edited).status).is_empty());
         // The snapshot only comes from 검토 완료: a read never exposes it.
         assert!(!serde_json::to_string(&status_of(t.path(), &p).unwrap()).unwrap().contains("기존"));
+    }
+
+    #[test]
+    fn a_paragraph_edited_again_below_its_first_line_comes_back() {
+        let (one, two) = ("첫 줄\n1차 수정", "첫 줄\n2차 수정");
+        let changed = [(Source::Rule, "changed", "첫 줄")];
+        let mut rec = Record::new("a.md".into());
+        rec.act(Action::Complete { text: "기존 문단".into() }, 10).unwrap();
+        rec.refresh_rules(one, 11);
+        let id = rec.points[0].id;
+        rec.act(Action::Check { id }, 20).unwrap();
+        rec.refresh_rules(one, 21);
+        assert!(unchecked(&rec.status()).is_empty());
+        // Checked one by one, no 검토 완료 since.
+        rec.refresh_rules(two, 22);
+        assert_eq!(unchecked(&rec.status()), changed);
+        // Checked by 검토 완료: the next edit, even back to a paragraph checked earlier, is a change again.
+        rec.act(Action::Complete { text: two.into() }, 30).unwrap();
+        rec.refresh_rules(two, 31);
+        assert!(unchecked(&rec.status()).is_empty());
+        rec.refresh_rules(one, 32);
+        assert_eq!(unchecked(&rec.status()), changed);
+    }
+
+    #[test]
+    fn a_checked_change_stored_without_its_paragraph_hides_it_until_the_next_completion() {
+        let (one, two) = ("첫 줄\n1차 수정", "첫 줄\n2차 수정");
+        let mut rec = Record::new("a.md".into());
+        rec.act(Action::Complete { text: "기존 문단".into() }, 10).unwrap();
+        rec.refresh_rules(one, 11);
+        let id = rec.points[0].id;
+        rec.act(Action::Check { id }, 20).unwrap();
+        rec.points[0].body = None;
+        rec.refresh_rules(one, 21);
+        assert!(unchecked(&rec.status()).is_empty());
+        rec.act(Action::Complete { text: one.into() }, 30).unwrap();
+        rec.refresh_rules(two, 31);
+        assert_eq!(unchecked(&rec.status()), [(Source::Rule, "changed", "첫 줄")]);
     }
 
     #[test]
@@ -1836,7 +2193,7 @@ mod tests {
         assert_eq!(
             v,
             json!({"id": 1, "source": "user", "kind": "user", "heading": "제목", "quote": "고른 문장", "note": null,
-                "checkedAt": 100, "checkedBy": "user", "comment": "내 생각"})
+                "checkedAt": 100, "checkedBy": "user", "comment": "내 생각", "replies": [], "resolved": false})
         );
         // An empty comment and an empty heading are stored as null.
         let st = s.apply_at(t.path(), id, add_user("둘째", " \n", Some("  ")), 200).unwrap().unwrap();
@@ -1894,6 +2251,230 @@ mod tests {
         let after = s.apply_at(t.path(), id, Action::Remove { id: mine }, 30).unwrap().unwrap();
         assert_eq!(after.points.len(), st.points.len() - 1);
         assert!(after.points.iter().all(|p| p.source != Source::User));
+    }
+
+    #[test]
+    fn replies_read_back_in_order_skip_foreign_files_and_go_with_their_comment() {
+        let t = tmp();
+        let p = doc("a.md");
+        let mut s = ReviewState::default();
+        let id = open(&mut s, t.path(), &p, "본문").document_id;
+        s.apply_at(t.path(), id, add_user("하나", "말", None), 10).unwrap().unwrap();
+        let st = s.apply_at(t.path(), id, add_user("둘", "말", None), 20).unwrap().unwrap();
+        let record = fs::read(record_file(t.path(), &p)).unwrap();
+        let reply = |body: Option<&str>, resolved, created_at| Reply {
+            author: if body.is_some() { Author::Agent } else { Author::User },
+            agent: None, body: body.map(str::to_string), resolved, comment: Some("말".into()), created_at,
+        };
+        let (one, two) = (&st.points[0], &st.points[1]);
+        // 1000 sorts before 999 by name, after it by time; b sorts after a within one time.
+        save_reply(t.path(), &p, one, reply(None, Some(false), 1000), "b").unwrap();
+        save_reply(t.path(), &p, one, reply(Some("둘째"), Some(true), 1000), "a").unwrap();
+        save_reply(t.path(), &p, one, reply(Some("첫째"), None, 999), "c").unwrap();
+        save_reply(t.path(), &p, two, reply(Some("다른 점"), Some(true), 5), "d").unwrap();
+        // The same id with another creation time is an older point's.
+        save_reply(t.path(), &p, &Point { created_at: 9, ..one.clone() }, reply(Some("옛 점"), None, 2000), "e").unwrap();
+
+        let dir = replies_dir(t.path(), &p);
+        let good: Value = serde_json::from_slice(&fs::read(dir.join("999-c.json")).unwrap()).unwrap();
+        assert_eq!(good, json!({"version": 1, "path": p.to_string_lossy(), "point": 1, "point_created_at": 10,
+            "author": "agent", "agent": null, "body": "첫째", "resolved": null, "comment": "말", "created_at": 999}));
+        let with = |key: &str, value: Value| {
+            let mut v = good.clone();
+            v[key] = value;
+            v.to_string()
+        };
+        fs::write(dir.join("3000-x.json"), "{ not json").unwrap();
+        fs::write(dir.join("3001-x.json"), with("version", json!(2))).unwrap();
+        fs::write(dir.join("3002-x.json"), with("path", json!(doc("b.md").to_string_lossy()))).unwrap();
+        fs::write(dir.join(".km-x.tmp"), good.to_string()).unwrap();
+
+        let read = read_canonical_status(t.path(), &p).unwrap();
+        assert_eq!(read.points[0].replies,
+            [reply(Some("첫째"), None, 999), reply(Some("둘째"), Some(true), 1000), reply(None, Some(false), 1000)]);
+        assert!(!read.points[0].resolved, "the person reopened it");
+        assert!(read.points[1].resolved);
+        s.apply_at(t.path(), id, Action::Comment { id: 2, comment: "아직 아니다".into() }, 25).unwrap().unwrap();
+        assert!(!read_canonical_status(t.path(), &p).unwrap().points[1].resolved, "a changed comment is open again");
+        s.apply_at(t.path(), id, Action::Comment { id: 2, comment: "말".into() }, 26).unwrap().unwrap();
+        assert_eq!(fs::read(record_file(t.path(), &p)).unwrap(), record, "the record is never written");
+
+        s.apply_at(t.path(), id, Action::Remove { id: 1 }, 30).unwrap().unwrap();
+        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, [".km-x.tmp", "2000-e.json", "3000-x.json", "3001-x.json", "3002-x.json", "5-d.json"]);
+        assert_eq!(read_canonical_status(t.path(), &p).unwrap().points[0].replies.len(), 1);
+    }
+
+    #[test]
+    fn the_person_resolves_and_reopens_with_entries_and_the_record_stays() {
+        let t = tmp();
+        let p = doc("a.md");
+        let mut s = ReviewState::default();
+        let id = open(&mut s, t.path(), &p, "## 경고\n조심").document_id;
+        let st = s.apply_at(t.path(), id, add_user("하나", "말", None), 10).unwrap().unwrap();
+        let mine = st.points.last().unwrap().clone();
+        let record = fs::read(record_file(t.path(), &p)).unwrap();
+        let agent = Reply { author: Author::Agent, agent: Some("a".into()), body: Some("고침".into()), resolved: None, comment: mine.comment.clone(), created_at: 500 };
+        save_reply(t.path(), &p, &mine, agent, "x").unwrap();
+        let names = || {
+            let mut names: Vec<_> = fs::read_dir(replies_dir(t.path(), &p)).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        let resolve = |id: u32, resolved, at| {
+            let action = serde_json::from_value(json!({"type": "resolve", "id": id, "resolved": resolved})).unwrap();
+            let st = s.apply_at(t.path(), 1, action, at).unwrap().unwrap();
+            st.points.into_iter().find(|p| p.id == mine.id).unwrap()
+        };
+        assert_eq!(id, 1);
+
+        // Not a comment, unknown, or already open: nothing is written.
+        for (id, resolved) in [(st.points[0].id, true), (99, true), (mine.id, false)] {
+            assert!(!resolve(id, resolved, 20).resolved);
+        }
+        assert_eq!(names(), ["500-x.json"]);
+
+        // The clock is behind the newest entry, so the new one goes right after it.
+        assert!(resolve(mine.id, true, 20).resolved);
+        assert!(resolve(mine.id, true, 30).resolved, "a repeat writes nothing");
+        let suffix = format!("user-{}.json", mine.id);
+        assert_eq!(names(), ["500-x.json".to_string(), format!("501-{suffix}")]);
+        let point = resolve(mine.id, false, 600);
+        assert_eq!(names(), ["500-x.json".to_string(), format!("501-{suffix}"), format!("600-{suffix}")]);
+        assert_eq!(fs::read(record_file(t.path(), &p)).unwrap(), record, "the record is never written");
+
+        // What the card gets.
+        let v = serde_json::to_value(&point).unwrap();
+        assert_eq!(v["resolved"], json!(false));
+        let shown: Vec<_> = v["replies"].as_array().unwrap().iter().map(|r| (r["author"].clone(), r["agent"].clone(), r["body"].clone())).collect();
+        let user = (json!("user"), Value::Null, Value::Null);
+        assert_eq!(shown, [(json!("agent"), json!("a"), json!("고침")), user.clone(), user]);
+
+        // A comment changed after it was resolved is open again, also after a reopen of the Document.
+        assert!(resolve(mine.id, true, 700).resolved);
+        let st = s.apply_at(t.path(), id, Action::Comment { id: mine.id, comment: "다른 말".into() }, 800).unwrap().unwrap();
+        assert!(!st.points.iter().find(|p| p.id == mine.id).unwrap().resolved);
+        assert!(resolve(mine.id, true, 900).resolved);
+        let again = open(&mut ReviewState::default(), t.path(), &p, "## 경고\n조심").status;
+        let point = again.points.iter().find(|p| p.id == mine.id).unwrap();
+        assert_eq!((point.resolved, point.replies.len()), (true, 5));
+    }
+
+    #[test]
+    fn refresh_returns_a_status_once_after_an_agent_reply_and_nothing_for_a_stale_attach() {
+        let r = Rig::new(&["a.md", "b.md"]);
+        let dir = r.data.path();
+        let a = r.open("a.md");
+        let mut s = ReviewState::default();
+        let id = s.open(dir, &a, "본문").unwrap().document_id;
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None, "no folder yet");
+        let st = s.apply(dir, &r.files, id, add_user("하나", "말", None)).unwrap().unwrap();
+        let point = st.points[0].clone();
+        let reply = |body: &str| {
+            let reply = Reply { author: Author::Agent, agent: None, body: Some(body.into()), resolved: Some(true), comment: Some("말".into()), created_at: 5 };
+            save_reply(dir, &a, &point, reply, body).unwrap();
+        };
+        reply("one");
+        assert_eq!(s.refresh(dir, &r.files, id + 1).unwrap(), None, "a stale id");
+        let st = s.refresh(dir, &r.files, id).unwrap().unwrap();
+        assert_eq!((st.points[0].replies.len(), st.points[0].resolved), (1, true));
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None);
+
+        // The shell drops the status of `seen`, so a reply that arrived before it is still news.
+        reply("two");
+        s.apply(dir, &r.files, id, Action::Seen { text: "본문".into() }).unwrap().unwrap();
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap().unwrap().points[0].replies.len(), 2);
+        // The person's own action already returned what it wrote.
+        s.apply(dir, &r.files, id, Action::Resolve { id: point.id, resolved: false }).unwrap().unwrap();
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None);
+
+        // Another Document is open: the old attach learns nothing.
+        reply("three");
+        r.open("b.md");
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None);
+    }
+
+    /// A marker of another process, `age` seconds old (negative: dated ahead).
+    fn put_marker(dir: &Path, p: &Path, name: &str, age: i64) -> PathBuf {
+        let file = waits_dir(dir, p).join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"1").unwrap();
+        let (now, by) = (SystemTime::now(), Duration::from_secs(age.unsigned_abs()));
+        let modified = if age < 0 { now + by } else { now - by };
+        fs::OpenOptions::new().write(true).open(&file).unwrap().set_modified(modified).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_wait_marker_is_live_for_a_while_and_only_so_far_ahead() {
+        let t = tmp();
+        let p = doc("a.md");
+        assert!(!is_waiting(t.path(), &p), "no folder");
+        for (age, live) in [(1, true), (10, false), (-25, true), (-55, true), (-90, false)] {
+            let file = put_marker(t.path(), &p, "other", age);
+            assert_eq!(is_waiting(t.path(), &p), live, "{age}");
+            assert!(!is_waiting(t.path(), &doc("b.md")));
+            fs::remove_file(file).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_wait_marker_renews_ends_or_is_held_and_its_start_removes_old_ones() {
+        let t = tmp();
+        let p = doc("a.md");
+        let (old, recent) = (put_marker(t.path(), &p, "old", 70), put_marker(t.path(), &p, "recent", 30));
+        let marker = WaitMarker::start(t.path(), &p);
+        assert!(!old.exists() && recent.exists());
+        let file = marker.file.clone();
+        assert!(is_waiting(t.path(), &p));
+        let name = file.file_name().unwrap().to_str().unwrap();
+        put_marker(t.path(), &p, name, 10);
+        assert!(!is_waiting(t.path(), &p));
+        marker.touch();
+        assert!(is_waiting(t.path(), &p), "a poll renews it");
+        drop(marker);
+        assert!(!file.exists());
+
+        WaitMarker::start(t.path(), &p).hold();
+        let ahead = fs::metadata(&file).unwrap().modified().unwrap().duration_since(SystemTime::now()).unwrap();
+        assert!(ahead > Duration::from_secs(20) && ahead <= WAIT_HELD, "{ahead:?}");
+        // The next wait of the process takes the held file over and deletes it when it ends.
+        drop(WaitMarker::start(t.path(), &p));
+        assert!(!file.exists());
+
+        // A folder that cannot be made is ignored.
+        let blocked = t.path().join("file");
+        fs::write(&blocked, "x").unwrap();
+        WaitMarker::start(&blocked, &p).hold();
+    }
+
+    #[test]
+    fn refresh_returns_a_status_once_when_a_wait_begins_and_once_when_it_ends() {
+        let r = Rig::new(&["a.md"]);
+        let dir = r.data.path();
+        let a = r.open("a.md");
+        let mut s = ReviewState::default();
+        let running = WaitMarker::start(dir, &a);
+        let opened = s.open(dir, &a, "본문").unwrap();
+        let id = opened.document_id;
+        assert!(opened.status.waiting);
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None, "already running at the open: no transition");
+        drop(running);
+        assert!(!s.refresh(dir, &r.files, id).unwrap().unwrap().waiting);
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None);
+
+        let marker = WaitMarker::start(dir, &a);
+        // The shell drops the status of `seen`, and a reattach after an outside write is not a first open.
+        s.apply(dir, &r.files, id, Action::Seen { text: "본문".into() }).unwrap().unwrap();
+        let id = s.open(dir, &a, "본문").unwrap().document_id;
+        assert!(s.refresh(dir, &r.files, id).unwrap().unwrap().waiting);
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None);
+        marker.hold();
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None, "a timeout keeps the label");
+        drop(WaitMarker::start(dir, &a));
+        assert!(!s.refresh(dir, &r.files, id).unwrap().unwrap().waiting);
+        assert_eq!(s.refresh(dir, &r.files, id).unwrap(), None);
     }
 
     #[test]

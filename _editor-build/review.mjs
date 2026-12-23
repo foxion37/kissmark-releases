@@ -20,6 +20,10 @@ const REVIEW_INTRO_CHECK = uiText("확인한 항목을 체크하면 에이전트
 const REVIEW_INTRO_COMPLETE = uiText("검토 완료는 남은 항목까지 모두 체크하고, 지금 내용을 다음 비교의 기준으로 저장합니다.");
 const REVIEW_INTRO_USER = uiText("본문을 골라 코멘트를 남길 수 있습니다.");
 export const REVIEW_REMOVE = uiText("삭제");
+export const REVIEW_RESOLVE = uiText("해결로 표시");
+export const REVIEW_RESOLVED = uiText("해결됨");
+export const REVIEW_REOPEN = uiText("다시 열기");
+const REVIEW_WAITING = uiText("에이전트가 기다리는 중");
 export const REVIEW_ALL_CHECKED = uiText("모두 확인했습니다. 검토 완료를 누르면 지금 내용이 다음 비교의 기준이 됩니다.");
 
 export const REVIEW_KIND_LABELS = {
@@ -36,9 +40,27 @@ export const REVIEW_KIND_LABELS = {
 /** The reader's own comments (kind `user`) arrive checked and are never part of the checking flow. */
 const isUser = (p) => p?.kind === "user";
 
-/** A point's quote is washed in the body while unchecked; the reader's own comments keep theirs. */
+/** A point's quote is washed in the body while unchecked; the reader's own comments keep theirs until resolved. */
 export function reviewShowsMark(point) {
-  return Boolean(point?.quote) && (isUser(point) || !point.checked);
+  return Boolean(point?.quote) && (isUser(point) ? !point.resolved : !point.checked);
+}
+
+/** A point with a comment, or one the reader added: the stores answer, resolve and reopen only these. */
+export function reviewAnswerable(point) {
+  return isUser(point) || (typeof point?.comment === "string" && point.comment !== "");
+}
+
+/** The answers a row shows, oldest first. An entry without text only resolved or reopened the comment. */
+export function reviewReplies(point) {
+  if (!reviewAnswerable(point)) return [];
+  return (Array.isArray(point?.replies) ? point.replies : [])
+    .filter((r) => typeof r?.body === "string" && r.body !== "")
+    .map((r) => ({
+      // An agent chooses its own name; the reader's label stays the reader's.
+      name: r.author === "user" ? REVIEW_KIND_LABELS.user
+        : typeof r.agent === "string" && r.agent && r.agent !== REVIEW_KIND_LABELS.user ? r.agent : REVIEW_KIND_LABELS.agent,
+      body: r.body,
+    }));
 }
 
 /** Unchecked points first, then checked ones; each group keeps its created order. */
@@ -191,10 +213,11 @@ function buildCard(container) {
   head.type = "button";
   head.setAttribute("aria-controls", "km-rv-details");
   const summary = el("span", "km-di-summary");
+  const waiting = el("span", "km-rv-waiting", REVIEW_WAITING);
   const chevron = el("span", "km-di-chevron");
   chevron.setAttribute("aria-hidden", "true");
   chevron.innerHTML = CHEVRON_SVG;
-  head.append(summary, chevron);
+  head.append(summary, waiting, chevron);
 
   const panel = el("div", "km-di-panel");
   panel.id = "km-rv-details";
@@ -219,7 +242,7 @@ function buildCard(container) {
 
   card.append(head, panel);
   container.appendChild(card);
-  return { card, head, summary, panel, introSource, list, empty, notice, complete, done, rows: new Map(), cb: {} };
+  return { card, head, summary, waiting, panel, introSource, list, empty, notice, complete, done, rows: new Map(), cb: {} };
 }
 
 
@@ -243,10 +266,18 @@ function buildRow(parts) {
   remove.hidden = true;
   const top = el("div", "km-rv-top");
   top.append(kind, remove);
-  body.append(top, quote, note, comment);
+  // Answers under the comment, and the one button that closes or reopens it.
+  const replies = el("div", "km-rv-replies");
+  const thread = el("div", "km-rv-thread");
+  const state = el("span", "km-rv-state", REVIEW_RESOLVED);
+  const resolve = el("button", "km-rv-resolve");
+  resolve.type = "button";
+  thread.append(state, resolve);
+  body.append(top, quote, note, comment, replies, thread);
   row.append(check, body);
 
-  const r = { row, check, kind, quote, note, comment, remove, id: 0, checked: false, known: "" };
+  const r = { row, check, kind, quote, note, comment, remove, replies, thread, state, resolve, id: 0, checked: false, resolved: false, known: "", shown: "" };
+  resolve.addEventListener("click", () => parts.cb.onResolve?.(r.id, !r.resolved));
   remove.addEventListener("click", () => parts.cb.onRemove?.(r.id));
   check.addEventListener("click", () => (r.checked ? parts.cb.onUncheck : parts.cb.onCheck)?.(r.id));
   quote.addEventListener("click", () => parts.cb.onReveal?.(r.id));
@@ -280,6 +311,24 @@ function updateRow(r, p) {
   r.known = comment;
   // Never overwrite what the reader is typing.
   if (document.activeElement !== r.comment && r.comment.value !== comment) r.comment.value = comment;
+
+  const replies = reviewReplies(p);
+  r.resolved = reviewAnswerable(p) && Boolean(p.resolved);
+  r.row.toggleAttribute("data-replied", replies.length > 0);
+  r.row.toggleAttribute("data-resolved", r.resolved);
+  const shown = JSON.stringify(replies);
+  if (r.shown !== shown) {
+    r.shown = shown;
+    r.replies.replaceChildren(...replies.map(({ name, body }) => {
+      const reply = el("div", "km-rv-reply");
+      reply.append(el("div", "km-rv-kind", name), el("div", "km-rv-reply-body", body));
+      return reply;
+    }));
+  }
+  r.replies.hidden = replies.length === 0;
+  r.thread.hidden = replies.length === 0 && !r.resolved;
+  r.state.hidden = !r.resolved;
+  setText(r.resolve, r.resolved ? REVIEW_REOPEN : REVIEW_RESOLVE);
 }
 
 /**
@@ -288,8 +337,8 @@ function updateRow(r, p) {
  * spring survive the push that follows every action.
  *
  * @param {HTMLElement} container
- * @param {{ points: object[], completedLabel: string|null, completedAt: number|null, expanded: boolean } | null} review
- * @param {{ onCheck?, onUncheck?, onComment?, onRemove?, onComplete?, onToggle?, onReveal? }} callbacks
+ * @param {{ points: object[], completedLabel: string|null, completedAt: number|null, expanded: boolean, waiting?: boolean } | null} review
+ * @param {{ onCheck?, onUncheck?, onComment?, onRemove?, onResolve?, onComplete?, onToggle?, onReveal? }} callbacks
  */
 export function renderReview(container, review, callbacks = {}) {
   if (!review) {
@@ -317,6 +366,7 @@ export function renderReview(container, review, callbacks = {}) {
   setText(parts.summary, reviewHeadLabel(points, completedLabel, review.completedAt));
   setText(parts.done, completedLabel ? `${REVIEW_COMPLETE}: ${completedLabel}` : "");
   parts.done.hidden = completedLabel === "";
+  parts.waiting.hidden = review.waiting !== true;
   parts.empty.hidden = points.length > 0;
   setText(parts.introSource, [reviewIntroSource(points), REVIEW_INTRO_CHECK].filter(Boolean).join(" "));
   setText(parts.complete, reviewCompleteLabel(points));

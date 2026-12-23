@@ -45,7 +45,7 @@ test("ready and reopen send the review payload, while clearing removes points an
   await review.open(first);
   assert.deepEqual(pushed, []);
   bridge.receive(ready);
-  assert.deepEqual(pushed, [{ points: [{ ...point, checked: false }], expanded: true, completedAt: null, completedLabel: null }]);
+  assert.deepEqual(pushed, [{ points: [{ ...point, checked: false }], expanded: true, completedAt: null, completedLabel: null, waiting: false }]);
   await review.open(first);
   assert.equal(pushed.length, 2);
   assert.deepEqual(calls, [["open", first.path, first.text], ["open", first.path, first.text]]);
@@ -76,7 +76,7 @@ test("check, uncheck, comment and complete carry the current ID and only complet
     [1, { type: "comment", id: 1, comment: "봤음" }], [1, { type: "complete", text: "최신 본문" }],
   ]);
   assert.deepEqual(pushed.at(-1), {
-    points: [{ ...point, checked: true, checkedAt: 12 }], completedAt: 13, completedLabel: "date 13000", expanded: false,
+    points: [{ ...point, checked: true, checkedAt: 12 }], completedAt: 13, completedLabel: "date 13000", expanded: false, waiting: false,
   });
 });
 
@@ -110,6 +110,77 @@ test("내 코멘트: reviewAddUser and reviewRemove reach Rust as addUser and re
   await work[4]();
   assert.deepEqual(errors, ["save"]);
   assert.deepEqual(pushed.at(-1), before);
+});
+
+test("reviewResolve reaches Rust as resolve, malformed ones do not", async () => {
+  const { bridge, review, calls, work } = setup();
+  await review.open(first);
+  bridge.receive(ready);
+  bridge.receive({ type: "reviewResolve", id: 1, resolved: true });
+  bridge.receive({ type: "reviewResolve", id: 1, resolved: false });
+  for (const bad of [{}, { id: 1 }, { id: 1, resolved: "true" }, { id: 1, resolved: null }, { id: 0, resolved: true }, { resolved: true }]) {
+    bridge.receive({ type: "reviewResolve", ...bad });
+  }
+  assert.equal(work.length, 2);
+  for (const job of work) await job();
+  assert.deepEqual(calls.slice(1), [[1, { type: "resolve", id: 1, resolved: true }], [1, { type: "resolve", id: 1, resolved: false }]]);
+});
+
+test("refresh publishes only a change, does not pile up, and fails silently", async () => {
+  const { bridge, review, ipc, work, pushed, errors } = setup();
+  review.refresh();
+  assert.equal(work.length, 0, "no Document");
+  await review.open(first);
+  bridge.receive(ready);
+  const published = pushed.length;
+  const asked = [];
+  let answer = async () => null;
+  ipc.refreshReview = (id) => { asked.push(id); return answer(); };
+
+  review.refresh();
+  review.refresh();
+  assert.equal(work.length, 1, "one waits in the queue at a time");
+  await work[0]();
+  assert.deepEqual(asked, [1]);
+  assert.equal(pushed.length, published, "unchanged: the card is not redrawn");
+
+  const replies = [{ author: "agent", agent: "a", body: "고침" }];
+  answer = async () => status([{ ...point, replies, resolved: true }]);
+  review.refresh();
+  await work[1]();
+  assert.deepEqual(pushed.at(-1).points, [{ ...point, replies, resolved: true, checked: false }]);
+
+  answer = async () => { throw new Error("writeFailed"); };
+  review.refresh();
+  await work[2]();
+  assert.deepEqual(errors, []);
+  assert.equal(pushed.length, published + 1);
+
+  // A failure does not stop the next one, and a reply for a Document left meanwhile is dropped.
+  let finish;
+  answer = () => new Promise((resolve) => { finish = resolve; });
+  review.refresh();
+  const late = work[3]();
+  await review.open(second);
+  finish(status([{ ...point, quote: "이전 문서" }]));
+  await late;
+  assert.equal(pushed.at(-1).points[0].quote, "원문");
+  review.refresh();
+  await review.open(first);
+  await work[4]();
+  assert.deepEqual(asked, [1, 1, 1, 1], "queued before a switch: not asked");
+});
+
+test("waiting reaches the card when a wait begins and ends", async () => {
+  const { bridge, review, ipc, work, pushed } = setup();
+  await review.open(first);
+  bridge.receive(ready);
+  for (const waiting of [true, false]) {
+    ipc.refreshReview = async () => ({ ...status(), waiting });
+    review.refresh();
+    await work.at(-1)();
+    assert.equal(pushed.at(-1).waiting, waiting);
+  }
 });
 
 test("a user point is published like any other, checked and with its comment", async () => {
