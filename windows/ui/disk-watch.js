@@ -14,9 +14,10 @@ export function decideDiskChange({ known, disk, editing, dirty }) {
   return !editing && !dirty ? "reload" : "keepEdits";
 }
 
-// `current()`: { path, version, editing, dirty } for the open Document, or null. `version(path)`: its version on disk
+// `current()`: { path, version, editing, dirty, saving } for the open Document, or null. `version(path)`: its version on disk
 // (rejects when gone or refused). `reload()`: shows the disk's text. `notify()`: says once per outside write that the
 // user's edits were kept. One check at a time; the next starts `interval` ms after the last one ended.
+// The app's own save is not an outside write: a check that overlaps one compares nothing, and the next one does.
 export function startDiskWatch({ current, version, reload, notify, interval = DISK_POLL_MS, timers = globalThis }) {
   let held = null;
   let stopped = false;
@@ -24,11 +25,12 @@ export function startDiskWatch({ current, version, reload, notify, interval = DI
 
   async function check() {
     const doc = current();
-    if (doc?.path == null || !doc.version) return;
+    if (doc?.path == null || !doc.version || doc.saving) return;
     let disk;
     try { disk = await version(doc.path); } catch { return; } // gone, renamed or refused: nothing to show
     const now = current();
     if (now?.path !== doc.path) return; // another Document opened during the wait
+    if (now.saving || !sameVersion(now.version, doc.version)) return; // a save began or ended during the wait
     const change = decideDiskChange({ known: now.version, disk, editing: now.editing, dirty: now.dirty });
     if (change === "unchanged") held = null;
     else if (change === "reload") { held = null; await reload(); }

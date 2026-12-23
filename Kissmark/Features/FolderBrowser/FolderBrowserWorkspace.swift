@@ -36,6 +36,9 @@ final class FolderBrowserWorkspace {
     var titleFocusRequest = 0
     /// 보관 without a 보관 폴더 asks for one; picking it archives right away.
     var isArchiveFolderPickerPresented = false
+    /// The file 보관 was asked for while the picker is up, with its own grant: Finder or kissmark-mcp can
+    /// open another Document or Folder meanwhile, which drops the grants held here.
+    @ObservationIgnored var archiveRequest: (url: URL, access: FolderAccess)?
     /// What the 저장 / 저장 안 함 answer to `.saveDraft` continues with.
     @ObservationIgnored var pendingDraftAction: (() -> Void)?
     @ObservationIgnored private var exitObserver: NSObjectProtocol?
@@ -70,6 +73,8 @@ final class FolderBrowserWorkspace {
     @ObservationIgnored private var diskWatchTask: Task<Void, Never>?
     /// The disk version a notice already reported while edits were kept: one notice per outside write.
     @ObservationIgnored var heldDiskVersion: DocumentFileVersion?
+    /// The replies the 검토 card shows (`checkAgentActivity`).
+    @ObservationIgnored var shownRepliesVersion: Date?
     var shownRecentCount: Int
     let openOutside: (URL) -> Void
 
@@ -185,6 +190,10 @@ final class FolderBrowserWorkspace {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.diskPollInterval)
                 guard !Task.isCancelled, let self else { return }
+                #if os(macOS)
+                // First: a reload also refreshes the card, and a wait it picked up would not bounce the Dock icon.
+                self.checkAgentActivity()
+                #endif
                 self.checkDiskChange()
             }
         }

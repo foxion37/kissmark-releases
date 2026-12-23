@@ -1363,6 +1363,18 @@ html[data-km-scheme="dark"] {
   user-select: none;
 }
 
+/* An agent waits for this review: the pulsing dot of the save state, and the label. */
+#review .km-rv-waiting { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 0.45em; }
+#review .km-rv-waiting[hidden] { display: none; }
+#review .km-rv-waiting::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: var(--km-accent);
+  animation: km-pulse var(--km-dur-pulse) ease-in-out infinite alternate;
+}
 #review .km-rv-inner {
   display: flex;
   flex-direction: column;
@@ -1379,7 +1391,9 @@ html[data-km-scheme="dark"] {
 }
 #review .km-rv-row[data-checked] { opacity: 0.55; }
 /* A comment the reader left is content, not a finished item. */
-#review .km-rv-row[data-kind="user"][data-checked] { opacity: 1; }
+#review .km-rv-row[data-kind="user"][data-checked],
+#review .km-rv-row[data-replied] { opacity: 1; }
+#review .km-rv-row[data-resolved][data-checked] { opacity: 0.55; }
 #review .km-rv-check {
   box-sizing: border-box;
   display: inline-flex;
@@ -1401,12 +1415,13 @@ html[data-km-scheme="dark"] {
 #review .km-rv-row[data-checked] .km-rv-check svg { opacity: 1; }
 #review .km-rv-check:focus-visible,
 #review .km-rv-remove:focus-visible,
+#review .km-rv-resolve:focus-visible,
 #review .km-rv-quote:focus-visible,
 #review .km-rv-complete:focus-visible { outline: 2px solid var(--km-accent); outline-offset: 2px; }
 #review .km-rv-body { display: flex; flex-direction: column; gap: 0.15em; min-width: 0; }
 #review .km-rv-top { display: flex; align-items: baseline; gap: 0.75em; }
 #review .km-rv-kind { flex: 1 1 auto; min-width: 0; color: var(--km-muted); }
-#review .km-rv-remove {
+#review :is(.km-rv-remove, .km-rv-resolve) {
   flex: 0 0 auto;
   margin: 0;
   padding: 0 0.3em;
@@ -1421,8 +1436,10 @@ html[data-km-scheme="dark"] {
 #review .km-rv-remove[hidden] { display: none; }
 @media (hover: hover) {
   #review .km-rv-remove:hover { color: var(--km-danger); }
+  #review .km-rv-resolve:hover { background: color-mix(in srgb, var(--km-text) 4%, transparent); }
 }
 #review .km-rv-remove:active { color: var(--km-danger); }
+#review .km-rv-resolve:active { background: color-mix(in srgb, var(--km-text) 7%, transparent); }
 #review .km-rv-quote {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1447,6 +1464,9 @@ html[data-km-scheme="dark"] {
 #review .km-rv-note[hidden],
 #review .km-rv-comment[hidden],
 #review .km-rv-empty[hidden],
+#review .km-rv-replies[hidden],
+#review .km-rv-thread[hidden],
+#review .km-rv-state[hidden],
 #review .km-rv-done[hidden] { display: none; }
 #review .km-rv-comment {
   box-sizing: border-box;
@@ -1461,6 +1481,19 @@ html[data-km-scheme="dark"] {
 }
 #review .km-rv-comment:focus-visible { outline: 2px solid var(--km-accent); outline-offset: -1px; }
 #review .km-rv-comment::placeholder { color: var(--km-muted); }
+/* Answers to the comment, set off by a hairline on the leading edge. */
+#review .km-rv-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  margin-top: 0.3em;
+  padding-inline-start: 0.6em;
+  border-inline-start: 1px solid var(--km-border);
+}
+#review .km-rv-reply-body { white-space: pre-wrap; overflow-wrap: anywhere; word-break: var(--km-word-break); }
+#review .km-rv-thread { display: flex; align-items: baseline; gap: 0.75em; margin-top: 0.3em; }
+#review .km-rv-state { color: var(--km-muted); font-size: 0.9em; }
+#review .km-rv-resolve { margin-inline-start: -0.3em; color: var(--km-text); }
 #review .km-rv-empty { color: var(--km-muted); }
 #review .km-rv-foot { display: flex; align-items: center; gap: 0.75em; }
 #review .km-rv-complete {
@@ -1480,6 +1513,7 @@ html[data-km-scheme="dark"] {
 #review .km-rv-complete:active { background: color-mix(in srgb, var(--km-text) 7%, transparent); }
 #review .km-rv-done { color: var(--km-muted); }
 @media (prefers-reduced-motion: reduce) {
+  #review .km-rv-waiting::before { animation: none; }
   #review .km-rv-row,
   #review .km-rv-check,
   #review .km-rv-check svg { transition: none; }
@@ -1543,11 +1577,11 @@ html[data-km-scheme="dark"] {
    line, and the save state squeezed the title to an ellipsis. Below 16em the
    save state takes its own line under the title, and each value sits under
    its label. The query container is #docinfo, so the width is the card's. */
-#docinfo { container-type: inline-size; }
+#docinfo, #review { container-type: inline-size; }
 @container (max-width: 16em) {
-  #docinfo .km-di-head { flex-wrap: wrap; }
-  #docinfo .km-di-summary { white-space: normal; }
-  #docinfo .km-di-save { order: 1; flex-basis: 100%; }
+  :is(#docinfo, #review) .km-di-head { flex-wrap: wrap; }
+  :is(#docinfo, #review) .km-di-summary { white-space: normal; }
+  #docinfo .km-di-save, #review .km-rv-waiting { order: 1; flex-basis: 100%; }
   #docinfo .km-di-grid { grid-template-columns: minmax(0, 1fr); }
   #docinfo .km-di-label { min-width: 0; }
 }

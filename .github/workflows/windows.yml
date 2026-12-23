@@ -1,46 +1,21 @@
 name: windows
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "windows/**"
-      - "_editor-build/**"
-      - "Kissmark/Resources/**"
-      - "Kissmark/Assets.xcassets/Lucide/**"
-      - "Kissmark.xcodeproj/project.pbxproj"
-      - "Kissmark/Localizable.xcstrings"
-      - "Kissmark/Features/Document/DocumentUILocalization.swift"
-      - "Kissmark/Features/Theme/DocumentTheme.swift"
-      - "Kissmark/Design/KissmarkMetrics.swift"
-      - ".github/workflows/windows.yml"
-  pull_request:
-    paths:
-      - "windows/**"
-      - "_editor-build/**"
-      - "Kissmark/Resources/**"
-      - "Kissmark/Assets.xcassets/Lucide/**"
-      - "Kissmark.xcodeproj/project.pbxproj"
-      - "Kissmark/Localizable.xcstrings"
-      - "Kissmark/Features/Document/DocumentUILocalization.swift"
-      - "Kissmark/Features/Theme/DocumentTheme.swift"
-      - "Kissmark/Design/KissmarkMetrics.swift"
-      - ".github/workflows/windows.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Runs on a self-hosted Windows runner (labels below), not a paid GitHub-hosted runner. One machine, so a new run
-# on the same ref cancels the one still going; forks never reach the runner.
+# Started by hand only. In the public repository it runs on a GitHub-hosted runner, which is free there; anywhere else
+# on a self-hosted Windows runner, which has to be switched on first. A new run on the same ref cancels the one still
+# going.
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
-    runs-on: [self-hosted, Windows, X64, kissmark-win]
+    runs-on: ${{ github.repository == 'foxion37/kissmark-releases' && 'windows-latest' || fromJSON('["self-hosted", "Windows", "X64", "kissmark-win"]') }}
     env:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: core.autocrlf
@@ -75,11 +50,11 @@ jobs:
           if-no-files-found: error
 
   # Drives the real debug app over CDP (windows/scripts/e2e.mjs): every action-bar, sidebar, find, search, dialog and
-  # Settings control, the shortcuts, and a kill + relaunch. It runs on a throwaway profile under RUNNER_TEMP. The
-  # runner must run in the logged-in desktop session (run.cmd, not a Windows service), with Kissmark itself closed.
+  # Settings control, the shortcuts, and a kill + relaunch. It runs on a throwaway profile under RUNNER_TEMP. A
+  # self-hosted runner must run in the logged-in desktop session (run.cmd, not a Windows service), with Kissmark
+  # itself closed.
   e2e:
-    if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
-    runs-on: [self-hosted, Windows, X64, kissmark-win]
+    runs-on: ${{ github.repository == 'foxion37/kissmark-releases' && 'windows-latest' || fromJSON('["self-hosted", "Windows", "X64", "kissmark-win"]') }}
     env:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: core.autocrlf

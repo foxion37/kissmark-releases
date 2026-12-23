@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import KissmarkConnections
+#endif
 import SQLite3
 import Testing
 
@@ -88,6 +91,7 @@ struct MemoryStoreTests {
         #expect(try scalar("SELECT count(*) FROM pragma_table_info('documents') WHERE name = 'bookmark'") == ["1"])
         #expect(try scalar("SELECT count(*) FROM pragma_table_info('documents') WHERE name = 'pinned_at'") == ["1"])
         #expect(try scalar("SELECT count(*) FROM pragma_table_info('review_points') WHERE name = 'checked_by'") == ["1"])
+        #expect(try scalar("SELECT count(*) FROM pragma_table_info('review_points') WHERE name = 'body'") == ["1"])
     }
 
     @Test func v2StoreGainsBookmarkAndPinnedAtColumnsWithDataKept() throws {
@@ -412,6 +416,80 @@ struct MemoryStoreTests {
         #expect(store.reviewPoints(for: document).map(\.source) == ["rule"])
     }
 
+    #if os(macOS)
+    @Test func removeUserPointDeletesItsRepliesOnly() throws {
+        let document = root.appendingPathComponent("노트.md")
+        try "본문".write(to: document, atomically: true, encoding: .utf8)
+        let store = makeStore()
+        store.recordOpen(url: document, text: "본문")
+        // A fractional time: the app reads the column back as text.
+        let createdAt = 2_000_000_000.123456
+        try store.addUserPoint(url: document, quote: "지울 글", comment: "왜?", heading: nil, at: Date(timeIntervalSince1970: createdAt))
+        try store.addUserPoint(url: document, quote: "남길 글", comment: "왜?", heading: nil, at: Date(timeIntervalSince1970: createdAt + 1))
+        try store.addUserPoint(url: document, quote: "답글 없는 글", comment: nil, heading: nil)
+        let points = store.reviewPoints(for: document)
+        let removed = try #require(points.first { $0.quote == "지울 글" })
+        let kept = try #require(points.first { $0.quote == "남길 글" })
+        let bare = try #require(points.first { $0.quote == "답글 없는 글" })
+        store.removeUserPoint(id: bare.id)
+        #expect(store.reviewPoints(for: document).count == 2, "a store without a replies folder works")
+
+        let path = store.normalize(document)
+        for (point, time) in [(removed, createdAt), (removed, createdAt), (kept, createdAt + 1)] {
+            try ReviewReply(path: path, point: point.id, pointCreatedAt: time, author: .agent,
+                            agent: "omp", body: "고쳤습니다", resolved: true, comment: "왜?").append(store: root)
+        }
+        #expect(try ReviewReply.entries(store: root, path: path).count == 3)
+
+        store.removeUserPoint(id: removed.id)
+        #expect(try ReviewReply.entries(store: root, path: path).map(\.point) == [kept.id])
+    }
+    #endif
+
+    #if os(macOS)
+    @Test func aWaitMarkerExpiresOnItsOwn() {
+        func waiting(_ after: TimeInterval) -> Bool { ReviewWaitMarker.isWaiting(store: root, path: "/a.md", now: Date() + after) }
+        let marker = ReviewWaitMarker(store: root, path: "/a.md")
+        #expect(!waiting(0))
+        marker.begin()
+        #expect(waiting(0) && waiting(4))
+        #expect(!waiting(6), "a killed helper stops showing")
+        #expect(!ReviewWaitMarker.isWaiting(store: root, path: "/b.md"))
+        marker.timedOut()
+        #expect(waiting(0) && waiting(28), "held while the agent calls again")
+        #expect(!waiting(32))
+        #expect(!waiting(-60), "dated too far ahead")
+        marker.begin()
+        #expect(!waiting(6), "the next wait beats normally again")
+        marker.end()
+        #expect(!waiting(0))
+    }
+
+    @Test func theReaderResolvesAndReopensAComment() throws {
+        let document = root.appendingPathComponent("노트.md")
+        try "본문".write(to: document, atomically: true, encoding: .utf8)
+        let store = makeStore()
+        store.recordOpen(url: document, text: "## 경고\n조심")
+        try store.addUserPoint(url: document, quote: "고른 글", comment: "왜?", heading: nil, at: Date(timeIntervalSince1970: 2_000_000_000.123456))
+        let points = store.reviewPoints(for: document)
+        let comment = try #require(points.first { $0.source == "user" })
+        let rule = try #require(points.first { $0.source == "rule" })
+        #expect(store.repliesVersion(for: document) == nil)
+        func resolved() -> Bool { ReviewReply.isResolved(store.reviewReplies(for: document) ?? [], comment: "왜?") }
+
+        store.setResolved(url: document, id: rule.id, resolved: true)
+        store.setResolved(url: document, id: comment.id, resolved: false)
+        #expect(store.reviewReplies(for: document)?.isEmpty == true, "not a comment, and already open")
+        store.setResolved(url: document, id: comment.id, resolved: true)
+        store.setResolved(url: document, id: comment.id, resolved: true)
+        #expect(resolved())
+        #expect(store.repliesVersion(for: document) != nil)
+        store.setResolved(url: document, id: comment.id, resolved: false)
+        #expect(!resolved())
+        #expect(store.reviewReplies(for: document)?.map(\.author) == [.user, .user])
+    }
+    #endif
+
     @Test func userPointsDoNotCountTowardTheAgentCap() throws {
         let document = root.appendingPathComponent("노트.md")
         try "본문".write(to: document, atomically: true, encoding: .utf8)
@@ -597,6 +675,45 @@ struct MemoryStoreTests {
         store.checkPoint(id: try #require(points.first).id, comment: nil)
         store.recordOpen(url: document, text: "기존 문단\n\n새로 추가된 문단")
         #expect(store.reviewPoints(for: document).filter { $0.kind == "changed" && $0.checkedAt == nil }.isEmpty)
+    }
+
+    @Test func aParagraphEditedAgainBelowItsFirstLineComesBack() throws {
+        let document = root.appendingPathComponent("노트.md")
+        try "본문".write(to: document, atomically: true, encoding: .utf8)
+        let store = makeStore()
+        func open() -> [ReviewPoint] { store.reviewPoints(for: document).filter { $0.kind == "changed" && $0.checkedAt == nil } }
+        store.recordOpen(url: document, text: "기존 문단")
+        store.completeReview(url: document, text: "기존 문단", at: Date(timeIntervalSince1970: 1000))
+        store.recordDiskChange(url: document, text: "첫 줄\n1차 수정")
+        store.checkPoint(id: try #require(open().first).id, comment: nil, at: Date(timeIntervalSince1970: 2000))
+        store.recordDiskChange(url: document, text: "첫 줄\n1차 수정")
+        #expect(open().isEmpty)
+        // Checked one by one, no 검토 완료 since.
+        store.recordDiskChange(url: document, text: "첫 줄\n2차 수정")
+        #expect(open().map(\.quote) == ["첫 줄"])
+        // Checked by 검토 완료: the next edit, even back to a paragraph checked earlier, is a change again.
+        store.completeReview(url: document, text: "첫 줄\n2차 수정", at: Date(timeIntervalSince1970: 3000))
+        store.recordDiskChange(url: document, text: "첫 줄\n2차 수정")
+        #expect(open().isEmpty)
+        store.recordDiskChange(url: document, text: "첫 줄\n1차 수정")
+        #expect(open().map(\.quote) == ["첫 줄"])
+    }
+
+    @Test func aCheckedChangeStoredWithoutItsParagraphHidesItUntilTheNextCompletion() throws {
+        let document = root.appendingPathComponent("노트.md")
+        try "본문".write(to: document, atomically: true, encoding: .utf8)
+        let store = makeStore()
+        func open() -> [ReviewPoint] { store.reviewPoints(for: document).filter { $0.kind == "changed" && $0.checkedAt == nil } }
+        store.recordOpen(url: document, text: "기존 문단")
+        store.completeReview(url: document, text: "기존 문단", at: Date(timeIntervalSince1970: 1000))
+        store.recordDiskChange(url: document, text: "첫 줄\n1차 수정")
+        store.checkPoint(id: try #require(open().first).id, comment: nil, at: Date(timeIntervalSince1970: 2000))
+        #expect(store.exec("UPDATE review_points SET body = NULL"))
+        store.recordDiskChange(url: document, text: "첫 줄\n1차 수정")
+        #expect(open().isEmpty)
+        store.completeReview(url: document, text: "첫 줄\n1차 수정", at: Date(timeIntervalSince1970: 3000))
+        store.recordDiskChange(url: document, text: "첫 줄\n2차 수정")
+        #expect(open().map(\.quote) == ["첫 줄"])
     }
 
     @Test func diskChangeRefreshesChangedPointsWithoutCountingAnOpen() throws {

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decideDiskChange, sameVersion, startDiskWatch } from "./disk-watch.js";
+import { DocumentSession } from "./session.js";
 
 const v = (mtimeMs, size = 10) => ({ mtimeMs, size, createdMs: null });
 
@@ -46,6 +47,44 @@ test("while editing, edits are kept and one notice is shown per outside write", 
   state.disk = v(3);
   await watch.check();
   assert.equal(calls.notify, 2, "a second outside write is news again");
+});
+
+test("the app's own save is never an outside write, whichever answer comes first", async () => {
+  const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+  for (const order of ["save began first", "check began first, save ends last", "check began first, save ends first"]) {
+    const write = deferred(), read = deferred(), writing = deferred();
+    const calls = { reload: 0, notify: 0 };
+    let disk = read.promise;
+    const session = DocumentSession.open({ path: "C:\\d\\a.md", text: "a", bom: false, version: v(1) }, {
+      ipc: { writeDocument: () => { writing.resolve(); return write.promise; } }, editorMode: { toRead: async () => {}, toEdit: async () => {} },
+    });
+    const watch = startDiskWatch({
+      current: () => ({ path: session.path, version: session.version, editing: session.mode === "edit", dirty: session.isDirty, saving: session.isSaving }),
+      version: () => disk, reload: async () => { calls.reload++; }, notify: () => { calls.notify++; },
+      timers: { setTimeout: () => 1, clearTimeout() {} },
+    });
+    session.edit();
+    session.setText("a typed");
+    const started = async () => { const saved = session.commit(); await writing.promise; return { saved }; };
+    if (order === "save began first") {
+      const { saved } = await started();
+      read.resolve(v(2)); // the write landed, its answer has not
+      await watch.check();
+      write.resolve(v(2));
+      await saved;
+    } else {
+      const checked = watch.check();
+      const { saved } = await started();
+      if (order.endsWith("last")) { read.resolve(v(2)); await checked; write.resolve(v(2)); await saved; }
+      else { write.resolve(v(2)); await saved; session.edit(); read.resolve(v(1)); await checked; }
+    }
+    assert.deepEqual(calls, { reload: 0, notify: 0 }, order);
+
+    session.edit();
+    disk = Promise.resolve(v(3));
+    await watch.check();
+    assert.deepEqual(calls, { reload: 0, notify: 1 }, `${order}: an outside write after it is still reported`);
+  }
 });
 
 test("no Document, a Draft, a missing file or a switched Document does nothing", async () => {

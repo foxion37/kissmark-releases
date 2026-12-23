@@ -44,8 +44,8 @@ To build for Windows, run `pwsh windows/scripts/check.ps1` from the repository r
 
 - **읽기와 편집:** 폴더 탐색, 읽기·편집 모드, 자동 저장, Markdown 원문 보기.
   - **Read and edit:** folder browsing, read/edit modes, autosave, and Markdown source view.
-- **검토와 기록:** 검토 카드, 본문 강조, 코멘트, 최근 문서와 로컬 검색. 에이전트가 고친 문서는 자동으로 다시 보여 주고, 지난번 본 뒤 바뀐 곳을 표시합니다.
-  - **Review and history:** review cards, highlights, comments, recent documents, and local search. Documents an agent changes refresh automatically, with changes since you last viewed marked.
+- **검토와 기록:** 검토 카드, 본문 강조, 코멘트와 에이전트 답장, 최근 문서와 로컬 검색. 에이전트가 고친 문서는 자동으로 다시 보여 주고, 지난번 본 뒤 바뀐 곳을 표시합니다.
+  - **Review and history:** review cards, highlights, comments with agent replies, recent documents, and local search. Documents an agent changes refresh automatically, with changes since you last viewed marked.
 - **다이어그램, 수식, 내보내기:** Mermaid·수식 코드 블록을 그리고, PDF·Word·PowerPoint·한글(.hwpx)·Google 드라이브·Notion으로 내보냅니다.
   - **Diagrams, math and export:** Mermaid and math code blocks render, and documents export to PDF, Word, PowerPoint, Hangul (.hwpx), Google Drive and Notion.
 - **문서 내 검색:** 오른쪽 위 돋보기 또는 ⌘F로 본문 위 찾기 바를 엽니다. 대소문자·단어·정규식 조건, ⌘G / ⇧⌘G 이동, Escape 닫기를 지원합니다.
@@ -85,6 +85,7 @@ The app bundles `kissmark-mcp` at `Contents/Helpers/kissmark-mcp` and the Claude
 | `add_review_points` | 검토 항목 추가 / Add review points |
 | `review_status` | 검토 결과 읽기 / Read review status |
 | `wait_for_review` | 검토 완료까지 기다렸다가 결과 받기 / Wait for the review to finish, then read it |
+| `reply_to_comment` | 사용자 코멘트에 답장하기 / Reply to the user's comment |
 | `recent_documents` | 최근 문서 조회 / List recent documents |
 | `search_documents` | 기록된 문서 검색 / Search recorded documents |
 

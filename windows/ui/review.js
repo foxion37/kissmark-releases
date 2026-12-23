@@ -9,6 +9,7 @@ export function isReviewMessage(message) {
 export class Review {
   #ipc; #storage; #push; #enqueue; #onError; #formatDate;
   #current = null;
+  #refreshing = false; // a refresh is queued or running
 
   constructor({ ipc, storage, push, enqueue, onError, formatDate }) {
     this.#ipc = ipc;
@@ -80,6 +81,21 @@ export class Review {
     });
   }
 
+  // Shows the replies an agent wrote since the last status. Polled, so it joins the queue only when none waits there,
+  // and a failure is silent: the next call tries again.
+  refresh() {
+    const current = this.#current;
+    if (!current || this.#refreshing) return;
+    this.#refreshing = true;
+    this.#enqueue(async () => {
+      try {
+        if (this.#current !== current || current.id === null) return; // an attach under way brings its own status
+        const status = await this.#ipc.refreshReview(current.id);
+        if (status && this.#current === current) this.#publish(current, status);
+      } catch { /* see above */ } finally { this.#refreshing = false; }
+    });
+  }
+
   // The reader's own save of `path`: stores `text` as seen at once, without the queue. A save made while leaving the
   // Document runs inside the queued job that switches Documents, so a queued `markSeen` would only run after the
   // switch and be dropped. The caller awaits this before it goes on. Failures are silent, like `markSeen`.
@@ -128,6 +144,7 @@ export class Review {
       completedAt: seconds(completedAt),
       completedLabel: completedAt == null ? null : this.#formatDate(completedAt),
       expanded: this.#storage.getItem(EXPANSION_KEY) !== "false",
+      waiting: status.waiting === true, // an agent waits for this review
     });
   }
 }
@@ -153,6 +170,7 @@ function reviewAction(message, snapshot) {
     case "reviewUncheck": return { type: "uncheck", id };
     case "reviewComment": return typeof message.comment === "string" ? { type: "comment", id, comment: message.comment } : null;
     case "reviewRemove": return { type: "remove", id }; // Rust removes only a point of source "user"
+    case "reviewResolve": return typeof message.resolved === "boolean" ? { type: "resolve", id, resolved: message.resolved } : null;
     default: return null;
   }
 }

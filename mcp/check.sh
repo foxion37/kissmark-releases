@@ -122,13 +122,13 @@ printf '%s\n' \
   > "$REQ"
 call "$REQ"
 
-# tools/list names 6 tools
+# tools/list names 7 tools
 LIST_LINE="$(printf '%s\n' "$OUT" | grep '"id":2')"
-for tool in open_document recent_documents search_documents add_review_points review_status wait_for_review; do
+for tool in open_document recent_documents search_documents add_review_points review_status wait_for_review reply_to_comment; do
   printf '%s' "$LIST_LINE" | grep -q "\"name\":\"$tool\""; check "tools/list contains $tool" $?
 done
 COUNT="$(printf '%s' "$LIST_LINE" | tr ',' '\n' | grep -c '"name":"' || true)"
-[ "$COUNT" -eq 6 ]; check "tools/list lists exactly 6 tools" $?
+[ "$COUNT" -eq 7 ]; check "tools/list lists exactly 7 tools" $?
 
 # recent_documents: newest first (deploy-plan before 배포노트)
 RECENT="$(printf '%s\n' "$OUT" | grep '"id":3')"
@@ -283,6 +283,129 @@ OUT="$({ cat "$REQ"; sleep 8; } | KISSMARK_STORE_DIR="$STORE_WAIT" "$BIN")"
 wait
 WAIT="$(printf '%s\n' "$OUT" | grep '"id":2' | sed 's/\\"/"/g')"
 check "wait_for_review any_change returns event changed when a point is checked" $(printf '%s' "$WAIT" | grep -q '"event":"changed"' && echo 0 || echo 1)
+
+# The marker of a wait: gone after a completed, changed or cut-off wait, kept (dated ahead) after a timeout.
+markers() { find "$STORE_WAIT/waits" -type f 2>/dev/null | wc -l | tr -d ' '; }
+rm -rf "$STORE_WAIT/waits"
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"'"$WAIT_PATH"'","timeout_seconds":30}}}' > "$REQ"
+{ cat "$REQ"; sleep 3; } | KISSMARK_STORE_DIR="$STORE_WAIT" "$BIN" > /dev/null &
+sleep 2
+check "a running wait has a marker" $([ "$(markers)" = 1 ] && echo 0 || echo 1)
+wait
+check "EOF removes the marker" $([ "$(markers)" = 0 ] && echo 0 || echo 1)
+sed -i '' 's/"timeout_seconds":30/"timeout_seconds":1/' "$REQ"
+{ cat "$REQ"; sleep 3; } | KISSMARK_STORE_DIR="$STORE_WAIT" "$BIN" > /dev/null
+check "a timed-out wait keeps its marker, dated ahead" $([ -n "$(find "$STORE_WAIT/waits" -type f -newermt "+10 seconds")" ] && echo 0 || echo 1)
 rm -rf "$STORE_WAIT"
+
+# --- reply_to_comment ---
+# Fixture: 1 commented agent point, 2 uncommented rule point, 3 a point the person added (no
+# comment); fractional creation times, no replies folder and an untouched queue folder.
+STORE_REPLY="$(mktemp -d)"
+cp "$STORE_V5/memory.sqlite" "$STORE_REPLY/memory.sqlite"
+/usr/bin/sqlite3 "$STORE_REPLY/memory.sqlite" <<SQL
+DELETE FROM review_points;
+INSERT INTO review_points (id, path, source, kind, quote, created_at, checked_at, comment) VALUES
+  (1, '$WAIT_PATH', 'agent', 'agent', 'Commented.', 1700000001.123456, 1700000010, 'why?'),
+  (2, '$WAIT_PATH', 'rule', 'task', 'No comment.', 1700000002.5, NULL, NULL),
+  (3, '$WAIT_PATH', 'user', 'user', 'Added.', 1700000003.75, 1700000003.75, NULL);
+SQL
+mkdir "$STORE_REPLY/queue"
+printf 'keep' > "$STORE_REPLY/queue/other.txt"
+# The key is computed here on its own, so a change of the hash in the helper fails.
+REPLY_KEY="$(printf '%s' "$WAIT_PATH" | /usr/bin/perl -e 'use bigint; local $/; my $h = 0xcbf29ce484222325; for (unpack("C*", <STDIN>)) { $h = (($h ^ $_) * 0x100000001b3) % 18446744073709551616 } my $s = $h->as_hex; $s =~ s/^0x//; printf "%016s", $s')"
+REPLIES="$STORE_REPLY/replies/$REPLY_KEY"
+reply_count() { find "$STORE_REPLY/replies" -type f 2>/dev/null | wc -l | tr -d ' '; }
+reply_session() { # reply_session <tools/call params>...: one session, ids from 1; replies land in $OUT
+  local id=0 params
+  : > "$REQ"
+  for params in "$@"; do
+    id=$((id + 1))
+    printf '{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":%s}\n' "$id" "$params" >> "$REQ"
+  done
+  OUT="$(KISSMARK_STORE_DIR="$STORE_REPLY" KISSMARK_BUNDLE_ID=com.example.missing "$BIN" < "$REQ")"
+}
+reply_call() { # reply_call <arguments after path>
+  printf '{"name":"reply_to_comment","arguments":{"path":"%s",%s}}' "$WAIT_PATH" "$1"
+}
+STATUS_CALL='{"name":"review_status","arguments":{"path":"'"$WAIT_PATH"'"}}'
+report() { # report <id> <jq filter>: the filter over the tool text of that reply
+  printf '%s\n' "$OUT" | /usr/bin/jq -r "select(.id == $1) | .result.content[0].text | fromjson | $2"
+}
+is_error() { printf '%s\n' "$OUT" | /usr/bin/jq -e "select(.id == $1) | .result.isError" >/dev/null; }
+
+FIXED='"point_id":1,"body":"  Fixed it.  ","agent":" check\u0007-agent ","resolved":true'
+reply_session "$STATUS_CALL" "$(reply_call "$FIXED")" "$STATUS_CALL" "$(reply_call "$FIXED")"
+check "review_status before any reply" $([ "$(report 1 '[.unresolved_comments, .points[0].resolved, (.points[0].replies | length)] | @csv')" = '2,false,0' ] && echo 0 || echo 1)
+check "reply_to_comment reports Reply saved." $([ "$(printf '%s\n' "$OUT" | /usr/bin/jq -r 'select(.id == 2 or .id == 4) | .result.content[0].text' | paste -sd, -)" = 'Reply saved.,Reply saved.' ] && echo 0 || echo 1)
+check "review_status shows the reply" $([ "$(report 3 '.points[0].replies[0] | [.author, .agent, .body, .resolved] | @csv')" = '"agent","check-agent","Fixed it.",true' ] && echo 0 || echo 1)
+check "reply created_at is ISO" $(report 3 '.points[0].replies[0].created_at' | grep -Eq '^2[0-9]{3}-[0-9-]+T[0-9:]+Z$' && echo 0 || echo 1)
+check "review_status reports resolved and unresolved_comments" $([ "$(report 3 '[.unresolved_comments, .points[0].resolved, .points[1].resolved] | @csv')" = '1,true,false' ] && echo 0 || echo 1)
+check "a repeated reply adds no file" $([ "$(reply_count)" = 1 ] && [ "$(ls "$REPLIES"/*.json | wc -l | tr -d ' ')" = 1 ] && echo 0 || echo 1)
+
+LONG="$(printf 'a%.0s' $(seq 2001))"
+reply_session "$(reply_call '"point_id":99,"body":"x"')" "$(reply_call '"point_id":2,"body":"x"')" \
+  "$(reply_call '"point_id":1,"body":" \n "')" "$(reply_call '"point_id":1,"body":"'"$LONG"'"')" \
+  "$(reply_call '"point_id":1,"body":"x","resolved":1')" "$(reply_call '"point_id":true,"body":"x"')"
+N=0
+for CASE in "an unknown id" "an uncommented rule point" "an empty body" "2001 characters" "a non-boolean resolved" "a boolean point_id"; do
+  N=$((N + 1))
+  check "reply_to_comment rejects $CASE" $(is_error $N && echo 0 || echo 1)
+done
+check "rejected replies add no file" $([ "$(reply_count)" = 1 ] && echo 0 || echo 1)
+
+# Entries that must be skipped: another creation time (a reused id), corrupt, another version,
+# another path, a temporary file. A user entry with a null body reopens the comment.
+entry() { # entry <file> <point_created_at> <author> <resolved> [version] [path]
+  printf '{"version":%s,"path":"%s","point":1,"point_created_at":%s,"author":"%s","agent":null,"body":null,"resolved":%s,"created_at":4000000000.5}' \
+    "${5:-1}" "${6:-$WAIT_PATH}" "$2" "$3" "$4" > "$REPLIES/$1"
+}
+entry 1-reused.json 1700000001.125 user false
+printf '{"version":1,' > "$REPLIES/2-corrupt.json"
+entry 3-version.json 1700000001.123456 user false 2
+entry 4-path.json 1700000001.123456 user false 1 /elsewhere.md
+entry 5-temporary.json.tmp 1700000001.123456 user false
+reply_session "$STATUS_CALL"
+check "foreign and corrupt entries are skipped" $([ "$(report 1 '[.unresolved_comments, .points[0].resolved, (.points[0].replies | length)] | @csv')" = '1,true,1' ] && echo 0 || echo 1)
+entry 6-user.json 1700000001.12346 user false
+reply_session "$STATUS_CALL"
+check "a user entry with a null body reopens the comment" $([ "$(report 1 '[.unresolved_comments, .points[0].resolved, .points[0].replies[1].author, .points[0].replies[1].body] | @csv')" = '2,false,"user",' ] && echo 0 || echo 1)
+# That entry is dated 2096: a later answer must still count as the newest.
+reply_session "$(reply_call '"point_id":1,"body":"Fixed again.","resolved":true')" "$STATUS_CALL"
+check "a new reply sorts after an entry from the future" $([ "$(report 2 '[.points[0].resolved, .points[0].replies[-1].body] | @csv')" = 'true,"Fixed again."' ] && echo 0 || echo 1)
+rm "$REPLIES/6-user.json"
+# Changing the comment opens it again; the reply stays.
+/usr/bin/sqlite3 "$STORE_REPLY/memory.sqlite" "CREATE TABLE kept AS SELECT comment FROM review_points WHERE id = 1; UPDATE review_points SET comment = 'Still wrong.' WHERE id = 1"
+reply_session "$STATUS_CALL"
+check "a changed comment is no longer resolved" $([ "$(report 1 '[.unresolved_comments, .points[0].resolved, (.points[0].replies | length)] | @csv')" = '2,false,2' ] && echo 0 || echo 1)
+/usr/bin/sqlite3 "$STORE_REPLY/memory.sqlite" "UPDATE review_points SET comment = (SELECT comment FROM kept) WHERE id = 1; DROP TABLE kept"
+# A time no file name can hold is an error, not a crash.
+entry 7-far.json 1700000001.123456 user false
+sed -i '' 's/4000000000\.5/1e300/' "$REPLIES/7-far.json"
+reply_session "$(reply_call '"point_id":1,"body":"Again."')" "$STATUS_CALL"
+check "an unusable entry time is an error, not a crash" $(is_error 1 && printf '%s\n' "$OUT" | grep -q '"id":2' && echo 0 || echo 1)
+rm "$REPLIES/7-far.json"
+
+# 50 entries at most
+for N in $(seq 49); do entry "cap-$N.json" 1700000001.123456 agent null; done
+reply_session "$(reply_call '"point_id":1,"body":"one more"')"
+check "reply_to_comment rejects a 51st entry" $(is_error 1 && echo 0 || echo 1)
+rm "$REPLIES"/cap-*.json
+
+# any_change: an agent reply (sent in the same session) does not end the wait, a user entry does.
+wait_call() { # wait_call <timeout>
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wait_for_review","arguments":{"path":"'"$WAIT_PATH"'","until":"any_change","timeout_seconds":'"$1"'}}}'
+}
+OUT="$({ wait_call 4; sleep 1.5; printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":%s}\n' "$(reply_call '"point_id":3,"body":"Noted."')"; sleep 4; } | KISSMARK_STORE_DIR="$STORE_REPLY" "$BIN")"
+check "an agent reply does not wake any_change" $([ "$(report 1 '[.event, .points[2].replies[0].body] | @csv')" = '"timeout","Noted."' ] && echo 0 || echo 1)
+( sleep 2; entry 7-user.json 1700000001.123456 user false ) &
+OUT="$({ wait_call 30; sleep 5; } | KISSMARK_STORE_DIR="$STORE_REPLY" "$BIN")"
+wait
+check "a user entry wakes any_change" $([ "$(report 1 .event)" = changed ] && echo 0 || echo 1)
+
+check "replies leave the queue folder untouched" $([ "$(ls -A "$STORE_REPLY/queue")" = other.txt ] && [ "$(cat "$STORE_REPLY/queue/other.txt")" = keep ] && echo 0 || echo 1)
+rm -rf "$STORE_REPLY"
 
 exit $fail

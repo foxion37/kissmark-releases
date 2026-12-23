@@ -7,6 +7,10 @@ enum ReviewRules {
         let kind: String
         let heading: String?
         let quote: String
+        /// The whole paragraph of a `changed` point: the quote is only its first line, so a later edit
+        /// further down would otherwise look like the paragraph already checked. Nil for other kinds
+        /// and for points stored before it was recorded.
+        var body: String?
     }
 
     static let cap = 20
@@ -34,10 +38,12 @@ enum ReviewRules {
         var inFence = false
         let covering = agentQuotes.map(plain).filter { !$0.isEmpty }
 
-        func add(_ kind: String, _ heading: String?, _ quote: String) {
+        func add(_ kind: String, _ heading: String?, _ quote: String, body: String? = nil) {
             let trimmed = String(quote.trimmingCharacters(in: .whitespaces).prefix(maxQuoteLength))
-            guard !trimmed.isEmpty, !checked.contains(Point(kind: kind, heading: heading, quote: trimmed)) else { return }
-            buckets[kind, default: []].append(Point(kind: kind, heading: heading, quote: trimmed))
+            guard !trimmed.isEmpty, !checked.contains(where: {
+                $0.kind == kind && $0.heading == heading && $0.quote == trimmed && ($0.body == nil || $0.body == body)
+            }) else { return }
+            buckets[kind, default: []].append(Point(kind: kind, heading: heading, quote: trimmed, body: body))
         }
         /// An agent quote inside this paragraph, or the paragraph inside a longer agent quote.
         /// The shorter side must reach `minOverlapLength`: a one-word quote must not erase every
@@ -72,7 +78,7 @@ enum ReviewRules {
                   !snapshot.contains(body),
                   !covered(body)
             else { return }
-            add("changed", currentHeading, body.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? body)
+            add("changed", currentHeading, body.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? body, body: body)
         }
 
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)

@@ -336,7 +336,7 @@ fn connect_app() -> io::Result<Box<dyn Link>> {
 }
 
 /// 16 random bytes as 32 lower-case hex digits.
-fn random_id() -> Option<String> {
+pub(crate) fn random_id() -> Option<String> {
     let mut bytes = [0u8; 16];
     fill_random(&mut bytes).then(|| bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }

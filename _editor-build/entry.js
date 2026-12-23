@@ -209,6 +209,7 @@ function createAPI() {
       onUncheck: (id) => post({ type: "reviewUncheck", id }),
       onComment: (id, comment) => post({ type: "reviewComment", id, comment }),
       onRemove: (id) => post({ type: "reviewRemove", id }),
+      onResolve: (id, resolved) => post({ type: "reviewResolve", id, resolved }),
       onComplete: () => post({ type: "reviewComplete" }),
       onToggle: (expanded) => {
         if (review) review.expanded = expanded;

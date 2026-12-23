@@ -221,11 +221,72 @@ final class MainWindowUITests: XCTestCase {
 
         // The UI-test suite holds no 보관 폴더 bookmark, so 보관 asks for a Folder first.
         mainClickOverflowRow("document-archive-button", in: app)
+        mainWait("the folder panel as a sheet, so the Document cannot be switched") { app.sheets.firstMatch.exists }
         mainCancelOpenPanel(in: app)
 
         XCTAssertFalse(app.sheets.firstMatch.exists, "A cancelled pick shows no notice and archives nothing")
         XCTAssertTrue(mainElement("document-reader", in: app).exists)
         XCTAssertTrue(mainValue(of: mainElement("document-title-field", in: app)).contains("Layout QA"))
+    }
+
+    @MainActor
+    func testArchiveIntoAFolderPickedFromThePromptShowsWhereItWent() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KissmarkUITestArchive-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = mainLaunch(state: "folder-browser")
+        defer { app.terminate() }
+        mainOpenLayoutDocument(in: app)
+
+        mainClickOverflowRow("document-archive-button", in: app)
+        mainWait("the folder panel") { app.sheets.firstMatch.exists }
+        mainPickFolderInOpenPanel(folder, in: app)
+
+        // The notice is a sheet too: it must still come up right after the panel's sheet closes.
+        XCTAssertTrue(
+            mainAlertShows(["Inbox/Kissmark/Layout QA.md"], in: app, timeout: 10),
+            "The notice names the copy. Hierarchy:\n\(app.debugDescription)"
+        )
+        mainDismissAlert(["OK", "확인"], in: app)
+    }
+
+    @MainActor
+    func testArchiveStillReportsAfterAFileFromAnotherFolderOpensBehindThePanel() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KissmarkUITestSwitch-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            .resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let archive = base.appendingPathComponent("Archive", isDirectory: true)
+        let elsewhere = base.appendingPathComponent("Elsewhere", isDirectory: true)
+        for folder in [archive, elsewhere] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let other = elsewhere.appendingPathComponent("Other Folder.md")
+        try "# Other Folder".write(to: other, atomically: true, encoding: .utf8)
+        let app = mainLaunch(state: "folder-browser")
+        defer { app.terminate() }
+        mainOpenLayoutDocument(in: app)
+        mainClickOverflowRow("document-archive-button", in: app)
+        mainWait("the folder panel") { app.sheets.firstMatch.exists }
+
+        // As Finder does: the file goes to the running app, which replaces the browsed Folder.
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.singandmong.kissmark")
+            .max { ($0.launchDate ?? .distantPast) < ($1.launchDate ?? .distantPast) }
+        let bundle = try XCTUnwrap(running?.bundleURL)
+        NSWorkspace.shared.open([other], withApplicationAt: bundle, configuration: NSWorkspace.OpenConfiguration())
+        mainWait("the other Folder's Document behind the panel") {
+            self.mainValue(of: self.mainElement("document-title-field", in: app)).contains("Other Folder")
+        }
+        app.activate()
+        mainPickFolderInOpenPanel(archive, in: app)
+
+        XCTAssertTrue(
+            mainAlertShows(["Inbox/Kissmark/Layout QA.md"], in: app, timeout: 10),
+            "The first Document is archived and reported. Hierarchy:\n\(app.debugDescription)"
+        )
+        mainDismissAlert(["OK", "확인"], in: app)
     }
 
     @MainActor
@@ -1130,6 +1191,18 @@ final class MainWindowUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier == %@ OR label IN %@ OR title IN %@", "CancelButton", titles, titles))
             .firstMatch
         return inPanelWindow.exists ? inPanelWindow : mainAlertButton(titles, in: app)
+    }
+
+    /// Picks `folder` through Go to Folder, then Return confirms the shown folder (as in SettingsUITests).
+    @MainActor
+    private func mainPickFolderInOpenPanel(_ folder: URL, in app: XCUIApplication) {
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        _ = mainSettles(timeout: 1.5) { false }
+        app.typeText(folder.path)
+        _ = mainSettles(timeout: 1.5) { false }
+        app.typeKey(.return, modifierFlags: [])
+        _ = mainSettles(timeout: 1.5) { false }
+        app.typeKey(.return, modifierFlags: [])
     }
 
     /// Waits for the system open panel (sheet, dialog or its own window) and cancels it.

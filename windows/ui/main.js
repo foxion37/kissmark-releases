@@ -24,7 +24,7 @@ import { createUpdateChecker, newVersionText, openReleaseFailedText, openRelease
 import { initI18n, t } from "./i18n.js";
 import { Review } from "./review.js";
 import { ChangeView } from "./seen.js";
-import { startDiskWatch } from "./disk-watch.js";
+import { startDiskWatch, DISK_POLL_MS } from "./disk-watch.js";
 
 // Both Tauri windows use the same bundled entry. Only the main window starts the document shell.
 if (new URLSearchParams(location.search).has("settings")) {
@@ -753,7 +753,7 @@ function reloadDocument() {
 // editing the user's text stays: one notice per write, and the next save reports the conflict as before.
 startDiskWatch({
   current: () => session?.path == null ? null
-    : { path: session.path, version: session.version, editing: shellMode === "edit", dirty: session.isDirty },
+    : { path: session.path, version: session.version, editing: shellMode === "edit", dirty: session.isDirty, saving: session.isSaving },
   version: realIpc.documentVersion,
   reload: serial(() => {
     if (session?.path != null && shellMode === "read" && !session.isDirty) {
@@ -762,6 +762,8 @@ startDiskWatch({
   }),
   notify: () => notice(t("다른 곳에서 이 문서가 바뀌었습니다. 수정 중이어서 화면을 새로고침하지 않았습니다.")),
 });
+// An agent's reply to a comment shows on the card, also in Edit Mode. Only the card is redrawn.
+setInterval(() => review.refresh(), DISK_POLL_MS);
 
 async function newDocument() {
   if (!folder) { notice(t("먼저 Folder를 여세요.")); return; }

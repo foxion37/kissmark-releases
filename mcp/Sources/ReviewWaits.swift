@@ -1,6 +1,7 @@
 // wait_for_review: what a wait compares between polls, the polling loop and the registry of
 // running waits. The `reviewWaits` instance and `startReviewWait` stay in main.swift.
 import Foundation
+import KissmarkConnections
 
 // MARK: - wait_for_review
 
@@ -9,16 +10,26 @@ enum ReviewWaitGoal: String {
     case anyChange = "any_change"
 }
 
-/// What `wait_for_review` compares between polls: the completion time, and every checked point's
-/// check time, comment and checker. Rule points that a disk change regenerates are unchecked, so
-/// they never count as the person's activity.
+/// What `wait_for_review` compares between polls: the completion time, every checked point's
+/// check time, comment and checker, and the person's own reply entries. Rule points that a disk
+/// change regenerates are unchecked, so they never count as the person's activity. Agent replies
+/// are left out: an agent must not be woken by its own reply.
 struct ReviewSignature: Equatable {
     let completedAt: String?
     let checks: [String]
+    let userReplies: [String]
 
     init(_ status: [String: Any]) {
         completedAt = status["completed_at"] as? String
-        checks = ((status["points"] as? [[String: Any]]) ?? []).compactMap { point in
+        let points = (status["points"] as? [[String: Any]]) ?? []
+        userReplies = points.flatMap { point -> [String] in
+            let id = (point["id"] as? Int).map(String.init) ?? ""
+            return ((point["replies"] as? [[String: Any]]) ?? []).filter { $0["author"] as? String == "user" }.map {
+                [id, $0["created_at"] as? String ?? "", $0["body"] as? String ?? "",
+                 ($0["resolved"] as? Bool).map(String.init) ?? ""].joined(separator: "\u{1F}")
+            }
+        }
+        checks = points.compactMap { point in
             guard let checkedAt = point["checked_at"] as? String else { return nil }
             let id = (point["id"] as? Int).map(String.init) ?? ""
             return [id, checkedAt, point["comment"] as? String ?? "", point["checked_by"] as? String ?? ""]
@@ -29,7 +40,7 @@ struct ReviewSignature: Equatable {
     /// The event the change from `baseline` to `self` means for `goal`, or nil to keep waiting.
     func event(since baseline: ReviewSignature, goal: ReviewWaitGoal) -> String? {
         if let completedAt, completedAt != baseline.completedAt { return "completed" }
-        if goal == .anyChange, checks != baseline.checks { return "changed" }
+        if goal == .anyChange, checks != baseline.checks || userReplies != baseline.userReplies { return "changed" }
         return nil
     }
 }
@@ -46,12 +57,17 @@ func waitForReview(
 ) throws -> [String: Any]? {
     let start = Date()
     let baseline = ReviewSignature(try fetchReviewStatus(rawPath))
+    let marker = ReviewWaitMarker(store: storeDirectory(), path: normalizedPath(rawPath))
+    marker.begin()
+    var timedOut = false
+    defer { if timedOut { marker.timedOut() } else { marker.end() } }
     var lastProgress = start
     var failedPolls = 0
     while true {
         let remaining = timeout - Date().timeIntervalSince(start)
         if remaining > 0 { Thread.sleep(forTimeInterval: min(pollInterval, remaining)) }
         if isCancelled() { return nil }
+        marker.beat()
         // A failed poll (the app holding the store) is retried at the next tick; a failure that
         // persists, or one at the deadline, ends the wait with an error.
         var status: [String: Any]
@@ -69,6 +85,7 @@ func waitForReview(
         }
         let elapsed = Date().timeIntervalSince(start)
         if elapsed >= timeout {
+            timedOut = true
             status["event"] = "timeout"
             return status
         }

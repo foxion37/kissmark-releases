@@ -49,7 +49,7 @@ extension MemoryStore {
     func reviewPoints(for url: URL) -> [ReviewPoint] {
         guard let db else { return [] }
         do {
-            return try query("SELECT id, source, kind, heading, quote, note, checked_at, comment FROM review_points WHERE path = ? ORDER BY created_at, id") {
+            return try query("SELECT id, source, kind, heading, quote, note, checked_at, comment, created_at FROM review_points WHERE path = ? ORDER BY created_at, id") {
                 self.bind($0, 1, self.normalize(url))
             }.map { row in
                 ReviewPoint(
@@ -60,7 +60,8 @@ extension MemoryStore {
                     quote: row[4] ?? "",
                     note: row[5],
                     checkedAt: row[6].flatMap { Double($0) }.map { Date(timeIntervalSince1970: $0) },
-                    comment: row[7]
+                    comment: row[7],
+                    createdAt: Date(timeIntervalSince1970: row[8].flatMap { Double($0) } ?? 0)
                 )
             }
         } catch {

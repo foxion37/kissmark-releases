@@ -31,6 +31,30 @@ func pointsArgument(_ arguments: [String: Any]) throws -> [[String: Any]]? {
     return points.isEmpty ? nil : points
 }
 
+let replyBodyLimit = 2000
+let replyAgentLimit = 64
+
+/// Validates every `reply_to_comment` argument except `path`.
+func replyArguments(_ arguments: [String: Any]) throws -> (point: Int64, body: String, agent: String?, resolved: Bool?) {
+    // JSON booleans and numbers are both NSNumber, and each casts to the other's Swift type.
+    func isBoolean(_ value: Any?) -> Bool { (value as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false }
+    guard !isBoolean(arguments["point_id"]), let point = arguments["point_id"] as? Int64 else {
+        throw ToolError.message("point_id must be an integer")
+    }
+    let body = (arguments["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !body.isEmpty else { throw ToolError.message("body must be a non-empty string") }
+    guard body.count <= replyBodyLimit else {
+        throw ToolError.message("body is limited to \(replyBodyLimit) characters")
+    }
+    let resolved = arguments["resolved"]
+    guard resolved == nil || isBoolean(resolved) else { throw ToolError.message("resolved must be true or false") }
+    var name = String.UnicodeScalarView()
+    name.append(contentsOf: (arguments["agent"] as? String ?? "").unicodeScalars
+        .filter { $0.properties.generalCategory != .control })
+    let agent = String(String(name).trimmingCharacters(in: .whitespacesAndNewlines).prefix(replyAgentLimit))
+    return (point, body, agent.isEmpty ? nil : agent, resolved as? Bool)
+}
+
 func optionalArgument(_ arguments: [String: Any], _ name: String) -> String? {
     guard let value = arguments[name] as? String, !value.isEmpty else { return nil }
     return value

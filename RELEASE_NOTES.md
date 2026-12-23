@@ -1,3 +1,37 @@
+# Kissmark 2.3.37 (53)
+
+## 한국어
+
+검토 카드에서 에이전트와 코멘트를 주고받을 수 있습니다. macOS와 Windows에 모두 적용됩니다.
+
+- **에이전트 답장:** 에이전트가 새 MCP 도구 `reply_to_comment`로 코멘트에 답하면 코멘트 바로 아래에 나옵니다. 문서가 닫혀 있거나 앱이 꺼져 있어도 답장은 저장되고, 창이 앞으로 튀어나오지 않습니다.
+- **해결로 표시, 다시 열기:** 답장을 받은 코멘트를 해결로 표시하거나 다시 열 수 있습니다. 코멘트를 고치면 자동으로 다시 열립니다.
+- **에이전트가 기다리는 중:** 에이전트가 검토 완료를 기다리는 동안 검토 카드에 표시합니다. 다른 앱을 쓰는 중에 기다리기 시작하면 Dock 아이콘이 한 번 튀거나 Windows 작업 표시줄 버튼이 깜빡입니다.
+- **다시 바뀐 문단:** 이미 확인한 문단의 뒷부분만 다시 바뀌면 **검토 후 변경**에 나오지 않던 문제를 고쳤습니다.
+- **Windows 알림:** 편집한 내용을 앱이 저장할 때 가끔 "다른 곳에서 이 문서가 바뀌었습니다"가 잘못 뜨던 문제를 고쳤습니다.
+- **macOS 보관:** 보관 폴더를 고르는 동안 다른 문서로 바뀌면 처음 고른 문서가 아닌 문서가 보관될 수 있던 문제를 고쳤습니다.
+
+새 도구를 쓰려면 에이전트 세션을 새로 시작하세요. Claude Desktop을 사용한다면 새 앱에 포함된 MCPB를 다시 설치해야 답장과 대기 표시가 동작합니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 내려받습니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+You and an agent can now answer each other in the review card, on macOS and Windows.
+
+- **Agent replies:** an agent answers your comment with the new MCP tool `reply_to_comment`, and the answer appears right under it. Replies are saved even when the document is closed or the app is not running, and no window comes to the front.
+- **Mark as resolved, Reopen:** resolve an answered comment or open it again. Changing the comment opens it again by itself.
+- **Agent is waiting:** the review card says so while an agent waits for you to finish the review. If the wait begins while you use another app, the Dock icon bounces once or the Windows taskbar button flashes.
+- **Paragraphs changed again:** a paragraph you had already checked did not return to **Changed since review** when only its later part changed. It does now.
+- **Windows notice:** saving your own edits sometimes showed "This Document changed elsewhere" by mistake. Fixed.
+- **macOS Archive:** if another document opened while you were choosing the archive folder, that document could be archived instead of the one you asked for. Fixed.
+
+Start a new agent session to use the new tool. Claude Desktop users must reinstall the MCPB from the new app for replies and the waiting label to work.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. Setup downloads WebView2 if it is missing. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.36 (52)
 
 ## 한국어

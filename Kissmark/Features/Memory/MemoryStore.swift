@@ -12,6 +12,7 @@ struct ReviewPoint: Equatable {
     let note: String?
     let checkedAt: Date?
     let comment: String?
+    let createdAt: Date
 }
 
 /// A Document from the recents or pinned list (ADR 0028 round 3).
@@ -114,6 +115,9 @@ final class MemoryStore {
         // bulk; NULL on a checked row is a check from before the column existed (read as 'user').
         let hasCheckedBy = ((try? query("SELECT 1 FROM pragma_table_info('review_points') WHERE name = 'checked_by'")) ?? []).isEmpty == false
         if !hasCheckedBy { exec("ALTER TABLE review_points ADD COLUMN checked_by TEXT") }
+        // `body`: the whole paragraph of a `changed` point (`ReviewRules.Point.body`).
+        let hasBody = ((try? query("SELECT 1 FROM pragma_table_info('review_points') WHERE name = 'body'")) ?? []).isEmpty == false
+        if !hasBody { exec("ALTER TABLE review_points ADD COLUMN body TEXT") }
         widenReviewPointChecksIfNeeded()
     }
 
@@ -134,7 +138,8 @@ final class MemoryStore {
           host TEXT,
           agent TEXT,
           session TEXT,
-          checked_by TEXT
+          checked_by TEXT,
+          body TEXT
         )
     """
 
@@ -144,7 +149,7 @@ final class MemoryStore {
     private func widenReviewPointChecksIfNeeded() {
         guard let sql = ((try? query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'review_points'")) ?? []).first?.first ?? nil,
               sql.contains("CHECK"), !sql.contains("'user'") else { return }
-        let wanted = ["id", "path", "source", "kind", "heading", "quote", "note", "created_at", "checked_at", "comment", "host", "agent", "session", "checked_by"]
+        let wanted = ["id", "path", "source", "kind", "heading", "quote", "note", "created_at", "checked_at", "comment", "host", "agent", "session", "checked_by", "body"]
         let existing = Set(((try? query("SELECT name FROM pragma_table_info('review_points')")) ?? []).compactMap { $0.first ?? nil })
         let columns = wanted.filter(existing.contains).joined(separator: ", ")
         guard !columns.isEmpty else { return }

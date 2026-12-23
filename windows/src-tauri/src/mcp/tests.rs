@@ -42,7 +42,8 @@ fn stdio_keeps_newline_frames_and_request_ids() {
     assert_eq!(responses[1], json!({"jsonrpc":"2.0","id":"probe","result":{}}));
     let tools = responses[2]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(),
-        ["open_document", "add_review_points", "review_status", "wait_for_review"]);
+        ["open_document", "add_review_points", "review_status", "wait_for_review", "reply_to_comment"]);
+    assert_eq!(tools[4]["inputSchema"]["required"], json!(["path", "point_id", "body"]));
     assert_eq!(tools[0]["inputSchema"]["properties"]["points"]["items"]["properties"]["quote"]["description"],
         "Exact sentence from the document (1-500 characters).");
     assert_eq!(tools[1]["inputSchema"]["required"], json!(["path", "points"]));
@@ -68,6 +69,7 @@ fn point(id: u32, checked_at: Option<i64>, comment: Option<&str>) -> review::Poi
     review::Point {
         id, source: review::Source::Agent, kind: "agent".into(), heading: None, quote: format!("q{id}"), note: None,
         agent: None, checked_at, checked_by: checked_at.map(|_| review::CheckedBy::User), comment: comment.map(str::to_owned),
+        created_at: 1, replies: Vec::new(), resolved: false,
     }
 }
 
@@ -77,11 +79,11 @@ fn a_wait_returns_on_completion_on_any_change_or_at_its_timeout() {
         let statuses = Mutex::new(statuses.into_iter());
         move || -> Result<review::Status, Reason> { Ok(statuses.lock().unwrap().next().expect("no more reads")) }
     };
-    let open = review::Status { points: vec![point(1, None, None), point(2, None, None)], completed_at: None };
-    let checked = review::Status { points: vec![point(1, Some(10), Some("ok")), point(2, None, None)], completed_at: None };
-    let completed = review::Status { points: vec![point(1, Some(10), Some("ok")), point(2, Some(20), None)], completed_at: Some(20) };
+    let open = review::Status { points: vec![point(1, None, None), point(2, None, None)], completed_at: None, waiting: false };
+    let checked = review::Status { points: vec![point(1, Some(10), Some("ok")), point(2, None, None)], completed_at: None, waiting: false };
+    let completed = review::Status { points: vec![point(1, Some(10), Some("ok")), point(2, Some(20), None)], completed_at: Some(20), waiting: false };
     // New unchecked rule points (a disk change) are not the person's activity.
-    let regenerated = review::Status { points: vec![point(1, None, None), point(3, None, None)], completed_at: None };
+    let regenerated = review::Status { points: vec![point(1, None, None), point(3, None, None)], completed_at: None, waiting: false };
     let spec = |until| WaitSpec { timeout: Duration::from_secs(5), until };
     let never = || false;
 
@@ -103,6 +105,156 @@ fn a_wait_returns_on_completion_on_any_change_or_at_its_timeout() {
     assert!(poll_review(|| Ok(open.clone()), spec(Until::Completed), Duration::ZERO, &cancelled).unwrap().is_none());
     assert_eq!(poll_review(|| Err(Reason::ReviewUnavailable), spec(Until::Completed), Duration::ZERO, &never).unwrap_err(),
         Reason::ReviewUnavailable);
+}
+
+#[test]
+fn a_wait_shows_its_marker_and_only_a_timeout_leaves_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.md");
+    std::fs::write(&file, "x").unwrap();
+    let path = dunce::canonicalize(file).unwrap();
+    let files = Mutex::new(files::State::default());
+    files.lock().unwrap().pins.push(files::Grant::from_saved(&path).unwrap());
+    files::refresh_pending_pins(&files, std::iter::once(path.to_str().unwrap()));
+    files.lock().unwrap().open_document(path.to_str().unwrap()).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let dir = data.path();
+    let mut state = review::ReviewState::default();
+    let id = state.open(dir, &path, "x").unwrap().document_id;
+    let act = |action| { state.apply(dir, &files, id, action).unwrap().unwrap() };
+    let markers = || std::fs::read_dir(dir.join("waits")).unwrap().flatten()
+        .flat_map(|key| std::fs::read_dir(key.path()).unwrap().flatten()).count();
+    // `during` runs at the first poll, while the marker must be there; its result cancels.
+    let wait = |until, timeout, during: &dyn Fn() -> bool| {
+        let cancelled = || { assert_eq!(markers(), 1); during() };
+        marked_wait(dir, &path, WaitSpec { timeout: Duration::from_millis(timeout), until }, Duration::from_millis(1), &cancelled)
+    };
+
+    let changed = wait(Until::AnyChange, 5000, &|| {
+        act(review::Action::AddUser { quote: "q".into(), comment: "c".into(), heading: None });
+        false
+    });
+    assert_eq!((changed.unwrap().unwrap().1, markers()), ("changed", 0));
+    let completed = wait(Until::Completed, 5000, &|| { act(review::Action::Complete { text: "x".into() }); false });
+    assert_eq!((completed.unwrap().unwrap().1, markers()), ("completed", 0));
+    assert_eq!((wait(Until::Completed, 5000, &|| true).unwrap(), markers()), (None, 0));
+    assert_eq!((wait(Until::Completed, 5, &|| false).unwrap().unwrap().1, markers()), ("timeout", 1));
+
+    // A review that cannot be read: the record of another Document under this one's name.
+    let record = std::fs::read_dir(dir.join("reviews")).unwrap().flatten().next().unwrap().path();
+    std::fs::write(record, r#"{"version":1,"path":"elsewhere"}"#).unwrap();
+    assert_eq!((wait(Until::Completed, 5000, &|| false), markers()), (Err(Reason::ReviewUnavailable), 0));
+}
+
+fn entry(author: review::Author, body: Option<&str>, resolved: Option<bool>) -> review::Reply {
+    review::Reply { author, agent: None, body: body.map(str::to_owned), resolved, comment: None, created_at: 5 }
+}
+
+#[test]
+fn a_wait_wakes_for_the_persons_entry_but_not_for_an_agents() {
+    let status = |replies| review::Status {
+        points: vec![review::Point { replies, ..point(1, Some(10), Some("why?")) }], completed_at: None, waiting: false,
+    };
+    let baseline = ReviewSignature::of(&status(vec![]));
+    let answered = entry(review::Author::Agent, Some("done"), Some(true));
+    let reopened = entry(review::Author::User, None, Some(false));
+    assert_eq!(ReviewSignature::of(&status(vec![answered.clone()])).event(&baseline, Until::AnyChange), None);
+    let after = ReviewSignature::of(&status(vec![answered, reopened]));
+    assert_eq!(after.event(&baseline, Until::AnyChange), Some("changed"));
+    assert_eq!(after.event(&baseline, Until::Completed), None);
+}
+
+// ---- reply_to_comment ----
+
+#[test]
+fn reply_arguments_are_cleaned_and_limited() {
+    let parse = |extra: Value| {
+        let mut arguments = json!({"path":"a.md", "point_id":3, "body":" ok \n"});
+        arguments.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        parse_call("reply_to_comment", &arguments).map(|call| match call.tool {
+            Tool::Reply(point, reply) => (point, reply),
+            _ => panic!("expected a reply"),
+        })
+    };
+    let (point, reply) = parse(json!({"agent":format!(" a\u{7}{}", "b".repeat(80)), "resolved":true})).unwrap();
+    assert_eq!((point, reply.body.as_deref(), reply.resolved), (3, Some("ok"), Some(true)));
+    assert_eq!(reply.agent, Some(format!("a{}", "b".repeat(63))));
+    let (_, reply) = parse(json!({"agent":" \n"})).unwrap();
+    assert_eq!((reply.agent, reply.resolved), (None, None));
+    assert!(parse(json!({"body":"한".repeat(MAX_REPLY)})).is_ok());
+    for bad in [
+        json!({"body":"한".repeat(MAX_REPLY + 1)}), json!({"body":" \n"}), json!({"body":4}),
+        json!({"resolved":"true"}), json!({"resolved":null}), json!({"point_id":"3"}), json!({"point_id":1.5}),
+    ] {
+        assert!(parse(bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn replies_are_validated_saved_once_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let file = project.path().join("a.md");
+    std::fs::write(&file, "x").unwrap();
+    let path = dunce::canonicalize(file).unwrap();
+    let files = Mutex::new(files::State::default());
+    files.lock().unwrap().pins.push(files::Grant::from_saved(&path).unwrap());
+    files::refresh_pending_pins(&files, std::iter::once(path.to_str().unwrap()));
+    files.lock().unwrap().open_document(path.to_str().unwrap()).unwrap();
+    let mut state = review::ReviewState::default();
+    let opened = state.open(dir.path(), &path, "## Decision\nA sentence.").unwrap();
+    let rule = i64::from(opened.status.points[0].id);
+    let after = state.apply(dir.path(), &files, opened.document_id, review::Action::AddUser {
+        quote: "sentence".into(), comment: String::new(), heading: None,
+    }).unwrap().unwrap();
+    let mine = i64::from(after.points.last().unwrap().id);
+    let send = |point, body: &str, resolved| {
+        reply_to_comment(dir.path(), project.path(), &path, point, entry(review::Author::Agent, Some(body), resolved))
+    };
+    let report = || -> Value {
+        serde_json::from_str(&review_status(dir.path(), project.path(), &path).unwrap()).unwrap()
+    };
+
+    assert_eq!(send(rule, "a", None), Err(Reason::NotAComment));
+    assert_eq!(send(99, "a", None), Err(Reason::UnknownPoint));
+    assert_eq!(send(-1, "a", None), Err(Reason::UnknownPoint));
+    let outside = tempfile::tempdir().unwrap();
+    assert_eq!(reply_to_comment(dir.path(), outside.path(), &path, mine, entry(review::Author::Agent, Some("a"), None)),
+        Err(Reason::OutsideReviewProject));
+    assert_eq!(report()["unresolved_comments"], 1);
+    assert_eq!(report()["points"][0]["replies"], json!([]));
+
+    assert_eq!(send(mine, "0", Some(true)).unwrap(), "Reply saved.");
+    assert_eq!(send(mine, "0", Some(true)).unwrap(), "Reply saved.");
+    let parsed = report();
+    let point = &parsed["points"][1];
+    assert_eq!((&parsed["unresolved_comments"], &point["resolved"]), (&json!(0), &json!(true)));
+    assert_eq!(point["replies"].as_array().unwrap().len(), 1, "a repeated reply writes nothing");
+    let reply = &point["replies"][0];
+    assert_eq!((&reply["author"], &reply["agent"], &reply["body"], &reply["resolved"]),
+        (&json!("agent"), &Value::Null, &json!("0"), &json!(true)));
+    assert!(reply["created_at"].as_str().unwrap().ends_with('Z'));
+
+    for n in 1..MAX_REPLIES {
+        send(mine, &n.to_string(), None).unwrap();
+    }
+    assert_eq!(send(mine, "one more", None), Err(Reason::TooManyReplies));
+    assert_eq!(send(mine, "49", None).unwrap(), "Reply saved.", "a retry of the last one is still safe");
+    let parsed = report();
+    let bodies: Vec<_> = parsed["points"][1]["replies"].as_array().unwrap().iter().map(|r| r["body"].as_str().unwrap().to_string()).collect();
+    assert_eq!(bodies, (0..MAX_REPLIES).map(|n| n.to_string()).collect::<Vec<_>>());
+    assert_eq!(parsed["points"][1]["resolved"], true, "an entry that does not set it keeps it");
+}
+
+#[test]
+fn iso_time_is_utc_across_leap_days_and_the_epoch() {
+    for (ms, expected) in [
+        (0, "1970-01-01T00:00:00Z"), (-1, "1969-12-31T23:59:59Z"), (951_782_400_000, "2000-02-29T00:00:00Z"),
+        (1_709_251_199_999, "2024-02-29T23:59:59Z"), (4_107_542_400_000, "2100-03-01T00:00:00Z"),
+    ] {
+        assert_eq!(iso_time(ms).as_deref(), Some(expected));
+    }
+    assert_eq!(iso_time(i64::MAX), None);
 }
 
 fn held_or_done(call: Call, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, Reason> {

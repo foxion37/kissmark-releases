@@ -547,6 +547,9 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
             case "reviewRemove":
                 guard let id = Self.pointID(body), id > 0 else { return }
                 onReviewAction?(.remove(id: id))
+            case "reviewResolve":
+                guard let id = Self.pointID(body), let resolved = body["resolved"] as? Bool else { return }
+                onReviewAction?(.resolve(id: id, resolved: resolved))
             case "changesSeen":
                 onChangesSeen?()
             case "reviewExpanded":
