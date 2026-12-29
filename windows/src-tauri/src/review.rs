@@ -147,18 +147,28 @@ fn drop_checkbox(s: &str) -> &str {
     s
 }
 
-/// `!?[text](target)` at `i`: the end of the match and the range of `text`.
-fn link_at(c: &[char], i: usize) -> Option<(usize, (usize, usize))> {
+/// The first `mark` in `c` at or after `from`, or `c.len()`. `found` is the previous answer (0 before the
+/// first search), which still holds until `from` passes it. `from` is at least 1 and must never move back.
+fn next_mark(c: &[char], from: usize, mark: char, found: &mut usize) -> usize {
+    if *found < from {
+        *found = c[from..].iter().position(|&x| x == mark).map_or(c.len(), |at| from + at);
+    }
+    *found
+}
+
+/// `!?[text](target)` at `i`: the end of the match and the range of `text`. Call it with growing `i` over one
+/// text, sharing `bracket` and `paren` (the last `]` and `)` found): many open `[` then cost one scan, not one each.
+fn link_at(c: &[char], i: usize, bracket: &mut usize, paren: &mut usize) -> Option<(usize, (usize, usize))> {
     let j = i + usize::from(c[i] == '!');
     if c.get(j) != Some(&'[') {
         return None;
     }
-    let close = j + 1 + c[j + 1..].iter().position(|&x| x == ']')?;
+    let close = next_mark(c, j + 1, ']', bracket);
     if c.get(close + 1) != Some(&'(') {
         return None;
     }
-    let end = close + 2 + c[close + 2..].iter().position(|&x| x == ')')?;
-    Some((end + 1, (j + 1, close)))
+    let end = next_mark(c, close + 2, ')', paren);
+    (end < c.len()).then_some((end + 1, (j + 1, close)))
 }
 
 /// Quote text as the card shows it: list/quote markers, task boxes, links, code and emphasis marks dropped,
@@ -168,9 +178,9 @@ fn plain(text: &str) -> String {
     let joined = text.split('\n').map(|l| drop_checkbox(strip_markers(l))).collect::<Vec<_>>().join(" ");
     let chars: Vec<char> = joined.chars().collect();
     let mut unlinked = String::new();
-    let mut i = 0;
+    let (mut i, mut bracket, mut paren) = (0, 0, 0);
     while i < chars.len() {
-        match link_at(&chars, i) {
+        match link_at(&chars, i, &mut bracket, &mut paren) {
             Some((end, (from, to))) => {
                 unlinked.extend(&chars[from..to]);
                 i = end;

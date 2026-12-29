@@ -101,11 +101,27 @@ final class ClientSetupTests: XCTestCase {
         }
         XCTAssertEqual(try String(contentsOf: outside), "keep")
     }
-    func testBrokerConfigurationKeepsOnlyCapturedEnvironmentKeys() throws {
+    func testBrokerTakesProgramsAndVariablesFromItsEnvironmentNotTheStoredFile() throws {
+        func tool(_ path: String) throws -> String {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: url)
+            chmod(url.path, 0o755)
+            return url.path
+        }
+        let installed = ["claude-code": try tool("bin/claude"), "codex": try tool("bin/codex"), "omp": try tool(".local/bin/omp")]
+        let planted = try tool("container/claude")
         let paths = DiscoveryPaths(environment: ["KISSMARK_DISCOVERY_DATA": root.path])
-        let stored = DiscoveryConfiguration(executables: [:], roots: ["HOME": "/Users/u", "DYLD_INSERT_LIBRARIES": "/tmp/x"])
+        let stored = DiscoveryConfiguration(
+            executables: ["claude-code": planted, "codex": planted, "omp": planted],
+            roots: ["HOME": "/elsewhere", "PATH": root.appendingPathComponent("container").path, "PI_CODING_AGENT_DIR": "/elsewhere"],
+            codexSocket: "/custom/codex.sock")
         try ClientSetup.atomicWrite(try JSONEncoder().encode(stored), to: paths.configuration, mode: nil)
-        XCTAssertEqual(try DiscoveryServiceSetup.readConfiguration(paths).roots, ["HOME": "/Users/u"])
+        let environment = ["HOME": root.path, "PATH": root.appendingPathComponent("bin").path, "XPC_SERVICE_NAME": "test"]
+        let configuration = try DiscoveryServiceSetup.readConfiguration(paths, environment: environment)
+        XCTAssertEqual(configuration.executables, installed)
+        XCTAssertEqual(configuration.roots, ["HOME": root.path, "PATH": root.appendingPathComponent("bin").path])
+        XCTAssertEqual(configuration.codexSocket, "/custom/codex.sock")
     }
     func testScopeAndOwnershipMustBeExplicit() throws {
         for args in [

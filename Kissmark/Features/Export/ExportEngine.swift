@@ -36,6 +36,25 @@ enum ExportError: LocalizedError {
     }
 }
 
+/// The answer to the question a PDF export asks about the Document's web images.
+enum RemoteImageChoice {
+    case exclude, include, cancel
+
+    /// Only a PDF fetches the images a Document names, so only it asks.
+    static func isNeeded(for format: ExportFileFormat, result: [String: Any]) -> Bool {
+        format == .pdf && result["remoteImages"] as? Bool == true
+    }
+
+    /// The converter's `remoteImages` option, or `nil` to stop the export.
+    var remoteImages: Bool? {
+        switch self {
+        case .exclude: false
+        case .include: true
+        case .cancel: nil
+        }
+    }
+}
+
 /// One hidden web view holding `export.html`, loaded on first use and kept.
 @MainActor
 final class ExportEngine: NSObject, WKNavigationDelegate {
@@ -108,12 +127,16 @@ final class ExportEngine: NSObject, WKNavigationDelegate {
         }
     }
 
-    func convert(_ format: ExportFileFormat, markdown: String, title: String) async throws -> [String: Any] {
+    func convert(
+        _ format: ExportFileFormat, markdown: String, title: String, remoteImages: Bool = false
+    ) async throws -> [String: Any] {
         let view = try await library()
         do {
             let value = try await view.callAsyncJavaScript(
-                "return KissmarkExport.convert(format, markdown, { title: title });",
-                arguments: ["format": format.rawValue, "markdown": markdown, "title": title],
+                "return KissmarkExport.convert(format, markdown, { title: title, remoteImages: remoteImages });",
+                arguments: [
+                    "format": format.rawValue, "markdown": markdown, "title": title, "remoteImages": remoteImages,
+                ],
                 in: nil,
                 contentWorld: .page
             )
@@ -141,7 +164,13 @@ final class ExportEngine: NSObject, WKNavigationDelegate {
         defer { isExporting = false }
         // The window to run the print job on, taken before the save panel changes the key window.
         let host = NSApp.keyWindow ?? NSApp.mainWindow
-        let result = try await convert(format, markdown: markdown, title: title)
+        var result = try await convert(format, markdown: markdown, title: title)
+        if RemoteImageChoice.isNeeded(for: format, result: result) {
+            guard let include = Self.askRemoteImages().remoteImages else { return nil }
+            if include {
+                result = try await convert(format, markdown: markdown, title: title, remoteImages: true)
+            }
+        }
         let fileName = (result["fileName"] as? String) ?? "\(title).\(format.rawValue)"
         guard let destination = Self.askDestination(fileName: fileName, extension: format.rawValue) else { return nil }
 
@@ -155,6 +184,23 @@ final class ExportEngine: NSObject, WKNavigationDelegate {
             try data.write(to: destination, options: .atomic)
         }
         return destination
+    }
+
+    /// The buttons in order: leaving the images out is the default, Escape stops the export.
+    private static func askRemoteImages() -> RemoteImageChoice {
+        let alert = NSAlert()
+        alert.messageText = String.kissmarkLocalized("웹 이미지를 PDF에 넣을까요?")
+        alert.informativeText = String.kissmarkLocalized(
+            "이 문서에는 웹 주소의 이미지가 있습니다. 포함하면 그 서버에 요청을 보내며, 서버는 IP 주소와 요청 시각을 알 수 있습니다."
+        )
+        alert.addButton(withTitle: String.kissmarkLocalized("이미지 빼고 내보내기"))
+        alert.addButton(withTitle: String.kissmarkLocalized("이미지 포함해 내보내기"))
+        alert.addButton(withTitle: String.kissmarkLocalized("취소")).keyEquivalent = "\u{1b}"
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .exclude
+        case .alertSecondButtonReturn: return .include
+        default: return .cancel
+        }
     }
 
     private static func askDestination(fileName: String, extension ext: String) -> URL? {

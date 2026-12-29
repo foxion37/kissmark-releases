@@ -6,14 +6,18 @@
  *
  * The page carries no script and a strict Content-Security-Policy. Every piece
  * of document text goes through K.xml; a Markdown HTML block is printed as
- * escaped code, never injected. Output depends only on the document.
+ * escaped code, never injected. Images from the web load only when the caller
+ * asks for them (`remoteImages: true`), so a print fetches nothing by default.
+ * Output depends only on the document and the options.
  */
 (function (root) {
   "use strict";
   const K = root.KissmarkExport;
   if (!K || !K.parseMarkdown) throw new Error("export-core.js must load before export-html.js");
 
-  const CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https: file:";
+  // img-src has no 'self': WKWebView prints this page from a file: folder and then lets 'self' match https addresses.
+  const csp = (remoteImages) =>
+    "default-src 'none'; style-src 'unsafe-inline'; font-src 'self' data:; img-src data:" + (remoteImages ? " https:" : "") + " file:";
 
   // Reader light theme (Flexoki ink): see Kissmark/Resources/Reader/reader.css.
   const STYLE = `
@@ -304,7 +308,7 @@ math.km-math { font-size: 1.1em; }
 
   /**
    * @param doc the document model from K.parseMarkdown
-   * @param {{ lang?: string }} [options]
+   * @param {{ lang?: string, remoteImages?: boolean }} [options]
    * @returns {string} a complete HTML5 document
    */
   function html(doc, options) {
@@ -326,7 +330,7 @@ math.km-math { font-size: 1.1em; }
       "<!DOCTYPE html>\n" +
       '<html lang="' + x(lang) + '">\n<head>\n' +
       '<meta charset="utf-8">\n' +
-      '<meta http-equiv="Content-Security-Policy" content="' + x(CSP) + '">\n' +
+      '<meta http-equiv="Content-Security-Policy" content="' + x(csp(opts.remoteImages === true)) + '">\n' +
       '<meta name="color-scheme" content="light only">\n' +
       '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
       '<meta name="generator" content="Kissmark">\n' +

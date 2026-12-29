@@ -25,8 +25,8 @@ STAGE="${DEST}.staged.$$"
 BACKUP="${DEST}.previous.$$"
 ENTITLEMENTS="${TMPDIR:-/tmp}/kissmark-local-entitlements.$$.plist"
 
-EXPECTED_MARKETING="${KISSMARK_EXPECTED_MARKETING:-2.3.38}"
-EXPECTED_BUILD="${KISSMARK_EXPECTED_BUILD:-54}"
+EXPECTED_MARKETING="${KISSMARK_EXPECTED_MARKETING:-2.3.39}"
+EXPECTED_BUILD="${KISSMARK_EXPECTED_BUILD:-55}"
 
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 INSTALLED_EXECUTABLE="$DEST/Contents/MacOS/Kissmark"
