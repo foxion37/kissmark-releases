@@ -3,7 +3,8 @@ import { t } from "./i18n.js";
 
 // 내보내기: PDF, Word, PowerPoint, 한글 files, and Google 드라이브 / Notion. The conversion is the shared export library
 // (Kissmark/Resources/Export, copied flat into dist/editor/ by sync-editor.mjs), the same code the Mac app runs; this
-// file loads it on first use, asks for what the destination needs and hands bytes and HTTPS calls to Rust (export.rs).
+// file loads it on first use, asks for what the destination needs and hands the result to Rust (export.rs), which keeps
+// the stored tokens and makes the calls to Notion and Google.
 // Node can import this file: `document` and `window` are only touched inside functions.
 
 /** Load order of the shared library; export.html on the Mac lists the same files. */
@@ -25,31 +26,16 @@ export const FILTER_NAMES = { docx: "Word", pptx: "PowerPoint", hwpx: "Hangul (H
 /** A Google OAuth client built into this app ("TVs and Limited Input devices" type). Empty: the user enters their own. */
 export const BUILD_GOOGLE_CLIENT = { id: "", secret: "" };
 
-const NOTION_VERSION = "2022-06-28";
-const GOOGLE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const STORE = { notionPage: "km.export.notionPage", googleId: "km.export.googleClientId", googleSecret: "km.export.googleClientSecret" };
 
-/** `application/x-www-form-urlencoded` body. */
-export function formBody(fields) {
-  return Object.entries(fields).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
-}
-
-/** UTF-8 text as base64, the body encoding `export_http` takes. */
-export function textBase64(text) {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-}
-
 /**
- * What one poll of Google's token endpoint means for the device sign-in:
- * { done: refreshToken } | { wait: seconds } | { error: message key }.
+ * What one `export_google_poll` reply means for the device sign-in:
+ * { done: true } | { wait: seconds } | { error: message key }.
  */
 export function googlePollStep(reply, interval) {
   let body = {};
   try { body = JSON.parse(reply.body || "{}"); } catch { /* not JSON */ }
-  if (reply.status >= 200 && reply.status < 300 && body.refresh_token) return { done: body.refresh_token };
+  if (reply.status >= 200 && reply.status < 300 && body.signed_in) return { done: true };
   switch (body.error) {
     case "authorization_pending": return { wait: interval };
     case "slow_down": return { wait: interval + 5 };
@@ -139,10 +125,8 @@ export function createExporter({ host, notice, invoke = (cmd, args) => window.__
   let run = 0;
   const stale = (mine) => mine !== run;
 
-  const http = (method, url, headers, body) => invoke("export_http", { method, url, headers, body: body ?? null });
   const secret = {
-    get: (name) => invoke("export_secret_get", { name }),
-    set: (name, value) => invoke("export_secret_set", { name, value }),
+    has: (name) => invoke("export_secret_has", { name }),
     delete: (name) => invoke("export_secret_delete", { name }),
   };
   const openLink = (url) => invoke("export_open_link", { url }).catch(() => notice(t("링크를 열지 못했습니다.")));
@@ -235,8 +219,8 @@ export function createExporter({ host, notice, invoke = (cmd, args) => window.__
   // ---- Notion: the user's own internal integration token, and a page shared with that integration ----
   async function notionForm(doc) {
     const mine = run;
-    const saved = await secret.get("notion.token").catch(() => null);
-    if (stale(mine) || close === null) return; // closed while the token was read
+    const saved = await secret.has("notion.token").catch(() => false);
+    if (stale(mine) || close === null) return; // closed while the token was looked up
     show((p) => {
       heading(p, t("Notion으로 내보내기"));
       para(p, t("Notion에서 내부 통합을 만들고, 내보낼 상위 페이지의 … 메뉴 › 연결에서 그 통합을 추가하세요. 토큰은 이 PC의 자격 증명 관리자에만 저장됩니다."));
@@ -256,19 +240,17 @@ export function createExporter({ host, notice, invoke = (cmd, args) => window.__
         setStatus(line, t("내보내는 중…"));
         try {
           const typed = token.value.trim();
-          const key = typed || saved;
-          if (!key) throw new Error(t("먼저 로그인하세요."));
+          if (!typed && !saved) throw new Error(t("먼저 로그인하세요."));
           localStorage.setItem(STORE.notionPage, page.value.trim());
           const lib = await loadExportLibrary();
           const plan = lib.notionRequest(doc.markdown, { title: doc.title, parentPageId: page.value.trim() });
-          const headers = [["Authorization", `Bearer ${key}`], ["Notion-Version", NOTION_VERSION], ["Content-Type", "application/json"]];
-          const created = await http("POST", "https://api.notion.com/v1/pages", headers, textBase64(JSON.stringify(plan.create)));
+          // Without a typed token Rust uses the stored one; a typed one is stored once Notion accepts it.
+          const send = (body, appendTo = null) => invoke("export_notion", { token: typed || null, appendTo, body: JSON.stringify(body) });
+          const created = await send(plan.create);
           if (created.status < 200 || created.status >= 300) throw new Error(replyError(created));
-          // A typed token is kept only once Notion accepted it.
-          if (typed) await secret.set("notion.token", typed).catch(() => {});
           const pageInfo = JSON.parse(created.body);
           for (const batch of plan.append) {
-            const r = await http("PATCH", `https://api.notion.com/v1/blocks/${pageInfo.id}/children`, headers, textBase64(JSON.stringify({ children: batch })));
+            const r = await send({ children: batch }, pageInfo.id);
             if (r.status < 200 || r.status >= 300) throw new Error(replyError(r));
           }
           if (stale(mine)) return;
@@ -288,23 +270,10 @@ export function createExporter({ host, notice, invoke = (cmd, args) => window.__
     id: localStorage.getItem(STORE.googleId) || BUILD_GOOGLE_CLIENT.id,
     secret: localStorage.getItem(STORE.googleSecret) || BUILD_GOOGLE_CLIENT.secret,
   });
-  const form = [["Content-Type", "application/x-www-form-urlencoded"]];
-
-  async function googleToken() {
-    const refresh = await secret.get("google.refreshToken");
-    if (!refresh) return null;
-    const c = googleClient();
-    const r = await http("POST", "https://oauth2.googleapis.com/token", form,
-      textBase64(formBody({ client_id: c.id, client_secret: c.secret, refresh_token: refresh, grant_type: "refresh_token" })));
-    if (r.status === 400 || r.status === 401) { await secret.delete("google.refreshToken").catch(() => {}); return null; }
-    if (r.status < 200 || r.status >= 300) throw new Error(replyError(r));
-    return JSON.parse(r.body).access_token ?? null;
-  }
-
   async function googleSignIn(p, line, mine) {
     const c = googleClient();
     if (!c.id) throw new Error(t("Google OAuth 클라이언트 ID가 없습니다."));
-    const r = await http("POST", "https://oauth2.googleapis.com/device/code", form, textBase64(formBody({ client_id: c.id, scope: GOOGLE_SCOPE })));
+    const r = await invoke("export_google_device_code", { clientId: c.id });
     if (r.status < 200 || r.status >= 300) throw new Error(replyError(r));
     const code = JSON.parse(r.body);
     const url = code.verification_url || code.verification_uri;
@@ -322,11 +291,9 @@ export function createExporter({ host, notice, invoke = (cmd, args) => window.__
     while (Date.now() < deadline) {
       await new Promise((res) => setTimeout(res, interval * 1000));
       if (stale(mine)) return false;
-      const poll = await http("POST", "https://oauth2.googleapis.com/token", form, textBase64(formBody({
-        client_id: c.id, client_secret: c.secret, device_code: code.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      })));
+      const poll = await invoke("export_google_poll", { clientId: c.id, clientSecret: c.secret });
       const step = googlePollStep(poll, interval);
-      if (step.done) { await secret.set("google.refreshToken", step.done); box.remove(); return true; }
+      if (step.done) { box.remove(); return true; }
       if (step.error) throw new Error(step.error);
       interval = step.wait;
     }
@@ -335,7 +302,7 @@ export function createExporter({ host, notice, invoke = (cmd, args) => window.__
 
   async function googleForm(doc) {
     const mine = run;
-    const signedIn = !!(await secret.get("google.refreshToken").catch(() => null));
+    const signedIn = await secret.has("google.refreshToken").catch(() => false);
     if (stale(mine) || close === null) return; // closed while the sign-in state was read
     show((p) => {
       heading(p, t("Google 드라이브로 내보내기"));
@@ -364,18 +331,20 @@ export function createExporter({ host, notice, invoke = (cmd, args) => window.__
           if (id) localStorage.setItem(STORE.googleId, id.value.trim());
           if (sec) localStorage.setItem(STORE.googleSecret, sec.value.trim());
           setStatus(line, t("내보내는 중…"));
-          let token = await googleToken();
-          if (!token) {
-            if (!(await googleSignIn(p, line, mine))) return;
-            token = await googleToken();
-            if (!token) throw new Error(t("먼저 로그인하세요."));
-          }
-          if (stale(mine)) return;
-          setStatus(line, t("내보내는 중…"));
           const lib = await loadExportLibrary();
-          const upload = lib.driveUpload(doc.markdown, { title: doc.title });
-          const r = await http("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink",
-            [["Authorization", `Bearer ${token}`], ["Content-Type", upload.contentType]], upload.base64);
+          const file = lib.convert("docx", doc.markdown, { title: doc.title });
+          const c = googleClient();
+          const upload = () => invoke("export_drive_upload", {
+            clientId: c.id, clientSecret: c.secret, name: file.fileName.slice(0, -".docx".length), docx: file.base64,
+          });
+          if (stale(mine)) return;
+          let r = await upload();
+          if (!r) { // no usable sign-in
+            if (!(await googleSignIn(p, line, mine)) || stale(mine)) return;
+            setStatus(line, t("내보내는 중…"));
+            r = await upload();
+            if (!r) throw new Error(t("먼저 로그인하세요."));
+          }
           if (r.status < 200 || r.status >= 300) throw new Error(replyError(r));
           if (stale(mine)) return;
           busy = false;

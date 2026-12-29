@@ -10,7 +10,7 @@ enum DiscoveryServiceSetup {
         do {
             if arguments[1] == "_discovery" {
                 guard arguments.count == 2 else { throw ClientSetup.Failure.invalidRequest }
-                let configuration = try readConfiguration(paths)
+                let configuration = try readConfiguration(paths, environment: environment)
                 let discovery = ClientDiscovery(configuration: configuration)
                 try ConnectionBroker(paths: paths, discovery: discovery).run()
                 return 0
@@ -148,12 +148,15 @@ enum DiscoveryServiceSetup {
         guard lstat(file.path, &status) == 0, status.st_uid == getuid(), status.st_mode & S_IFMT == S_IFREG,
               status.st_mode & 0o077 == 0, status.st_size <= 65_536 else { throw ClientSetup.Failure.configUnsafe }
     }
-    static func readConfiguration(_ paths: DiscoveryPaths) throws -> DiscoveryConfiguration {
+    static func readConfiguration(_ paths: DiscoveryPaths, environment: [String: String]) throws -> DiscoveryConfiguration {
         try validatePrivateFile(paths.configuration)
-        var configuration = try JSONDecoder().decode(DiscoveryConfiguration.self, from: Data(contentsOf: paths.configuration))
-        // The file lives in the sandboxed app's container; pass on only the variables setup captures.
-        configuration.roots = configuration.roots.filter { DiscoveryConfiguration.rootKeys.contains($0.key) }
-        return configuration
+        let stored = try JSONDecoder().decode(DiscoveryConfiguration.self, from: Data(contentsOf: paths.configuration))
+        // The file is in the sandboxed app's container, so the app can rewrite it. What the broker
+        // runs, and the variables it passes on, come from its own environment instead: the
+        // LaunchAgent plist that `setup` wrote outside the container. The socket path is still
+        // read from the file; only fixed requests go to it (initialize, the loaded thread list
+        // and the MCP server reload).
+        return .capture(environment: environment, codexSocket: stored.codexSocket)
     }
     private static func ownedPlist(_ path: URL, label: String, helper: String) throws -> Bool {
         var status = stat()

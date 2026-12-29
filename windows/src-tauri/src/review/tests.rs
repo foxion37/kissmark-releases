@@ -115,6 +115,50 @@
     }
 
     #[test]
+    fn links_and_images_read_as_their_text() {
+        for (markdown, shown) in [
+            ("[a](u)", "a"),
+            ("![alt](img.png)", "alt"),
+            ("a [](u) b", "a b"),
+            ("[두 줄\n이름](u)", "두 줄 이름"),
+            ("[a](u)[b](v)", "ab"),
+            ("[a](u) 뒤 [b](v) ]( )", "a 뒤 b ]( )"),
+            ("!![a](u) ! [b](v) ![c]", "!a ! b ![c]"),
+            // Brackets do not nest: a text ends at the first `]`, a target at the first `)`.
+            ("[a [b] c](u)", "[a [b] c](u)"),
+            ("[[a](u)](v)", "[a](v)"),
+            ("[ [a](u)", "[a"),
+            ("[z] [y](u)", "[z] y"),
+            ("[a](x [b](y)", "a"),
+            // A backslash escapes nothing.
+            ("\\[a](u)", "\\a"),
+            ("[a\\](u)", "a\\"),
+            ("[a](u\\)v)", "av)"),
+            // Unclosed or incomplete links stay as they are.
+            ("[", "["),
+            ("![", "!["),
+            ("[a", "[a"),
+            ("[a](u", "[a](u"),
+            ("[a] (u)", "[a] (u)"),
+            ("[[[a](u", "[[[a](u"),
+            ("[a] [b](", "[a] [b]("),
+        ] {
+            assert_eq!(plain(markdown), shown, "{markdown}");
+        }
+    }
+
+    #[test]
+    fn many_open_brackets_are_read_in_one_pass() {
+        let unclosed = "[".repeat(200_000);
+        let untargeted = "[".repeat(100_000) + "](" + &"a".repeat(100_000);
+        let started = std::time::Instant::now();
+        assert_eq!(plain(&unclosed), unclosed);
+        assert_eq!(plain(&untargeted), untargeted);
+        // One scan per `[` takes minutes here. The limit is loose so that a slow machine stays under it.
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+    }
+
+    #[test]
     fn order_cap_and_quote_trim() {
         let long = "가".repeat(300);
         let text = format!("## 할 일\n- [ ] 작업\n## 경고\n{long}\n## 결정\n내용\n## 오류\n내용\n## 다음\n내용");

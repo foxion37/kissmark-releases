@@ -229,6 +229,65 @@ final class MenuUITests: XCTestCase {
         menuWait("Read Mode after the second 저장") { self.menuValue(of: mode) == "read" }
     }
 
+    /// A PDF export of a Document that names a web image asks first; Escape stops the
+    /// export, and leaving the images out goes on to the save panel.
+    @MainActor
+    func testPDFExportAsksBeforeAWebImage() throws {
+        // The image comes from a fixture file: the editor keeps a typed `![…](…)` as text.
+        let app = menuLaunch(state: "web-image")
+        defer { app.terminate() }
+        let row = menuDocumentRow("Web Image QA", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 8), "Fixture: missing the Document with a web image")
+        row.click()
+        let mode = menuElement("document-mode-button", in: app)
+        menuWait("Fixture: the Document with a web image open in Read Mode") {
+            mode.exists && mode.isEnabled && self.menuValue(of: mode) == "read"
+        }
+
+        let exclude = menuDialogButton("Export Without Images", in: app)
+        let include = menuDialogButton("Export With Images", in: app)
+        let savePanel = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", ["save-panel", "OKButton"]))
+            .firstMatch
+
+        menuExportPDF(in: app)
+        XCTAssertTrue(
+            exclude.waitForExistence(timeout: 15),
+            "Question: no web image question after PDF…. Hierarchy:\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(include.exists, "Question: missing Export With Images")
+        XCTAssertFalse(savePanel.exists, "Question: it must come before the save panel")
+        app.typeKey(.escape, modifierFlags: [])
+        menuWait("Escape: the question closed") { !exclude.exists }
+        XCTAssertFalse(savePanel.waitForExistence(timeout: 2), "Escape: the export must stop")
+
+        menuExportPDF(in: app)
+        XCTAssertTrue(exclude.waitForExistence(timeout: 15), "Question: not asked again on the second export")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(
+            savePanel.waitForExistence(timeout: 10),
+            "Return: no save panel after leaving the images out. Hierarchy:\n\(app.debugDescription)"
+        )
+        app.typeKey(.escape, modifierFlags: [])
+        menuWait("Return: the save panel closed") { !savePanel.exists }
+    }
+
+    @MainActor
+    private func menuDialogButton(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.dialogs.buttons.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+    }
+
+    @MainActor
+    private func menuExportPDF(in app: XCUIApplication) {
+        let menu = menuOpen(MenuName.file, in: app)
+        let export = menuItem(["Export", "내보내기"], in: menu)
+        XCTAssertTrue(export.waitForExistence(timeout: 3), "Missing Export submenu")
+        export.hover()
+        let pdf = export.menuItems["PDF…"]
+        XCTAssertTrue(pdf.waitForExistence(timeout: 3), "Missing PDF item")
+        pdf.click()
+    }
+
     @MainActor
     func testEditMenuOpensFindBarAndSearchSheet() throws {
         let app = menuLaunch(state: "folder-browser")

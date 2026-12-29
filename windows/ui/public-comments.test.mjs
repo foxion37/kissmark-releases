@@ -13,7 +13,7 @@ const FILES = [
   ...inDir(ui, /\.(js|mjs)$|^shell\.css$/),
   ...inDir(join(win, "src-tauri", "src"), /\.rs$/),
   ...["files", "mirror", "review", "settings"].map((n) => join(win, "src-tauri", "src", n, "tests.rs")),
-  ...["check.ps1", "e2e.ps1", "e2e.mjs", "sync-editor.mjs", "make-fixtures.mjs"].map((n) => join(win, "scripts", n)),
+  ...["check.ps1", "e2e.ps1", "e2e.mjs", "sync-editor.mjs"].map((n) => join(win, "scripts", n)),
   join(win, "..", ".github", "workflows", "windows.yml"),
 ];
 

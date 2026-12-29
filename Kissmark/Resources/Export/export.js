@@ -2,10 +2,12 @@
  * Kissmark export entry point. Loaded last, after export-core.js and the
  * writers. Both apps call only what is defined here:
  *
- *   KissmarkExport.convert(format, markdown, { title })
+ *   KissmarkExport.convert(format, markdown, { title, remoteImages })
  *     format "docx" | "pptx" | "hwpx" → { fileName, extension, mime, base64 }
- *     format "pdf"                   → { fileName, extension, mime, html }
- *       (the app prints the HTML to PDF: WKWebView on macOS, WebView2 on Windows)
+ *     format "pdf"                   → { fileName, extension, mime, html, remoteImages }
+ *       (the app prints the HTML to PDF: WKWebView on macOS, WebView2 on Windows.
+ *        The result's `remoteImages` says the document names an https image; the
+ *        HTML loads it only when the option `remoteImages` is true)
  *   KissmarkExport.notionRequest(markdown, { title, parentPageId })
  *     → { title, create: <POST /v1/pages body>, append: [<children batch>, ...] }
  *   KissmarkExport.driveUpload(markdown, { title, folderId })
@@ -40,7 +42,9 @@
     const doc = K.parseMarkdown(markdown, { title: opts.title });
     const fileName = K.safeFileName(opts.title || doc.title) + "." + spec.extension;
     if (format === "pdf") {
-      return { fileName, extension: spec.extension, mime: spec.mime, html: writer("html")(doc, opts) };
+      const html = writer("html")(doc, opts);
+      // Document text is escaped, so this only matches an image the writer emitted.
+      return { fileName, extension: spec.extension, mime: spec.mime, html, remoteImages: /<img src="\s*https:/i.test(html) };
     }
     const bytes = writer(format)(doc, opts);
     return { fileName, extension: spec.extension, mime: spec.mime, base64: K.base64(bytes) };

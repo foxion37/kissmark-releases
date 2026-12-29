@@ -1,3 +1,31 @@
+# Kissmark 2.3.39 (55)
+
+## 한국어
+
+PDF로 내보낼 때 웹 이미지를 넣을지 묻고, 내보내기와 에이전트 탐색의 보안을 강화했습니다.
+
+- **macOS PDF 내보내기:** 문서에 웹 주소(`https`)의 이미지가 있으면 PDF에 넣을지 먼저 묻습니다. 넣으면 그 이미지가 있는 서버에 요청이 가고, 서버는 IP 주소와 요청 시각을 알 수 있습니다. 기본 선택은 이미지를 빼고 내보내기입니다. 이전 버전은 묻지 않고 요청했습니다.
+- **Windows PDF 내보내기:** 웹 주소의 이미지는 PDF에 넣지 않습니다.
+- **Windows Notion, Google Drive 내보내기:** 저장된 Notion 토큰과 Google 로그인 정보는 앱 화면 쪽으로 전달되지 않고, 앱이 Notion과 Google의 정해진 주소로만 보냅니다. 이미 연결해 둔 계정은 다시 연결하지 않아도 됩니다.
+- **macOS 에이전트 탐색 도우미:** 도우미가 실행할 도구를 앱 폴더의 설정 파일이 아니라 `setup`을 실행했을 때의 환경에서 직접 찾습니다. 탐색 도우미를 설치해 둔 경우 새 앱의 `kissmark-mcp setup`을 다시 실행하거나 다시 로그인하면 적용됩니다.
+- **Windows 검토:** 여는 대괄호 `[`가 아주 많은 문단에서 검토 표시가 느려질 수 있던 문제를 고쳤습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 내려받습니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+PDF export now asks before it includes web images, and export and agent discovery are hardened.
+
+- **macOS PDF export:** when a document has images from web (`https`) addresses, Kissmark asks whether to include them. Including them sends requests to those servers, which can see your IP address and the time. The default leaves the images out. Earlier versions requested them without asking.
+- **Windows PDF export:** images from web addresses are not included in the PDF.
+- **Windows Notion and Google Drive export:** the stored Notion token and Google sign-in are no longer handed to the app's screen; the app sends them only to the fixed Notion and Google addresses. Accounts you already connected stay connected.
+- **macOS agent discovery helper:** the helper finds the tools it runs from the environment `setup` was run in, not from the settings file in the app's folder. If you installed the discovery helper, run the new app's `kissmark-mcp setup` again or sign in again for this to apply.
+- **Windows review:** a paragraph with very many opening brackets `[` could make review marks slow. Fixed.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. Setup downloads WebView2 if it is missing. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.38 (54)
 
 ## 한국어

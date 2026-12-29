@@ -316,6 +316,21 @@ struct AppRootView: View {
                 selectedFolder: SelectedFolder(url: folderURL, bookmarkData: Data()),
                 bookmarks: uiTestBookmarks
             )
+        case "web-image":
+            // A Document that names a web image, for the question a PDF export asks first.
+            let folderURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("KissmarkUITestWebImageFolder", isDirectory: true)
+            try? FileManager.default.removeItem(at: folderURL)
+            try? FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+            try? "# Web Image QA\n\n![chart](https://example.invalid/chart.png)\n".write(
+                to: folderURL.appendingPathComponent("Web Image QA.md"),
+                atomically: true,
+                encoding: .utf8
+            )
+            return FolderSelectionModel(
+                selectedFolder: SelectedFolder(url: folderURL, bookmarkData: Data()),
+                bookmarks: uiTestBookmarks
+            )
         case "tree-perf":
             // DEBUG perf fixture: 300 folders x 20 documents, for expand-latency
             // measurement (run with KISSMARK_TREE_PERF=1 in the environment).

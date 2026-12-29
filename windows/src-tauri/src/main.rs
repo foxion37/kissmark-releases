@@ -300,9 +300,11 @@ fn main() {
             archive::archive_folder,
             archive::pick_archive_folder,
             export::export_save,
-            export::export_http,
-            export::export_secret_get,
-            export::export_secret_set,
+            export::export_notion,
+            export::export_google_device_code,
+            export::export_google_poll,
+            export::export_drive_upload,
+            export::export_secret_has,
             export::export_secret_delete,
             export::export_open_link,
             system_appearance,
@@ -332,6 +334,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{allowed, app_page};
+
+    const EXPORT_COMMANDS: &[&str] = &[
+        "export_save", "export_notion", "export_google_device_code", "export_google_poll", "export_drive_upload",
+        "export_secret_has", "export_secret_delete", "export_open_link",
+    ];
+
+    /// No command may hand a stored credential to the webview, so a new export command has to be added here on purpose.
+    #[test]
+    fn the_registered_export_commands_are_the_listed_ones() {
+        let registered: Vec<&str> = include_str!("main.rs")
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("export::")?.strip_suffix(','))
+            .collect();
+        assert_eq!(registered, EXPORT_COMMANDS);
+    }
 
     #[test]
     fn only_the_app_pages_may_be_the_top_level_page() {
@@ -369,7 +386,7 @@ mod tests {
             assert!(allowed("settings", c));
             assert!(!allowed("main", c) && !allowed("other", c));
         }
-        for c in ["export_save", "export_http", "export_secret_get", "export_secret_set", "export_secret_delete", "export_open_link"] {
+        for c in EXPORT_COMMANDS {
             assert!(allowed("main", c), "{c} belongs to the shell");
             assert!(!allowed("settings", c) && !allowed("other", c), "{c}");
         }

@@ -88,7 +88,7 @@ test("a complete, script-free HTML5 document", () => {
   assert.ok(out.startsWith("<!DOCTYPE html>\n<html lang=\"ko\">"));
   assert.match(out, /<meta charset="utf-8">/);
   assert.match(out, /<title>분기 보고서<\/title>/);
-  assert.match(out, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https: file:">/);
+  assert.match(out, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self' data:; img-src data: file:">/);
   assert.doesNotMatch(out, /<script/i);
   assert.doesNotMatch(out, /<[a-z][^<>]*\son[a-z]+\s*=/i, "no event handler attributes");
   assert.doesNotMatch(out, /href="javascript:/i);
@@ -164,6 +164,33 @@ test("every block type is rendered", () => {
   assert.ok(out.includes('<tr><th scope="row">author</th><td>김하늘</td></tr>'));
   assert.ok(out.indexOf('class="frontmatter"') > out.indexOf('class="doc-title"'));
   assert.ok(out.indexOf('class="frontmatter"') < out.indexOf("<h2>"));
+});
+
+test("web images load only when the caller asks for them", () => {
+  const E = loadExport();
+  const pdf = (md, o) => E.convert("pdf", md, o);
+  const imgSrc = (out) => /img-src ([^;"]*)/.exec(out.html)[1];
+  const md = "![도표](https://example.com/chart.png)";
+  for (const options of [undefined, {}, { remoteImages: false }, { remoteImages: "true" }]) {
+    assert.equal(imgSrc(pdf(md, options)), "data: file:", JSON.stringify(options));
+  }
+  assert.equal(imgSrc(pdf(md, { remoteImages: true })), "data: https: file:");
+  // The excluded image stays in the page with its alt text; only the CSP keeps it from loading.
+  assert.ok(pdf(md).html.includes('<img src="https://example.com/chart.png" alt="도표">'));
+
+  for (const found of [md, "![](HTTPS://example.com/a.png)", "- > | ![a](<https://example.com/a b.png>) |"]) {
+    assert.equal(pdf(found).remoteImages, true, found);
+  }
+  for (const none of [
+    "![a](http://example.com/a.png)",
+    "![a](images/a.png) ![b](data:image/png;base64,AA==)",
+    "[링크](https://example.com/a.png)",
+    "`![a](https://example.com/a.png)`",
+    "```\n![a](https://example.com/a.png)\n<img src=\"https://example.com/a.png\">\n```",
+    '<img src="https://example.com/a.png">',
+  ]) {
+    assert.equal(pdf(none).remoteImages, false, none);
+  }
 });
 
 test("the title heading is added when the document does not open with it", () => {
