@@ -140,6 +140,10 @@ impl Grant {
     }
 
     fn bind(self) -> Option<Self> {
+        let share = scope(&self.path);
+        if links_elsewhere(&self.path, |target| scope(target) == share) {
+            return None;
+        }
         let canonical = dunce::canonicalize(&self.path).ok()?;
         if !is_markdown(&canonical) || !canonical.is_file() {
             return None;
@@ -219,6 +223,84 @@ fn scope(p: &Path) -> String {
 fn ancestor_at_root_depth<'a>(root: &Path, path: &'a Path) -> Option<&'a Path> {
     let levels = path.components().count().checked_sub(root.components().count())?;
     path.ancestors().nth(levels)
+}
+
+/// `path` without `.` and `..`, applied to the spelling as Windows does before it follows a link.
+fn collapse(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            _ => out.push(part),
+        }
+    }
+    out
+}
+
+/// A drive letter or volume name. A share, a device or another NT namespace is not one.
+fn on_a_drive(path: &Path) -> bool {
+    match path.components().next() {
+        Some(Component::Prefix(x)) => match x.kind() {
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) => true,
+            Prefix::Verbatim(name) => name.to_string_lossy().starts_with("Volume{"),
+            _ => false,
+        },
+        // Only a Unix host (the tests) has paths without a prefix: on Windows the link's own is joined on first.
+        _ => cfg!(not(windows)),
+    }
+}
+
+/// A `\\?\` spelling skips Win32's normalization, so a `.` or `..` left in it is read after the links before
+/// it have been followed. Collapsing it here would hide such a link.
+fn verbatim_with_dots(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.starts_with(br"\\?\") && bytes.split(|&b| b == b'\\').any(|part| part == b"." || part == b"..")
+}
+
+/// `path` with its first link or junction replaced by the target. Each step reads the entry itself and every
+/// step before it was not a link, so nothing is followed.
+fn through_first_link(path: &Path) -> io::Result<Option<PathBuf>> {
+    let mut walked = PathBuf::new();
+    let mut parts = path.components();
+    while let Some(part) = parts.next() {
+        walked.push(part);
+        if !matches!(part, Component::Normal(_)) {
+            continue;
+        }
+        match fs::symlink_metadata(&walked) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Ok(entry) if entry.file_type().is_symlink() => {
+                let target = fs::read_link(&walked)?;
+                return Ok(walked.parent().map(|dir| dir.join(target).join(parts.as_path())));
+            }
+            // Other errors are passed over: a narrow ACL on a parent folder must not block a normal path.
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Whether looking `path` up would follow a link or junction off this machine's drives, to a share or device
+/// `admitted` does not allow. Opening such a target signs in to the server it names, so this is asked first.
+pub(crate) fn links_elsewhere(path: &Path, admitted: impl Fn(&Path) -> bool) -> bool {
+    let mut path = path.to_path_buf();
+    // Windows follows at most 63 links in one lookup, so a longer chain fails there before it gets further.
+    for _ in 0..=63 {
+        if verbatim_with_dots(&path) {
+            return true;
+        }
+        match through_first_link(&collapse(&path)) {
+            Ok(Some(next)) if on_a_drive(&next) || admitted(&next) => path = next,
+            Ok(None) => return false,
+            // A target off the drives, or a link that cannot be read. `is_symlink` is name surrogates only:
+            // app execution aliases and cloud placeholders are not among them.
+            Ok(Some(_)) | Err(_) => return true,
+        }
+    }
+    false
 }
 
 fn same_canonical_path(a: &Path, b: &Path) -> bool {
@@ -437,6 +519,9 @@ impl State {
     /// Canonical path, checked after symlinks and junctions are resolved. A missing path is `notFound` only
     /// when its spelling is allowed, so the code does not reveal what exists outside the Folder.
     fn canon(&self, p: &Path, docs: bool, other: FileError) -> Result<PathBuf, FileError> {
+        if self.in_scope(p, docs) && links_elsewhere(p, |target| self.in_scope(target, docs)) {
+            return Err(FileError::OutsideFolder);
+        }
         self.canon_with(p, docs, other, |q| dunce::canonicalize(q))
     }
 

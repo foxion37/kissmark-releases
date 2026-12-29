@@ -131,8 +131,8 @@ export function popMove(key, count, at) {
 }
 
 /**
- * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string), new, source, changes, find, mode, pin, archive, export, copyPath, reveal, settings, close }} handlers
- * @returns {{ el: HTMLElement, update(state): void, applyLayout({sidebar: boolean, wide: boolean, sidebarWidth: number}): void, focusTitle(): void }}
+ * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string, doc: (string | null)), onTitleBlur?: (title: string, doc: (string | null)) => void, new, source, changes, find, mode, pin, archive, export, copyPath, reveal, settings, close }} handlers
+ * @returns {{ el: HTMLElement, update(state): void, applyLayout({sidebar: boolean, wide: boolean, sidebarWidth: number}): void, focusTitle(): void, titleValue(): string, hasEditedTitle(): boolean, isComposing(): boolean, pendingTitle(): (string | null), syncTitle(text: string, expected?: (string | null)): void }}
  */
 export function buildActionBar(handlers) {
   const el = document.createElement("header");
@@ -169,12 +169,32 @@ export function buildActionBar(handlers) {
   title.placeholder = t("문서 없음");
   title.setAttribute("aria-label", t("파일 이름"));
   title.spellcheck = false;
+  // Only typing (input) makes the field's text the user's; focusing or blurring alone never does.
+  let edited = false;
+  title.addEventListener("input", () => { edited = true; });
   title.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); title.blur(); }
-    else if (e.key === "Escape") { title.value = title.dataset.value ?? ""; title.blur(); }
+    else if (e.key === "Escape") { title.value = title.dataset.value ?? ""; edited = false; title.blur(); }
   });
   title.addEventListener("blur", () => {
-    if (title.value !== (title.dataset.value ?? "")) handlers.rename(title.value);
+    const doc = title.dataset.doc ?? null;
+    if (!edited) return;
+    edited = false;
+    handlers.onTitleBlur?.(title.value, doc);
+    if (title.value !== (title.dataset.value ?? "")) handlers.rename(title.value, doc);
+  });
+  let composing = false;
+  let deferredSync = null;
+  title.addEventListener("compositionstart", () => { composing = true; });
+  title.addEventListener("compositionend", () => {
+    composing = false;
+    if (!deferredSync) return;
+    const { expected, text, doc } = deferredSync;
+    deferredSync = null;
+    if ((title.dataset.doc ?? "") === doc && title.value === expected && title.value !== text) {
+      title.value = text;
+      edited = false;
+    }
   });
 
   const cluster = mk("div", "km-cluster", main);
@@ -276,7 +296,8 @@ export function buildActionBar(handlers) {
       searchBtn.setAttribute("aria-pressed", String(!!s.searchShown));
       title.disabled = !s.hasDocument;
       title.readOnly = s.mode !== "edit"; // the Mac's isEditable: mode == .edit
-      syncTitleField(title, s.title ?? "", document.activeElement === title, s.doc ?? "");
+      if (String(s.doc ?? "") !== (title.dataset.doc ?? "")) edited = false;
+      syncTitleField(title, s.title ?? "", edited && document.activeElement === title, s.doc ?? "");
       if (pop && JSON.stringify(shown()) !== popSig) closePopover();
     },
     applyLayout(l) {
@@ -290,6 +311,25 @@ export function buildActionBar(handlers) {
       for (const slot of SLOTS) buttons[slot.id].hidden = !(l.wide && slot.bar);
     },
     focusTitle() { title.focus(); title.select(); },
+    titleValue() { return title.value; },
+    hasEditedTitle() { return edited && document.activeElement === title; },
+    isComposing() { return composing; },
+    pendingTitle() {
+      return !title.disabled && !title.readOnly && title.value !== (title.dataset.value ?? "") ? title.value : null;
+    },
+    syncTitle(text, expected = null) {
+      const doc = title.dataset.doc ?? "";
+      title.dataset.value = text;
+      deferredSync = null;
+      if (expected !== null && title.value !== expected) return;
+      if (composing) {
+        if (expected !== null && title.value !== text) deferredSync = { expected, text, doc };
+        return;
+      }
+      edited = false;
+      if (title.value === text) return;
+      title.value = text;
+    },
   };
 }
 

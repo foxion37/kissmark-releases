@@ -630,7 +630,7 @@ function makeContext(o, main, strings) {
     let s = await X.snap();
     if (s.draft || s.saveError) {
       await X.act("close");
-      await sleep(200);
+      await main.waitUntil("the Document to close or ask", 10000, () => !window.__kmShell.session() || !document.getElementById("dialog").hidden);
       if ((await X.dialog()).open) await X.dialogClick(1); // 저장 안 함 / 변경 내용 버리고 닫기
       await main.waitFor("the Document to close", () => !window.__kmShell.session());
     } else if (s.hasSession && s.mode === "edit") {
@@ -1899,6 +1899,493 @@ test("first", "draft.decision-dialog", "leaving a Draft with text asks 저장 / 
   assert.equal(markdownFiles(d.a).length, before + 1, "저장 created the Draft's file before leaving");
   const created = `${tr("제목 없음")}.md`;
   assert.ok(fs.readFileSync(path.join(d.a, created), "utf8").includes("saved-by-dialog"));
+});
+
+test("first", "draft.title-save-shortcut", "Ctrl+S while typing a Draft title saves under the typed name; Escape reverts it", ["bar.title", "key.save", "key.escape"], async (X) => {
+  const { main, tr } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-save");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    await X.ensureFolder(dir);
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("typed-draft-title");
+    const beforeSave = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return { value: title.value, focused: document.activeElement === title };
+    });
+    assert.deepEqual(beforeSave, { value: "typed-draft-title", focused: true }, "title is typed and still focused");
+    await main.press("Ctrl+KeyS");
+    await X.waitMode("read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const saved = await X.snap();
+    assert.equal(path.basename(saved.path ?? ""), "typed-draft-title.md", "Ctrl+S saved under the typed title, not the default title");
+    assert.equal(fs.existsSync(path.join(dir, "typed-draft-title.md")), true, "typed-draft-title.md exists on disk");
+    assert.equal(fs.existsSync(path.join(dir, `${tr("제목 없음")}.md`)), false, "default untitled file was not created");
+
+    // Escape reverts the typed title; closing then leaves without asking and creates no file.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("escaped-draft-title");
+    await main.press("Escape");
+    const afterEscape = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return { value: title.value, focused: document.activeElement === title };
+    });
+    assert.deepEqual(afterEscape, { value: tr("제목 없음"), focused: false }, "Escape restored the default title");
+    await X.act("close");
+    await main.waitFor("the reverted Draft to close", () => !window.__kmShell.session());
+    assert.equal((await X.dialog()).open, false, "closing an Escape-reverted Draft does not ask");
+    assert.equal(fs.existsSync(path.join(dir, "escaped-draft-title.md")), false, "reverted title was not saved");
+    assert.equal(fs.existsSync(path.join(dir, `${tr("제목 없음")}.md`)), false, "default untitled file was not created");
+  } finally {
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("first", "draft.title-only-leave", "leaving a title-only Draft asks 저장 / 저장 안 함 / 취소; an untouched Draft closes without asking", ["bar.title", "dialog.draft", "key.newDocument"], async (X) => {
+  const { main, tr } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-leave");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    await X.ensureFolder(dir);
+
+    // Untouched Draft closes without asking and creates no file.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await X.act("close");
+    await main.waitFor("untouched Draft closed", () => !window.__kmShell.session());
+    assert.equal((await X.dialog()).open, false, "untouched Draft does not ask");
+    assert.deepEqual(markdownFiles(dir), [], "untouched Draft creates no file");
+
+    // Title-only Draft (still focused, no blur/Enter): Ctrl+N asks; 취소 keeps title and Draft; 저장 안 함 discards; 저장 creates empty file.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("title-only-keep");
+    const firstId = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      assertTitle: if (document.activeElement !== title) throw new Error("title lost focus");
+      return window.__kmShell.session().id;
+    });
+    await main.press("Ctrl+KeyN");
+    await main.waitUntil("dialog or Draft replacement", 10000, (prevId) => !document.getElementById("dialog").hidden || window.__kmShell.session()?.id !== prevId, firstId);
+    let dlg = await X.dialog();
+    assert.equal(dlg.open, true, "leaving a title-only Draft asks before discarding");
+    assert.equal(dlg.title, tr("새 문서를 저장할까요?"));
+    await X.dialogClick(2); // 취소
+    assert.equal((await X.snap()).draft, true, "취소 keeps the Draft open");
+    assert.equal(await main.eval(() => document.querySelector("#bar .km-title").value), "title-only-keep", "취소 keeps the typed title");
+    assert.deepEqual(markdownFiles(dir), [], "취소 creates no file");
+
+    // 저장 안 함 discards without creating a file.
+    await main.press("Ctrl+KeyN");
+    await X.waitDialog(tr("새 문서를 저장할까요?"));
+    await main.eval(() => { window.__e2eFrameDoc = document.getElementById("doc").contentDocument; return true; });
+    await X.dialogClick(1); // 저장 안 함
+    await main.waitUntil("new Draft after discard", 15000, (prevId) => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.session()?.id !== prevId && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2eFrameDoc;
+    }, firstId);
+    assert.equal(fs.existsSync(path.join(dir, "title-only-keep.md")), false, "저장 안 함 did not create the file");
+
+    // 저장 from the dialog creates an empty file with the typed title (still focused, no blur/Enter).
+    await main.type("title-only-saved");
+    const focusedBeforeLeave = await main.eval(() => document.activeElement === document.querySelector("#bar .km-title"));
+    assert.equal(focusedBeforeLeave, true, "title field is still focused before leaving");
+    await main.press("Ctrl+KeyN");
+    await X.waitDialog(tr("새 문서를 저장할까요?"));
+    const secondId = await main.eval(() => window.__kmShell.session().id);
+    await main.eval(() => { window.__e2eFrameDoc = document.getElementById("doc").contentDocument; return true; });
+    await X.dialogClick(0); // 저장
+    await main.waitUntil("new Draft after save", 15000, (prevId) => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.session()?.id !== prevId && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2eFrameDoc;
+    }, secondId);
+    const savedFile = path.join(dir, "title-only-saved.md");
+    assert.equal(fs.existsSync(savedFile), true, "저장 created title-only-saved.md on disk");
+    assert.equal(fs.readFileSync(savedFile, "utf8"), "", "saved title-only Draft has empty body");
+    assert.equal(fs.existsSync(path.join(dir, `${tr("제목 없음")}.md`)), false, "default untitled file was not created");
+  } finally {
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Gates the next `ipc.createDocument` call in the shell so a test can type deterministically while save is in flight.
+ *  When `failCode` is set, the gated call rejects with `{ code: failCode }` once released instead of invoking Rust. */
+async function gateCreateDocument(main, { failCode = null } = {}) {
+  await main.eval((failCode) => {
+    const ipc = window.__kmShell.ipc;
+    const orig = ipc.createDocument.bind(ipc);
+    let release = null;
+    const held = new Promise((r) => { release = r; });
+    window.__e2eCreateStarted = false;
+    const wrapped = (...args) => {
+      ipc.createDocument = orig;
+      window.__e2eCreateStarted = true;
+      return held.then(() => {
+        if (failCode) throw { code: failCode };
+        return orig(...args);
+      });
+    };
+    window.__e2eReleaseCreate = () => {
+      if (ipc.createDocument === wrapped) ipc.createDocument = orig;
+      release?.();
+      release = null;
+      return true;
+    };
+    ipc.createDocument = wrapped;
+    return true;
+  }, failCode);
+  return () => main.eval(() => window.__e2eReleaseCreate?.() ?? true);
+}
+
+test("first", "draft.title-save-inflight", "typing or IME composition during an in-flight Draft Ctrl+S stays in the title and renames on blur", ["bar.title", "key.save"], async (X) => {
+  const { main } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-inflight");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  let release = async () => {};
+  try {
+    await X.ensureFolder(dir);
+
+    // 1) Plain typing during in-flight create_document.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("한");
+    release = await gateCreateDocument(main);
+    await main.press("Ctrl+KeyS");
+    await main.waitFor("create_document in flight", () => window.__e2eCreateStarted === true);
+    await main.type("글");
+    await release();
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const afterPlain = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return { value: title.value, dataset: title.dataset.value, focused: document.activeElement === title };
+    });
+    assert.equal(afterPlain.value, "한글", "text typed during in-flight Ctrl+S stays in the title field");
+    assert.equal(afterPlain.focused, true);
+    await main.press("Enter");
+    await X.waitDoc("한글.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(fs.existsSync(path.join(dir, "한글.md")), true, "blur after in-flight typing renamed file to 한글.md");
+    assert.equal(fs.existsSync(path.join(dir, "한.md")), false, "intermediate 한.md was renamed away");
+
+    // 2) Simulated WebView2 composition via CDP Input.imeSetComposition (not real Microsoft IME).
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.cdp.send("Input.imeSetComposition", { text: "한그", selectionStart: 2, selectionEnd: 2 });
+    release = await gateCreateDocument(main);
+    await main.press("Ctrl+KeyS");
+    await main.waitFor("create_document in flight (composition)", () => window.__e2eCreateStarted === true);
+    await main.cdp.send("Input.insertText", { text: "한글2" });
+    await release();
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const afterComp = await main.eval(() => document.querySelector("#bar .km-title").value);
+    assert.equal(afterComp, "한글2", "committed composition text stays in the title field after in-flight Ctrl+S");
+    await main.press("Enter");
+    await X.waitDoc("한글2.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(fs.existsSync(path.join(dir, "한글2.md")), true, "blur after composition commit renamed file to 한글2.md");
+    assert.equal(fs.existsSync(path.join(dir, "한그.md")), false, "intermediate 한그.md was renamed away");
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("first", "draft.title-paths", "title-only Draft works across 저장 button, 보관, opening another Document, and cancelled 폴더 선택", ["bar.title", "bar.mode", "bar.archive", "dialog.draft"], async (X) => {
+  const { main, tr, d } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-paths");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "existing.md"), "# Existing\n");
+  try {
+    await X.ensureFolder(dir);
+
+    // 저장 button
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("btn-saved");
+    await X.act("mode");
+    await X.waitDoc("btn-saved.md", "read");
+    assert.equal(fs.existsSync(path.join(dir, "btn-saved.md")), true, "저장 button created btn-saved.md");
+
+    // 보관
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("archived-draft");
+    X.pick(d.archive);
+    await X.act("archive");
+    const n = await X.waitNotice("the archive notice for title-only Draft");
+    const prefix = tr("보관 폴더로 복사했습니다: %@", "");
+    assert.ok(n.ok && n.text.startsWith(prefix), `archive notice: ${n.text}`);
+    const copied = n.text.slice(prefix.length);
+    assert.equal(path.basename(copied), "archived-draft.md", "보관 archived under the typed Draft title");
+    assert.equal(fs.existsSync(copied), true, "archived copy exists on disk");
+    assert.equal(fs.existsSync(path.join(dir, "archived-draft.md")), true, "Draft file exists in Folder");
+    await X.dismissNotice();
+
+    // 다른 문서 열기
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("open-other-draft");
+    await X.clickRow("existing");
+    await X.waitDialog(tr("새 문서를 저장할까요?"));
+    await X.dialogClick(1); // 저장 안 함
+    await X.waitDoc("existing.md", "read");
+    assert.equal(fs.existsSync(path.join(dir, "open-other-draft.md")), false, "discarded title-only Draft created no file");
+
+    // 폴더 선택 취소 after 저장 안 함
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("cancel-folder-draft");
+    X.pick(null);
+    await main.press("Ctrl+KeyO");
+    await X.waitDialog(tr("새 문서를 저장할까요?"));
+    await X.dialogClick(1); // 저장 안 함
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const stayed = await main.eval(() => ({
+      draft: window.__kmShell.session()?.path === null,
+      title: window.__kmShell.session()?.title ?? null,
+      field: document.querySelector("#bar .km-title").value,
+    }));
+    assert.deepEqual(stayed, { draft: true, title: tr("제목 없음"), field: tr("제목 없음") }, "cancelled folder pick leaves clean Draft with reset title");
+    assert.equal(fs.existsSync(path.join(dir, "cancel-folder-draft.md")), false);
+    await X.act("close");
+    await main.waitFor("reset Draft closes without asking", () => !window.__kmShell.session());
+    assert.equal((await X.dialog()).open, false, "closing the reset Draft does not ask again");
+  } finally {
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("first", "draft.title-leave-other", "blurring a typed Draft title during in-flight save while opening other.md renames the Draft and never renames other.md", ["bar.title", "dialog.draft"], async (X) => {
+  const { main, tr } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-leave-other");
+  const otherFile = path.join(dir, "other.md");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(otherFile, "# Other\n\nkeep this body exact\n");
+  const otherBytes = fs.readFileSync(otherFile);
+  let release = async () => {};
+  try {
+    await X.ensureFolder(dir);
+
+    // 1) Title-only Draft: "한" -> open other.md -> 저장 -> while in flight, focus title, add "글", Tab -> 한글.md created, other.md untouched.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("한");
+    await X.clickRow("other");
+    await X.waitDialog(tr("새 문서를 저장할까요?"));
+    release = await gateCreateDocument(main);
+    await X.dialogClick(0); // 저장
+    await main.waitFor("create_document in flight (title-only leave)", () => window.__e2eCreateStarted === true);
+    await main.click("#bar .km-title");
+    await main.press("End");
+    await main.type("글");
+    await main.press("Tab");
+    await release();
+    await X.waitDoc("other.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(path.basename((await X.snap()).path ?? ""), "other.md", "other.md stays open");
+    assert.equal(fs.existsSync(otherFile), true, "other.md still exists on disk");
+    assert.equal(Buffer.compare(fs.readFileSync(otherFile), otherBytes), 0, "other.md is unchanged byte for byte");
+    assert.equal(fs.existsSync(path.join(dir, "한글.md")), true, "title-only Draft was saved as 한글.md");
+    assert.equal(fs.existsSync(path.join(dir, "한.md")), false, "intermediate 한.md was renamed away");
+
+    // 2) Draft with body: "메모" + body -> open other.md -> 저장 -> while in flight, focus title, add "장", Tab -> 메모장.md created, other.md untouched.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("메모");
+    await X.typeDraft("draft body kept");
+    await X.clickRow("other");
+    await X.waitDialog(tr("새 문서를 저장할까요?"));
+    release = await gateCreateDocument(main);
+    await X.dialogClick(0); // 저장
+    await main.waitFor("create_document in flight (body Draft leave)", () => window.__e2eCreateStarted === true);
+    await main.click("#bar .km-title");
+    await main.press("End");
+    await main.type("장");
+    await main.press("Tab");
+    await release();
+    await X.waitDoc("other.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(path.basename((await X.snap()).path ?? ""), "other.md", "other.md stays open after body Draft");
+    assert.equal(fs.existsSync(otherFile), true, "other.md still exists after body Draft");
+    assert.equal(Buffer.compare(fs.readFileSync(otherFile), otherBytes), 0, "other.md is unchanged byte for byte after body Draft");
+    assert.equal(fs.existsSync(path.join(dir, "메모장.md")), true, "body Draft was saved as 메모장.md");
+    assert.ok(fs.readFileSync(path.join(dir, "메모장.md"), "utf8").includes("draft body kept"), "메모장.md holds the Draft body");
+    assert.equal(fs.existsSync(path.join(dir, "메모.md")), false, "intermediate 메모.md was renamed away");
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("first", "draft.title-leave-noblur", "text typed during in-flight Ctrl+S is saved even when leaving with Ctrl+N without blurring", ["bar.title", "key.save", "key.newDocument"], async (X) => {
+  const { main } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-noblur");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  let release = async () => {};
+  try {
+    await X.ensureFolder(dir);
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("한");
+    release = await gateCreateDocument(main);
+    await main.press("Ctrl+KeyS");
+    await main.waitFor("create_document in flight (noblur)", () => window.__e2eCreateStarted === true);
+    await main.type("글");
+    await release();
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const stillFocused = await main.eval(() => document.activeElement === document.querySelector("#bar .km-title"));
+    assert.equal(stillFocused, true, "title field is still focused before Ctrl+N");
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(fs.existsSync(path.join(dir, "한글.md")), true, "한글.md exists on disk without blurring before Ctrl+N");
+    assert.equal(fs.existsSync(path.join(dir, "한.md")), false, "intermediate 한.md was renamed away");
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("first", "draft.title-guard-retry", "typing and blurring during a failed Draft save keeps the new title on 다시 시도", ["bar.title", "dialog.draft", "dialog.failed-write"], async (X) => {
+  const { main, tr } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-guard-retry");
+  const otherFile = path.join(dir, "other.md");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(otherFile, "# Other\n\nretry body exact\n");
+  const otherBytes = fs.readFileSync(otherFile);
+  let release = async () => {};
+  try {
+    await X.ensureFolder(dir);
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("한");
+    await X.clickRow("other");
+    await X.waitDialog(tr("새 문서를 저장할까요?"));
+    release = await gateCreateDocument(main, { failCode: "writeFailed" });
+    await X.dialogClick(0); // 저장
+    await main.waitFor("create_document in flight (retry)", () => window.__e2eCreateStarted === true);
+    await main.click("#bar .km-title");
+    await main.press("End");
+    await main.type("글");
+    await main.press("Tab");
+    await release();
+    await X.waitDialog(tr("문서를 저장하지 못했습니다"));
+    await X.dialogClick(0); // 다시 시도
+    await X.waitDoc("other.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(fs.existsSync(path.join(dir, "한글.md")), true, "다시 시도 saved under the title typed during the failed save");
+    assert.equal(fs.existsSync(path.join(dir, "한.md")), false, "stale 한.md was not created");
+    assert.equal(Buffer.compare(fs.readFileSync(otherFile), otherBytes), 0, "other.md is unchanged byte for byte");
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("first", "draft.title-guard-conflict", "a rename conflict after Ctrl+S blocks an already-queued Ctrl+N and allows a fresh Ctrl+N afterward", ["bar.title", "key.save", "key.newDocument", "notice.dismiss"], async (X) => {
+  const { main } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-guard-conflict");
+  const conflictFile = path.join(dir, "충돌.md");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(conflictFile, "# Existing\n\nkeep-conflict-body\n");
+  const conflictBytes = fs.readFileSync(conflictFile);
+  let release = async () => {};
+  try {
+    await X.ensureFolder(dir);
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("한");
+    release = await gateCreateDocument(main);
+    await main.press("Ctrl+KeyS");
+    await main.waitFor("create_document in flight (conflict)", () => window.__e2eCreateStarted === true);
+    await main.press("Ctrl+KeyA");
+    await main.type("충돌");
+    await main.press("Ctrl+KeyN"); // queued before rename fails
+    await release();
+    const n = await X.waitNotice("the rename conflict notice");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(n.ok, false, "rename conflict raised an error notice");
+    assert.equal(path.basename((await X.snap()).path ?? ""), "한.md", "queued Ctrl+N was blocked so the saved Document stayed open");
+    assert.equal(fs.existsSync(path.join(dir, "한.md")), true, "saved 한.md remains on disk");
+    assert.equal(Buffer.compare(fs.readFileSync(conflictFile), conflictBytes), 0, "existing 충돌.md was not overwritten");
+    await X.dismissNotice();
+    await X.newDraft(() => main.press("Ctrl+KeyN")); // fresh Ctrl+N after the failure succeeds
+    assert.equal((await X.snap()).draft, true, "fresh Ctrl+N after the failure opens a new Draft");
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Gates the next `ipc.renameDocument` call in the shell so a test can interact while rename is in flight. */
+async function gateRenameDocument(main) {
+  await main.eval(() => {
+    const ipc = window.__kmShell.ipc;
+    const orig = ipc.renameDocument.bind(ipc);
+    let release = null;
+    const held = new Promise((r) => { release = r; });
+    window.__e2eRenameStarted = false;
+    const wrapped = (...args) => {
+      ipc.renameDocument = orig;
+      window.__e2eRenameStarted = true;
+      return held.then(() => orig(...args));
+    };
+    window.__e2eReleaseRename = () => {
+      if (ipc.renameDocument === wrapped) ipc.renameDocument = orig;
+      release?.();
+      release = null;
+      return true;
+    };
+    ipc.renameDocument = wrapped;
+    return true;
+  });
+  return () => main.eval(() => window.__e2eReleaseRename?.() ?? true);
+}
+
+test("first", "draft.title-refocus-readonly", "clicking and Tabbing the read-only title field during in-flight rename after Draft Ctrl+S keeps 한글.md", ["bar.title", "key.save"], async (X) => {
+  const { main } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-refocus-readonly");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  let releaseCreate = async () => {};
+  let releaseRename = async () => {};
+  try {
+    await X.ensureFolder(dir);
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("한");
+    releaseCreate = await gateCreateDocument(main);
+    releaseRename = await gateRenameDocument(main);
+    await main.press("Ctrl+KeyS");
+    await main.waitFor("create_document in flight (refocus)", () => window.__e2eCreateStarted === true);
+    await main.type("글");
+    await main.press("Tab");
+    await releaseCreate();
+    await main.waitFor("rename_document in flight (refocus)", () => window.__e2eRenameStarted === true);
+    // Click the read-only title field and press Tab without editing while rename is in flight.
+    await main.click("#bar .km-title");
+    await main.press("Tab");
+    await releaseRename();
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(fs.existsSync(path.join(dir, "한글.md")), true, "한글.md stays on disk after clicking and Tabbing read-only title during rename");
+    assert.equal(fs.existsSync(path.join(dir, "한.md")), false, "file was not reverted back to 한.md");
+    assert.equal(await main.eval(() => document.querySelector("#bar .km-title").value), "한글", "title field shows 한글");
+  } finally {
+    await releaseCreate().catch(() => {});
+    await releaseRename().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("first", "reload.keys", "F5 and Ctrl+R reload the open Document from disk", ["key.reloadDocument"], async (X) => {

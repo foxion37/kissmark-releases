@@ -336,3 +336,57 @@ test("변경 표시 baseline of a Draft is empty, also after its first 저장", 
   assert.equal(d.path, "C:\\d\\N.md");
   assert.equal(d.changeBaseline, "");
 });
+
+test("title-only Draft: commit asks, save creates empty file, discard resets title; blank/default stays untouched", async () => {
+  fresh();
+  const { ipc, log, editorMode } = setup();
+  const d = DocumentSession.draft({ ipc, editorMode, dir: "C:\\d" });
+  assert.equal(d.isTitleDirty, false);
+  assert.equal(await d.commit(), true, "untouched Draft commits cleanly");
+
+  // Whitespace-only or default title stays untouched.
+  d.setDraftTitle("   ");
+  assert.equal(d.title, "제목 없음");
+  assert.equal(d.isTitleDirty, false);
+  d.setDraftTitle("제목 없음");
+  assert.equal(d.isTitleDirty, false);
+  assert.equal(await d.commit(), true);
+
+  // Custom title makes commit() return false (asks before leaving) while keeping isDirty (body) false.
+  d.setDraftTitle("  My Draft  ");
+  assert.equal(d.title, "My Draft");
+  assert.equal(d.isTitleDirty, true);
+  assert.equal(d.isDirty, false);
+  assert.equal(await d.commit(), false);
+  assert.equal(d.mode, "edit");
+
+  // Discard resets title back to default so staying on the Draft after an aborted leave is clean.
+  await d.discard();
+  assert.equal(d.title, "제목 없음");
+  assert.equal(d.isTitleDirty, false);
+  assert.equal(await d.commit(), true);
+
+  // Save creates an empty file under the typed title and clears isTitleDirty.
+  d.edit();
+  d.setDraftTitle("Saved Title");
+  assert.equal(await d.save(), true);
+  assert.deepEqual(log.at(-1), ["create", "C:\\d", "Saved Title", ""]);
+  assert.equal(d.path, "C:\\d\\Saved Title.md");
+  assert.equal(d.isTitleDirty, false);
+});
+
+test("recovered Draft with originalPath title is not title-dirty until the user changes its title", async () => {
+  fresh();
+  const { ipc, editorMode } = setup();
+  const d = DocumentSession.draft({ ipc, editorMode, dir: "C:\\d", title: "old", text: "", originalPath: "C:\\d\\old.md", recovered: true });
+  assert.equal(d.isDirty, false);
+  assert.equal(d.isTitleDirty, false);
+  assert.equal(await d.commit(), true, "empty recovered Draft with untouched title does not ask");
+
+  d.setDraftTitle("renamed-recovered");
+  assert.equal(d.isTitleDirty, true);
+  assert.equal(await d.commit(), false);
+  await d.discard();
+  assert.equal(d.title, "old");
+  assert.equal(d.isTitleDirty, false);
+});

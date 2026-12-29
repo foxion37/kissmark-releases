@@ -3,11 +3,13 @@
 //! destinations, Notion and Google Drive. Nothing here reads or changes the Document.
 //!
 //! The webview never gets a stored token back: it can ask whether one exists or delete it, and Rust puts it on the
-//! fixed request it belongs to. Token fields are removed from every reply the webview sees.
+//! fixed request it belongs to. Token fields are removed from every reply the webview sees. A new destination, a
+//! typed Notion token or a signed-in Google account, is used only after the user approves it in a Windows dialog.
 
 use serde_json::Value;
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 const NOTION_HOST: &str = "api.notion.com";
@@ -28,6 +30,135 @@ const GOOGLE_REFRESH: &str = "google.refreshToken";
 const SECRET_NAMES: &[&str] = &[NOTION_TOKEN, GOOGLE_REFRESH];
 /// The code of the device sign-in under way: what `export_google_poll` exchanges for the refresh token.
 static DEVICE_CODE: Mutex<String> = Mutex::new(String::new());
+/// A typed Notion token the user approved and that could not be stored, with the one page it created (`page_key`):
+/// appending to that page is all it may still do. The next new page and a call with another token end it.
+static APPROVED: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// A question asked before a new destination is used, as catalogue keys.
+#[derive(Clone, Copy)]
+struct Question {
+    title: &'static str,
+    text: &'static str,
+    action: &'static str,
+}
+
+const NOTION_QUESTION: Question = Question {
+    title: "이 Notion 토큰으로 내보낼까요?",
+    text: "새로 입력한 토큰으로 문서를 Notion에 보내고, 다음 내보내기를 위해 토큰을 저장합니다.",
+    action: "내보내기",
+};
+const GOOGLE_QUESTION: Question = Question {
+    title: "이 Google 계정을 연결할까요?",
+    text: "방금 승인한 Google 계정을 저장하고, 문서를 이 계정의 Drive에 올립니다.",
+    action: "Connect",
+};
+const CANCEL_KEY: &str = "취소";
+
+/// The language the shell shows, as ui/i18n.js resolves it: the chosen one, else the Windows display language.
+fn app_language(chosen: Option<&str>, system: &str) -> &'static str {
+    if let Some(language) = ["ko", "en", "ja", "zh-Hans"].into_iter().find(|l| chosen == Some(*l)) {
+        return language;
+    }
+    let mut parts = system.split(['-', '_']).map(str::to_ascii_lowercase);
+    match parts.next().as_deref() {
+        Some("en") => "en",
+        Some("ja") => "ja",
+        Some("zh") if !parts.any(|p| matches!(p.as_str(), "hant" | "tw" | "hk" | "mo")) => "zh-Hans",
+        _ => "ko",
+    }
+}
+
+/// The title, text, action label and cancel label of `question`. The words come from the string files built into
+/// the app, never from the page.
+fn worded(question: Question, language: &str) -> [String; 4] {
+    let strings: Value = serde_json::from_str(match language {
+        "en" => include_str!("../../ui/strings/en.json"),
+        "ja" => include_str!("../../ui/strings/ja.json"),
+        "zh-Hans" => include_str!("../../ui/strings/zh-Hans.json"),
+        _ => include_str!("../../ui/strings/ko.json"),
+    })
+    .unwrap_or_default();
+    [question.title, question.text, question.action, CANCEL_KEY]
+        .map(|key| strings.get(key).and_then(Value::as_str).unwrap_or(key).to_string())
+}
+
+/// The first Windows display language, e.g. `ko-KR`; empty when it cannot be read.
+#[cfg(windows)]
+fn system_language() -> String {
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let mut buffer = [0u16; 1024];
+    let (mut count, mut length) = (0u32, buffer.len() as u32);
+    // SAFETY: The buffer holds `length` UTF-16 units; the list written into it is NUL separated.
+    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer.as_mut_ptr(), &mut length) } == 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(buffer.split(|&unit| unit == 0).next().unwrap_or_default())
+}
+
+#[cfg(not(windows))]
+fn system_language() -> String {
+    String::new()
+}
+
+/// Asks in a Windows dialog over the main window, which the page can neither answer nor reword. `true` only for the
+/// action button: Cancel is the default button, so a key typed as the dialog appears does not approve; Esc, the
+/// close button and a dialog that cannot be shown cancel too. Blocks, so it must not be called on the main thread.
+fn confirm(app: &tauri::AppHandle, question: Question) -> bool {
+    let Some(window) = app.get_webview_window("main") else { return false };
+    let chosen = crate::settings::config_dir(app)
+        .ok()
+        .and_then(|dir| crate::settings::load_prefs(&dir).ok())
+        .and_then(|preferences| preferences.language);
+    dialog::ask(&window, &worded(question, app_language(chosen.as_deref(), &system_language())))
+}
+
+// Not in test binaries: they have no comctl32 v6 manifest to resolve `TaskDialogIndirect` with.
+#[cfg(all(windows, not(test)))]
+mod dialog {
+    use super::wide;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::UI::Controls::{
+        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
+        TDF_POSITION_RELATIVE_TO_WINDOW, TDF_SIZE_TO_CONTENT,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::IDCANCEL;
+
+    const ACTION: i32 = 100;
+
+    /// A modal task dialog owned by `parent`. `words` are its heading, text, action label and cancel label.
+    pub fn ask(parent: &tauri::WebviewWindow, words: &[String; 4]) -> bool {
+        let Ok(parent) = parent.hwnd() else { return false };
+        let caption = wide("Kissmark");
+        let [heading, text, action, cancel] = words.each_ref().map(|word| wide(word));
+        // Left to right: the action, then Cancel. As `IDCANCEL`, Cancel is also what Esc and the close button press.
+        let buttons = [
+            TASKDIALOG_BUTTON { nButtonID: ACTION, pszButtonText: action.as_ptr() },
+            TASKDIALOG_BUTTON { nButtonID: IDCANCEL, pszButtonText: cancel.as_ptr() },
+        ];
+        // SAFETY: All zero is a valid TASKDIALOGCONFIG: no icon, no callback, no optional text.
+        let mut config: TASKDIALOGCONFIG = unsafe { std::mem::zeroed() };
+        config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+        config.hwndParent = parent.0;
+        config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT;
+        config.pszWindowTitle = caption.as_ptr();
+        config.pszMainInstruction = heading.as_ptr();
+        config.pszContent = text.as_ptr();
+        config.cButtons = buttons.len() as u32;
+        config.pButtons = buttons.as_ptr();
+        config.nDefaultButton = IDCANCEL;
+        let mut pressed = IDCANCEL;
+        // SAFETY: Every pointer in `config` is a terminated wide string or the button array, all alive for the call.
+        let shown = unsafe { TaskDialogIndirect(&config, &mut pressed, null_mut(), null_mut()) };
+        shown >= 0 && pressed == ACTION
+    }
+}
+
+#[cfg(any(not(windows), test))]
+mod dialog {
+    pub fn ask(_: &tauri::WebviewWindow, _: &[String; 4]) -> bool {
+        false
+    }
+}
 
 /// Standard base64 (with or without padding, whitespace ignored). `None` on any other character.
 pub(crate) fn decode_base64(text: &str) -> Option<Vec<u8>> {
@@ -238,10 +369,27 @@ fn scrubbed(mut reply: HttpReply) -> HttpReply {
     reply
 }
 
-/// What the webview learns from one poll: an approved sign-in is kept here and only reported as `signed_in`.
-fn finish_poll(reply: HttpReply, keep: impl FnOnce(&str) -> Result<(), &'static str>) -> Result<HttpReply, &'static str> {
+/// One poll of the sign-in `device_code`: `exchange` asks Google, `approve` asks the user whether to keep the account
+/// it granted. The webview only hears `signed_in`. The code is gone once it has brought an account, whatever the
+/// answer, so a later poll cannot bring a declined one back.
+fn poll_sign_in(
+    device_code: &mut String,
+    exchange: impl FnOnce(&str) -> Result<HttpReply, &'static str>,
+    approve: impl FnOnce() -> bool,
+    keep: impl FnOnce(&str) -> Result<(), &'static str>,
+) -> Result<HttpReply, &'static str> {
+    // What a refusal on Google's page says.
+    let refused = || HttpReply { status: 403, body: r#"{"error":"access_denied"}"#.into() };
+    if device_code.is_empty() {
+        return Ok(refused());
+    }
+    let reply = exchange(device_code)?;
     match field(&reply.body, "refresh_token") {
         Some(refresh) if success(reply.status) => {
+            device_code.clear();
+            if !approve() {
+                return Ok(refused());
+            }
             keep(&refresh)?;
             Ok(HttpReply { status: reply.status, body: r#"{"signed_in":true}"#.into() })
         }
@@ -256,28 +404,77 @@ async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(work).await.map_err(|_| "exportHttpFailed")?
 }
 
-/// Creates the Notion page, or appends to it, with the typed token or the stored one.
-#[tauri::command]
-pub async fn export_notion(token: Option<String>, append_to: Option<String>, body: String) -> Result<HttpReply, &'static str> {
-    blocking(move || {
-        let typed = token.filter(|t| !t.is_empty());
-        let stored;
-        let key = match &typed {
-            Some(typed) => typed,
-            None => {
-                stored = secrets::read(NOTION_TOKEN)?.ok_or("exportSecretFailed")?;
-                &stored
+/// A page id as compared: Notion writes the same UUID with or without hyphens, in either case.
+fn page_key(id: &str) -> String {
+    id.chars().filter(|c| *c != '-').map(|c| c.to_ascii_lowercase()).collect()
+}
+
+/// One Notion call with the typed token, or else the stored one. A typed token that is not the stored one creates a
+/// page only once `approve` says so (`Ok(None)` when it does not, with nothing sent or stored), and appends only to
+/// the page `approved` pairs it with: any other append is refused without asking. `approved` is `APPROVED`.
+#[allow(clippy::too_many_arguments)]
+fn notion_call(
+    typed: Option<&str>,
+    append_to: Option<&str>,
+    body: Vec<u8>,
+    stored: Option<&str>,
+    approved: &mut Option<(String, String)>,
+    approve: impl FnOnce() -> bool,
+    send: impl FnOnce(&Request) -> Result<HttpReply, &'static str>,
+    keep: impl FnOnce(&str) -> Result<(), &'static str>,
+) -> Result<Option<HttpReply>, &'static str> {
+    let key = typed.or(stored).ok_or("exportSecretFailed")?;
+    if append_to.is_none() || approved.as_ref().is_some_and(|(token, _)| token != key) {
+        *approved = None;
+    }
+    let request = notion_request(key, append_to, body).ok_or("exportHttpRefused")?;
+    let new = typed.filter(|token| stored != Some(*token));
+    if new.is_some() {
+        match append_to {
+            // A pair still here holds this token: any other has just ended it.
+            Some(id) if !approved.as_ref().is_some_and(|(_, page)| *page == page_key(id)) => {
+                return Err("exportHttpRefused");
             }
-        };
-        let request = notion_request(key, append_to.as_deref(), body.into_bytes()).ok_or("exportHttpRefused")?;
-        let reply = http::send(&request)?;
-        // A typed token is kept only once Notion accepted it; failing to keep it does not fail the export.
-        if let (Some(typed), None) = (&typed, &append_to) {
-            if success(reply.status) {
-                let _ = secrets::write(NOTION_TOKEN, typed);
-            }
+            None if !approve() => return Ok(None),
+            _ => {}
         }
-        Ok(scrubbed(reply))
+    }
+    let reply = send(&request)?;
+    // A new token is stored once Notion accepted it. Failing to store it does not fail the export: the pair lets
+    // the rest of this page follow.
+    if let (Some(token), None) = (new, append_to) {
+        if success(reply.status) && keep(token).is_err() {
+            *approved = field(&reply.body, "id").map(|id| (token.to_owned(), page_key(&id)));
+        }
+    }
+    Ok(Some(scrubbed(reply)))
+}
+
+/// Creates the Notion page, or appends to it. `Ok(None)` when the user declines a newly typed token.
+#[tauri::command]
+pub async fn export_notion(
+    app: tauri::AppHandle,
+    token: Option<String>,
+    append_to: Option<String>,
+    body: String,
+) -> Result<Option<HttpReply>, &'static str> {
+    blocking(move || {
+        let typed = token.as_deref().filter(|t| !t.is_empty());
+        let stored = secrets::read(NOTION_TOKEN);
+        // With a typed token, an unreadable stored one only means the typed one has to be approved.
+        let stored = if typed.is_some() { stored.ok().flatten() } else { stored? };
+        // Held across the dialog, so that a second call waits instead of opening another one.
+        let mut approved = APPROVED.lock().unwrap_or_else(PoisonError::into_inner);
+        notion_call(
+            typed,
+            append_to.as_deref(),
+            body.into_bytes(),
+            stored.as_deref(),
+            &mut approved,
+            || confirm(&app, NOTION_QUESTION),
+            http::send,
+            |token| secrets::write(NOTION_TOKEN, token),
+        )
     })
     .await
 }
@@ -295,18 +492,29 @@ pub async fn export_google_device_code(client_id: String) -> Result<HttpReply, &
     .await
 }
 
-/// Asks once whether the user has approved the sign-in; an approval stores the refresh token.
+/// Asks Google once whether the sign-in was approved; then the user is asked whether to store the account.
 #[tauri::command]
-pub async fn export_google_poll(client_id: String, client_secret: String) -> Result<HttpReply, &'static str> {
+pub async fn export_google_poll(
+    app: tauri::AppHandle,
+    client_id: String,
+    client_secret: String,
+) -> Result<HttpReply, &'static str> {
     blocking(move || {
-        let device_code = DEVICE_CODE.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let reply = http::send(&google_form("/token", &[
-            ("client_id", &client_id),
-            ("client_secret", &client_secret),
-            ("device_code", &device_code),
-            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-        ]))?;
-        finish_poll(reply, |refresh| secrets::write(GOOGLE_REFRESH, refresh))
+        // Held until the user has answered: one dialog at a time, and a waiting call finds the answered code gone.
+        let mut device_code = DEVICE_CODE.lock().unwrap_or_else(PoisonError::into_inner);
+        poll_sign_in(
+            &mut device_code,
+            |code| {
+                http::send(&google_form("/token", &[
+                    ("client_id", &client_id),
+                    ("client_secret", &client_secret),
+                    ("device_code", code),
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ]))
+            },
+            || confirm(&app, GOOGLE_QUESTION),
+            |refresh| secrets::write(GOOGLE_REFRESH, refresh),
+        )
     })
     .await
 }
@@ -659,23 +867,204 @@ mod tests {
         assert_eq!(scrubbed(reply(500, "refresh_token=R")).body, "");
     }
 
+    const GRANTED: &str = r#"{"access_token":"A","refresh_token":"R"}"#;
+
+    fn unasked() -> bool {
+        panic!("nothing to approve")
+    }
+
+    fn keep_nothing(_: &str) -> Result<(), &'static str> {
+        panic!("nothing to keep")
+    }
+
     #[test]
     fn an_approved_sign_in_is_kept_and_only_reported() {
-        let mut kept = None;
+        let poll = |status, body: &str| {
+            let mut code = "D".to_string();
+            let out = poll_sign_in(&mut code, |_| Ok(reply(status, body)), unasked, keep_nothing).unwrap();
+            assert_eq!(code, "D", "still waiting for an account");
+            out.body
+        };
+        let waiting = r#"{"error":"authorization_pending"}"#;
+        assert_eq!(poll(428, waiting), waiting);
+        assert_eq!(poll(400, r#"{"refresh_token":"R"}"#), "{}");
+        assert_eq!(poll(200, r#"{"access_token":"A"}"#), "{}");
+
+        let (mut code, mut kept) = ("D".to_string(), None);
         let keep = |token: &str| {
             kept = Some(token.to_string());
             Ok(())
         };
-        let out = finish_poll(reply(200, r#"{"access_token":"A","refresh_token":"R"}"#), keep).unwrap();
+        let exchange = |sent: &str| {
+            assert_eq!(sent, "D");
+            Ok(reply(200, GRANTED))
+        };
+        let out = poll_sign_in(&mut code, exchange, || true, keep).unwrap();
         assert_eq!((out.status, out.body.as_str()), (200, r#"{"signed_in":true}"#));
-        assert_eq!(kept.as_deref(), Some("R"));
-        let never = |_: &str| -> Result<(), &'static str> { panic!("nothing to keep") };
-        let waiting = finish_poll(reply(428, r#"{"error":"authorization_pending"}"#), never).unwrap();
-        assert_eq!(waiting.body, r#"{"error":"authorization_pending"}"#);
-        assert_eq!(finish_poll(reply(400, r#"{"refresh_token":"R"}"#), never).unwrap().body, "{}");
-        assert_eq!(finish_poll(reply(200, r#"{"access_token":"A"}"#), never).unwrap().body, "{}");
-        let failed = finish_poll(reply(200, r#"{"refresh_token":"R"}"#), |_| Err("exportSecretFailed"));
+        assert_eq!((kept.as_deref(), code.as_str()), (Some("R"), ""));
+
+        let mut code = "D".to_string();
+        let failed = poll_sign_in(&mut code, |_| Ok(reply(200, GRANTED)), || true, |_| Err("exportSecretFailed"));
         assert_eq!(failed.err(), Some("exportSecretFailed"));
+    }
+
+    #[test]
+    fn a_declined_google_account_is_not_kept_and_its_code_is_spent() {
+        let refused = (403, r#"{"error":"access_denied"}"#);
+        let mut code = "D".to_string();
+        let out = poll_sign_in(&mut code, |_| Ok(reply(200, GRANTED)), || false, keep_nothing).unwrap();
+        assert_eq!((out.status, out.body.as_str()), refused);
+        // A call that waited behind the dialog asks Google nothing and the user nothing.
+        let exchange = |_: &str| -> Result<HttpReply, &'static str> { panic!("the code is spent") };
+        let out = poll_sign_in(&mut code, exchange, unasked, keep_nothing).unwrap();
+        assert_eq!((out.status, out.body.as_str()), refused);
+    }
+
+    /// What one `notion_call` did: whether it asked, sent and stored, and how it ended.
+    #[derive(Debug, PartialEq)]
+    struct Done {
+        asked: bool,
+        sent: bool,
+        kept: bool,
+        /// `Ok(false)`: the user declined.
+        ran: Result<bool, &'static str>,
+    }
+
+    /// `answer` is the user's, `status` Notion's and `stores` whether storing works.
+    fn notion(
+        approved: &mut Option<(String, String)>,
+        (typed, stored): (Option<&str>, Option<&str>),
+        append_to: Option<&str>,
+        (answer, status, stores): (bool, u16, bool),
+    ) -> Done {
+        let (mut asked, mut sent, mut kept) = (false, false, false);
+        let out = notion_call(
+            typed,
+            append_to,
+            Vec::new(),
+            stored,
+            approved,
+            || {
+                asked = true;
+                answer
+            },
+            |_| {
+                sent = true;
+                Ok(reply(status.into(), r#"{"id":"0A1B-2C3D"}"#))
+            },
+            |_| {
+                kept = true;
+                if stores { Ok(()) } else { Err("exportSecretFailed") }
+            },
+        );
+        Done { asked, sent, kept, ran: out.map(|reply| reply.is_some()) }
+    }
+
+    /// The page the fake create reports, as the shell may write it back.
+    const PAGE: Option<&str> = Some("0a1b2c3d");
+    const YES: (bool, u16, bool) = (true, 200, true);
+    const UNSTORED: (bool, u16, bool) = (true, 200, false);
+    /// Sent with no question and nothing stored.
+    const SILENT: Done = Done { asked: false, sent: true, kept: false, ran: Ok(true) };
+    /// An append turned away without a question.
+    const REFUSED: Done = Done { asked: false, sent: false, kept: false, ran: Err("exportHttpRefused") };
+    /// A create the user approved.
+    const APPROVED_CREATE: Done = Done { asked: true, sent: true, kept: true, ran: Ok(true) };
+
+    #[test]
+    fn the_stored_notion_token_is_used_without_asking() {
+        let mut approved = None;
+        assert_eq!(notion(&mut approved, (None, Some("s")), None, YES), SILENT);
+        assert_eq!(notion(&mut approved, (Some("s"), Some("s")), None, YES), SILENT);
+        assert_eq!(notion(&mut approved, (Some("s"), Some("s")), PAGE, YES), SILENT);
+    }
+
+    #[test]
+    fn a_declined_notion_token_is_neither_sent_nor_stored() {
+        let declined = Done { asked: true, sent: false, kept: false, ran: Ok(false) };
+        for stored in [None, Some("s")] {
+            let mut approved = None;
+            assert_eq!(notion(&mut approved, (Some("t"), stored), None, (false, 200, true)), declined);
+            assert_eq!(notion(&mut approved, (Some("t"), stored), PAGE, YES), REFUSED);
+        }
+    }
+
+    #[test]
+    fn a_new_token_cannot_start_with_an_append() {
+        for stored in [None, Some("s")] {
+            let mut approved = None;
+            assert_eq!(notion(&mut approved, (Some("t"), stored), PAGE, YES), REFUSED);
+            assert_eq!(approved, None);
+        }
+    }
+
+    #[test]
+    fn an_unstored_token_appends_only_to_the_page_it_created() {
+        let unstored = (Some("t"), None);
+        let mut approved = None;
+        assert_eq!(notion(&mut approved, unstored, None, UNSTORED), APPROVED_CREATE);
+        // The same page, however its id is written, as often as the export needs.
+        for id in ["0a1b2c3d", "0a1b-2c3d", "0A1B2C3D"] {
+            assert_eq!(notion(&mut approved, unstored, Some(id), YES), SILENT, "{id}");
+        }
+        assert_eq!(notion(&mut approved, unstored, Some("0a1b2c3e"), YES), REFUSED);
+        assert_eq!(notion(&mut approved, unstored, PAGE, YES), SILENT, "a refusal elsewhere ends nothing");
+    }
+
+    #[test]
+    fn an_approval_ends_with_the_next_page_or_another_token() {
+        let unstored = (Some("t"), None);
+        let mut approved = None;
+        // Stored: the appends find the token in the store, and nothing is remembered.
+        assert_eq!(notion(&mut approved, (Some("t"), Some("s")), None, YES), APPROVED_CREATE);
+        assert_eq!(approved, None);
+        assert_eq!(notion(&mut approved, (Some("t"), Some("t")), PAGE, YES), SILENT);
+        // Another token, typed or stored.
+        for (other, ran) in [((Some("u"), None), REFUSED), ((None, Some("s")), SILENT)] {
+            notion(&mut approved, unstored, None, UNSTORED);
+            assert_eq!(notion(&mut approved, other, PAGE, YES), ran);
+            assert_eq!(notion(&mut approved, unstored, PAGE, YES), REFUSED);
+        }
+        // The next page, even a declined one.
+        notion(&mut approved, unstored, None, UNSTORED);
+        notion(&mut approved, unstored, None, (false, 200, true));
+        assert_eq!(notion(&mut approved, unstored, PAGE, YES), REFUSED);
+    }
+
+    #[test]
+    fn a_failed_create_leaves_no_approval() {
+        let mut approved = None;
+        let failed = Done { asked: true, sent: true, kept: false, ran: Ok(true) };
+        assert_eq!(notion(&mut approved, (Some("t"), None), None, (true, 401, false)), failed);
+        assert_eq!(notion(&mut approved, (Some("t"), None), PAGE, YES), REFUSED);
+    }
+
+    #[test]
+    fn the_dialogs_speak_the_shells_language() {
+        for (chosen, system, language) in [
+            (Some("ja"), "en-US", "ja"),
+            (None, "en-US", "en"),
+            (None, "ja-JP", "ja"),
+            (None, "zh-CN", "zh-Hans"),
+            (None, "zh-Hans-SG", "zh-Hans"),
+            (None, "zh-TW", "ko"),
+            (None, "zh-Hant-HK", "ko"),
+            (None, "fr-FR", "ko"),
+            (None, "", "ko"),
+        ] {
+            assert_eq!(app_language(chosen, system), language, "{chosen:?} {system}");
+        }
+        for question in [NOTION_QUESTION, GOOGLE_QUESTION] {
+            let korean = worded(question, "ko");
+            assert_eq!(&korean[..2], [question.title, question.text]);
+            assert_eq!(korean[3], "취소");
+            for language in ["en", "ja", "zh-Hans"] {
+                for (translated, original) in worded(question, language).iter().zip(&korean) {
+                    assert_ne!(translated, original, "{language}: missing translation");
+                }
+            }
+        }
+        assert_eq!(worded(GOOGLE_QUESTION, "ko")[2], "연결");
     }
 
     #[test]

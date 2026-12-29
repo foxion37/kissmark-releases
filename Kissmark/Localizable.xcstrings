@@ -17288,6 +17288,151 @@
           }
         }
       }
+    },
+    "이 Notion 토큰으로 내보낼까요?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export with this Notion token?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Notion トークンで書き出しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Notion 토큰으로 내보낼까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用此 Notion 令牌导出吗？"
+          }
+        }
+      }
+    },
+    "새로 입력한 토큰으로 문서를 Notion에 보내고, 다음 내보내기를 위해 토큰을 저장합니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Document is sent to Notion with the newly entered token, and the token is saved for your next export."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しく入力したトークンでドキュメントを Notion に送信し、次回の書き出しのためにトークンを保存します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로 입력한 토큰으로 문서를 Notion에 보내고, 다음 내보내기를 위해 토큰을 저장합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用新输入的令牌将文档发送到 Notion，并保存该令牌以供下次导出使用。"
+          }
+        }
+      }
+    },
+    "이 Google 계정을 연결할까요?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect this Google account?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Google アカウントを接続しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Google 계정을 연결할까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要连接此 Google 账号吗？"
+          }
+        }
+      }
+    },
+    "방금 승인한 Google 계정을 저장하고, 문서를 이 계정의 Drive에 올립니다." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Google account you just approved is saved, and the Document is uploaded to this account’s Drive."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "承認した Google アカウントを保存し、ドキュメントをこのアカウントのドライブにアップロードします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "방금 승인한 Google 계정을 저장하고, 문서를 이 계정의 Drive에 올립니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存刚刚授权的 Google 账号，并将文档上传到该账号的云端硬盘。"
+          }
+        }
+      }
+    },
+    "Connect" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

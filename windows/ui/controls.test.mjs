@@ -9,7 +9,10 @@ import { buildDialog } from "./dialog.js";
 import { buildFindBar, FindModel } from "./findbar.js";
 import { initI18n, t } from "./i18n.js";
 import { routeKey, shortcutLabel, SHORTCUTS, sidebarShortcutProblem } from "./keys.js";
+import { createLeave } from "./leave.js";
+import { createActionQueue, createTitleFlow } from "./title.js";
 import { buildSearchSheet, SearchModel } from "./search.js";
+import { DocumentSession } from "./session.js";
 import { buildSearchField, FolderTree, listErrorText, renderSections, renderTree } from "./sidebar.js";
 
 // ---------------------------------------------------------------- a stand-in DOM, just large enough for the builders
@@ -355,6 +358,1023 @@ test("action bar: the title field renames on Return or blur, and Escape puts the
   type(title, "by blur");
   title.blur();
   assert.deepEqual(calls, ["rename:renamed", "rename:by blur"]);
+});
+
+test("action bar: pendingTitle reports uncommitted edits and syncTitle prevents a duplicate rename on blur", () => {
+  const { b, calls, title } = bar();
+  b.update({ ...SAVED, hasFile: false, title: "제목 없음", mode: "edit" });
+  assert.equal(b.pendingTitle(), null);
+
+  b.focusTitle();
+  type(title, "typed-without-blur");
+  assert.equal(b.pendingTitle(), "typed-without-blur");
+
+  b.syncTitle("typed-without-blur");
+  assert.equal(b.pendingTitle(), null);
+  title.blur();
+  assert.deepEqual(calls, [], "blur after syncTitle does not queue a second rename");
+
+  // syncTitle overwrites even while focused (e.g. deduplicated filename or discarded Draft).
+  b.focusTitle();
+  type(title, "discarded-title");
+  b.syncTitle("제목 없음");
+  assert.deepEqual([title.value, b.pendingTitle()], ["제목 없음", null]);
+  title.blur();
+  assert.deepEqual(calls, []);
+
+  // Read-only or disabled title field never reports a pending title.
+  b.update({ ...SAVED, mode: "read", title: "alpha" });
+  title.value = "changed";
+  assert.equal(b.pendingTitle(), null);
+});
+
+test("action bar: syncTitle with expected keeps text typed during save, respects IME composition, and skips redundant value writes", () => {
+  const { b, calls, title } = bar();
+  b.update({ ...SAVED, hasFile: false, title: "제목 없음", doc: 1, mode: "edit" });
+  b.focusTitle();
+
+  // Spy on title.value setter to confirm redundant writes and writes during composition never happen.
+  let raw = title.value;
+  let writes = 0;
+  Object.defineProperty(title, "value", {
+    configurable: true,
+    get() { return raw; },
+    set(v) { writes++; raw = String(v); },
+  });
+
+  // 1) User types "한", save starts with expected "한", user types "글" before save finishes.
+  type(title, "한");
+  const writesBeforeSync = writes;
+  b.syncTitle("한", "한");
+  assert.equal(writes, writesBeforeSync, "syncTitle does not write title.value when it already equals text");
+  assert.equal(b.titleValue(), "한");
+
+  type(title, "한글");
+  const writesBeforeFinish = writes;
+  b.syncTitle("한", "한"); // save finished with "한"
+  assert.equal(writes, writesBeforeFinish, "syncTitle does not overwrite user text typed after expected");
+  assert.equal(title.value, "한글");
+  assert.equal(title.dataset.value, "한");
+  title.blur();
+  assert.deepEqual(calls, ["rename:한글"], "blur renames to the text typed during save");
+
+  // 2) Deduplicated filename ("한 2") updates title.value when user did NOT type more and is not composing.
+  calls.length = 0;
+  b.update({ ...SAVED, hasFile: false, title: "제목 없음", doc: 2, mode: "edit" });
+  b.focusTitle();
+  type(title, "한");
+  b.syncTitle("한", "한");
+  b.syncTitle("한 2", "한");
+  assert.equal(title.value, "한 2");
+  assert.equal(title.dataset.value, "한 2");
+  title.blur();
+  assert.deepEqual(calls, [], "no spurious rename when deduplicated filename was synced");
+
+  // 3) IME composition: never write title.value while composing; if user commits "한글", keep it.
+  b.update({ ...SAVED, hasFile: false, title: "제목 없음", doc: 3, mode: "edit" });
+  b.focusTitle();
+  fire(title, "compositionstart");
+  type(title, "한그");
+  fire(title, "compositionupdate");
+  const writesDuringComp = writes;
+  b.syncTitle("한그", "한그");
+  b.syncTitle("한그 2", "한그"); // deduplicated while still composing
+  assert.equal(writes, writesDuringComp, "no title.value write during active composition");
+  assert.equal(title.dataset.value, "한그 2");
+  type(title, "한글");
+  fire(title, "compositionend");
+  assert.equal(title.value, "한글", "committed text differing from expected is preserved");
+  title.blur();
+  assert.deepEqual(calls, ["rename:한글"]);
+
+  // 4) IME composition committed unchanged ("한그"): deferred deduplicated filename ("한그 2") applies on compositionend.
+  calls.length = 0;
+  b.update({ ...SAVED, hasFile: false, title: "제목 없음", doc: 4, mode: "edit" });
+  b.focusTitle();
+  fire(title, "compositionstart");
+  type(title, "한그");
+  b.syncTitle("한그", "한그");
+  b.syncTitle("한그 2", "한그");
+  assert.equal(title.value, "한그");
+  fire(title, "compositionend");
+  assert.equal(title.value, "한그 2", "deferred deduplicated title applies once composition ends unchanged");
+  assert.equal(b.hasEditedTitle(), false, "deferredSync overwrite clears edited flag");
+  title.blur();
+  assert.deepEqual(calls, []);
+
+  // 5) Saved Document with focus only (no input): outside title update updates field and blur triggers no rename.
+  calls.length = 0;
+  b.update({ ...SAVED, title: "alpha", doc: 5, mode: "edit" });
+  title.focus();
+  assert.equal(b.hasEditedTitle(), false);
+  b.update({ ...SAVED, title: "beta", doc: 5, mode: "edit" });
+  assert.equal(title.value, "beta", "focused but unedited field follows updated title");
+  title.blur();
+  assert.deepEqual(calls, [], "blurring focused unedited field triggers no rename");
+});
+
+/** Wires the real buildActionBar + DocumentSession + createActionQueue + createTitleFlow + createLeave with controllable IPC gates. */
+function titleHarness() {
+  const gate = () => { let go; const p = new Promise((r) => (go = r)); return { p, go }; };
+  let session = null;
+  const actionQueue = createActionQueue({ onError: (e) => { throw e; } });
+  const serial = actionQueue.serial;
+  const h = {
+    gate,
+    disk: new Map(),
+    renameCalls: [],
+    notices: [],
+    archived: [],
+    dialogScript: [],
+    destroyed: 0,
+    createGate: null,
+    createResultName: null,
+    createFail: null,
+    writeFail: null,
+    openGate: null,
+    deleteGate: null,
+    renameGate: null,
+    renameFail: null,
+    get session() { return session; },
+    set session(s) { session = s; },
+    get queue() { return actionQueue.queue; },
+    actionQueue,
+    serial,
+  };
+  const ipc = {
+    async writeDocument() {
+      if (h.writeFail) throw { code: h.writeFail };
+      return { mtimeMs: 2, size: 0, createdMs: null };
+    },
+    async createDocument(dir, tName, text) {
+      if (h.createGate) await h.createGate.p;
+      if (h.createFail) throw { code: h.createFail };
+      const finalTitle = h.createResultName ?? tName;
+      const p = `${dir}\\${finalTitle}.md`;
+      h.disk.set(p, text);
+      syncBar(); // mirrors main.js touch(f.path) -> bar.update() before createDocument returns
+      return { path: p, relative: `${finalTitle}.md`, text, bom: false, version: { mtimeMs: 1, size: text.length, createdMs: null } };
+    },
+    async renameDocument(from, proposed) {
+      h.renameCalls.push([from, proposed]);
+      if (h.renameGate) await h.renameGate.p;
+      if (h.renameFail) throw { code: h.renameFail };
+      const to = `C:\\d\\${proposed}.md`;
+      if (h.disk.has(to)) throw { code: "alreadyExists" };
+      const text = h.disk.get(from) ?? "";
+      h.disk.delete(from);
+      h.disk.set(to, text);
+      return { path: to, relative: `${proposed}.md`, text, bom: false, version: { mtimeMs: 2, size: text.length, createdMs: null } };
+    },
+    async saveDraftRecovery() {},
+    async deleteDraftRecovery() { if (h.deleteGate) await h.deleteGate.p; },
+  };
+  const editorMode = { async toRead() {}, async toEdit() {} };
+
+  const b = buildActionBar({
+    toggleSidebar() {}, toggleSearch() {}, chooseFolder() {}, new() {}, source() {}, changes() {}, find() {},
+    mode: serial(() => titleFlow.doSave()),
+    pin() {},
+    archive: serial(async () => {
+      if (!session) return;
+      if (!(await titleFlow.saveActive())) return;
+      h.archived.push(session.path);
+      syncBar();
+    }),
+    export() {}, copyPath() {}, reveal() {}, settings() {}, close() {},
+    rename: (val, doc) => titleFlow.onBlurRename(val, doc),
+    onTitleBlur: (val, doc) => titleFlow.onTitleBlur(val, doc),
+  });
+  mount(b.el);
+  const title = b.el.querySelector(".km-title");
+  const syncBar = () => b.update({
+    hasFolder: true, folderName: "d", hasDocument: !!session, hasFile: session?.path != null,
+    title: titleFlow.shownTitle?.() ?? session?.title ?? "", doc: titleFlow.shownDoc, mode: session?.mode ?? "read", viewMode: "render", sidebarShown: true,
+  });
+
+  const titleFlow = createTitleFlow({
+    session: () => session,
+    bar: () => b,
+    leave: () => flow.leave(),
+    async renameFile(proposed) {
+      const file = await ipc.renameDocument(session.path, proposed);
+      session = DocumentSession.open(file, { ipc, editorMode, changeBaseline: session.changeBaseline });
+    },
+    notice: (s) => h.notices.push(s),
+    failureText: () => "save-failed",
+    refresh: syncBar,
+    render: syncBar,
+    resumeEdit: () => session?.edit({ resume: true }),
+    onTitleFailure: () => actionQueue.markFailure(),
+    serial,
+  });
+
+  const flow = createLeave({
+    session: () => session, folder: () => ({}),
+    dialog: { async ask() { return h.dialogScript.shift(); }, cancel() {} },
+    ipc, notice: (s) => h.notices.push(s), refresh: syncBar, updateEditor() {},
+    flushTitle: titleFlow.flushDraftTitle,
+    captureTitle: titleFlow.captureDraftTitle,
+    syncTitle: titleFlow.syncDraftTitle,
+    beginDraftSave: titleFlow.beginDraftSave,
+    finishDraftSave: titleFlow.finishDraftSave,
+    shouldBlockLeave: () => actionQueue.isStaleAfterFailure(),
+    failReasons: {}, openRecovered: async () => {}, settle: async () => {}, destroy: async () => { h.destroyed++; session = null; }, serial,
+  });
+
+  h.ipc = ipc;
+  h.editorMode = editorMode;
+  h.b = b;
+  h.title = title;
+  h.titleFlow = titleFlow;
+  h.flow = flow;
+  h.syncBar = syncBar;
+  h.openDraft = (extra = {}) => {
+    session = DocumentSession.draft({ ipc, editorMode, dir: "C:\\d", ...extra });
+    titleFlow.nextDoc();
+    syncBar();
+    b.focusTitle();
+  };
+  h.openSaved = (name, text = "") => {
+    const p = `C:\\d\\${name}.md`;
+    h.disk.set(p, text);
+    session = DocumentSession.open({ path: p, text, bom: false, version: { mtimeMs: 1, size: text.length } }, { ipc, editorMode });
+    titleFlow.nextDoc();
+    syncBar();
+  };
+  h.openOther = serial(async (name) => {
+    if (!(await flow.leave())) return;
+    if (h.openGate) await h.openGate.p;
+    const p = `C:\\d\\${name}.md`;
+    session = DocumentSession.open({ path: p, text: h.disk.get(p) ?? "", bom: false, version: { mtimeMs: 1, size: 0 } }, { ipc, editorMode });
+    titleFlow.nextDoc();
+    syncBar();
+  });
+  return h;
+}
+
+test("titleFlow integration: save failure keeps typing, doc switch ignores stale save, discard keeps typed title, and retry syncs deduplicated name", async () => {
+  const h = titleHarness();
+  const { b, title, titleFlow, flow, gate } = h;
+
+  // Save failure keeps text typed during save, and next save uses it.
+  h.openDraft();
+  type(title, "한");
+  h.createGate = gate(); h.createFail = "writeFailed";
+  const pFail = h.serial(() => titleFlow.doSave())();
+  await Promise.resolve();
+  type(title, "한글");
+  h.createGate.go();
+  await pFail;
+  assert.equal(title.value, "한글");
+  h.createGate = null; h.createFail = null;
+  await h.serial(() => titleFlow.doSave())();
+  assert.equal(h.session.path, "C:\\d\\한글.md");
+
+  // Document switch during save never writes old title into the new Document.
+  h.openDraft();
+  type(title, "old");
+  h.createGate = gate(); h.createResultName = "old 2";
+  const pSwitch = titleFlow.doSave();
+  await Promise.resolve();
+  h.openSaved("other");
+  h.createGate.go();
+  await pSwitch;
+  assert.equal(title.value, "other");
+  h.createResultName = null;
+
+  // Saved Document discard does NOT erase newly typed title; Draft discard resets unless user typed during discard.
+  h.openSaved("saved", "a");
+  h.session.edit(); h.session.setText("b");
+  h.writeFail = "writeFailed";
+  h.syncBar();
+  b.focusTitle();
+  h.deleteGate = gate();
+  h.dialogScript = ["discard"];
+  const pSavedDiscard = flow.leave();
+  await new Promise((r) => setImmediate(r));
+  type(title, "newly-typed-on-saved");
+  h.deleteGate.go();
+  assert.equal(await pSavedDiscard, true);
+  assert.equal(title.value, "newly-typed-on-saved", "saved Document discard leaves typed title intact");
+  h.writeFail = null;
+
+  h.openDraft({ recovered: true });
+  type(title, "draft-a");
+  h.deleteGate = gate();
+  h.dialogScript = ["discard"];
+  const pDraftDiscard = flow.leave();
+  await new Promise((r) => setImmediate(r));
+  type(title, "typed-after-discard");
+  h.deleteGate.go();
+  assert.equal(await pDraftDiscard, true);
+  assert.equal(title.value, "typed-after-discard", "Draft discard does not erase text typed after choosing discard");
+  h.deleteGate = null;
+
+  // escapeFailure retry succeeding with deduplicated name syncs title field and prevents spurious rename on blur.
+  h.renameCalls.length = 0;
+  h.openDraft();
+  type(title, "보고서");
+  h.dialogScript = ["save", "retry"];
+  const origCreate = h.ipc.createDocument;
+  let callsCreate = 0;
+  h.ipc.createDocument = async (dir, tName, text) => {
+    callsCreate++;
+    if (callsCreate === 1) throw { code: "writeFailed" };
+    if (h.createGate) await h.createGate.p;
+    return { path: `${dir}\\보고서 2.md`, relative: "보고서 2.md", text, bom: false, version: { mtimeMs: 2, size: 0, createdMs: null } };
+  };
+  h.createGate = gate();
+  const pRetry = flow.leave();
+  await new Promise((r) => setImmediate(r));
+  b.focusTitle(); // user clicked back into title field before retry resolved
+  h.createGate.go();
+  assert.equal(await pRetry, true);
+  assert.equal(title.value, "보고서 2");
+  assert.equal(title.dataset.value, "보고서 2");
+  title.blur();
+  await h.queue;
+  assert.deepEqual(h.renameCalls, [], "no spurious rename on blur after retry created deduplicated filename");
+  h.ipc.createDocument = origCreate;
+});
+
+test("titleFlow integration: doc-bound rename, post-save apply without blur, rename failure, discard/cancel, blank, and saved-doc switch", async () => {
+  const h = titleHarness();
+  const { b, title, titleFlow, gate } = h;
+
+  // (1) Draft "한" -> open other.md -> 저장 -> add "글" + blur during createDocument -> 한글.md created, other.md untouched, rename once.
+  h.disk.set("C:\\d\\other.md", "other-body");
+  h.openDraft();
+  type(title, "한");
+  h.dialogScript = ["save"];
+  h.createGate = gate();
+  const pOpen = h.openOther("other");
+  await new Promise((r) => setImmediate(r));
+  b.focusTitle();
+  type(title, "한글");
+  title.blur();
+  h.createGate.go();
+  await pOpen;
+  await h.queue;
+  assert.equal(h.session.path, "C:\\d\\other.md");
+  assert.equal(h.disk.get("C:\\d\\other.md"), "other-body");
+  assert.equal(h.disk.has("C:\\d\\한글.md"), true);
+  assert.equal(h.disk.has("C:\\d\\한.md"), false);
+  assert.deepEqual(h.renameCalls, [["C:\\d\\한.md", "한글"]]);
+
+  // (2) Ctrl+S, 저장 button, 보관 all apply in-flight title WITHOUT blur, and later blur does not rename again.
+  for (const [label, trigger, base, extra] of [
+    ["ctrl-s", () => h.serial(() => titleFlow.doSave())(), "가", "나"],
+    ["button", () => b.el.querySelector('[data-slot="mode"]').click(), "다", "라"],
+    ["archive", () => b.el.querySelector('[data-slot="archive"]').click(), "마", "바"],
+  ]) {
+    h.renameCalls.length = 0;
+    h.openDraft();
+    type(title, base);
+    h.createGate = gate();
+    trigger();
+    await Promise.resolve();
+    type(title, base + extra);
+    h.createGate.go();
+    await h.queue;
+    assert.equal(h.disk.has(`C:\\d\\${base + extra}.md`), true, `${label}: renamed without blur`);
+    assert.equal(h.disk.has(`C:\\d\\${base}.md`), false);
+    assert.equal(h.renameCalls.length, 1);
+    title.blur();
+    await h.queue;
+    assert.equal(h.renameCalls.length, 1, `${label}: later blur does not rename a second time`);
+  }
+  assert.deepEqual(h.archived, ["C:\\d\\마바.md"]);
+
+  // (3) Blank, whitespace, or same title typed during save does NOT rename.
+  for (const nextVal of ["", "   ", "그대로"]) {
+    h.renameCalls.length = 0;
+    h.disk.delete("C:\\d\\그대로.md");
+    h.openDraft();
+    type(title, "그대로");
+    h.createGate = gate();
+    const p = h.serial(() => titleFlow.doSave())();
+    await Promise.resolve();
+    type(title, nextVal);
+    h.createGate.go();
+    await p;
+    assert.deepEqual(h.renameCalls, [], `no rename for "${nextVal}"`);
+    assert.equal(h.disk.has("C:\\d\\그대로.md"), true);
+  }
+
+  // (4) Rename failure (alreadyExists) keeps saved file, does not overwrite existing file, stays on saved doc, and next leave succeeds.
+  h.disk.set("C:\\d\\충돌.md", "existing-keep");
+  h.renameCalls.length = 0; h.notices.length = 0;
+  h.openDraft();
+  type(title, "임시");
+  h.dialogScript = ["save"];
+  h.createGate = gate();
+  const pFailRename = h.openOther("other");
+  await new Promise((r) => setImmediate(r));
+  b.focusTitle();
+  type(title, "충돌");
+  title.blur(); // queued blur must also NOT trigger a second rename/error
+  h.createGate.go();
+  await pFailRename;
+  await h.queue;
+  assert.equal(h.session.path, "C:\\d\\임시.md", "stayed on saved file after rename failure");
+  assert.equal(h.disk.get("C:\\d\\충돌.md"), "existing-keep", "existing file was not overwritten");
+  assert.equal(h.notices.length, 1, "one error notice, no duplicate from queued blur");
+  assert.equal(title.value, "임시");
+  h.createGate = null;
+  await h.openOther("other");
+  assert.equal(h.session.path, "C:\\d\\other.md", "next leave is not blocked");
+
+  // (5) "저장 안 함": typing and blurring while discarding does NOT affect next Document or disk.
+  h.renameCalls.length = 0;
+  h.openDraft({ recovered: true });
+  type(title, "버릴것");
+  h.dialogScript = ["discard"];
+  h.deleteGate = gate();
+  const pDisc = h.openOther("other");
+  await new Promise((r) => setImmediate(r));
+  b.focusTitle();
+  type(title, "버리는중입력");
+  title.blur();
+  h.deleteGate.go();
+  await pDisc;
+  await h.queue;
+  assert.equal(h.session.path, "C:\\d\\other.md");
+  assert.equal(h.disk.has("C:\\d\\버리는중입력.md"), false);
+  assert.deepEqual(h.renameCalls, []);
+  h.deleteGate = null;
+
+  // (6) "취소": keeps typed title on Draft.
+  h.openDraft();
+  type(title, "취소유지");
+  h.dialogScript = ["cancel"];
+  await h.openOther("other");
+  assert.equal(h.session.path, null);
+  assert.equal(h.session.title, "취소유지");
+  assert.equal(title.value, "취소유지");
+
+  // (7) Saved Document: editing title and pressing Tab while openOther is in flight never renames the newly opened Document.
+  h.disk.set("C:\\d\\docB.md", "B");
+  h.openSaved("docA", "A");
+  h.session.edit();
+  h.syncBar();
+  h.renameCalls.length = 0;
+  h.openGate = gate();
+  const pOpenB = h.openOther("docB");
+  await new Promise((r) => setImmediate(r));
+  b.focusTitle();
+  type(title, "stale-for-A");
+  title.blur();
+  h.openGate.go();
+  await pOpenB;
+  await h.queue;
+  assert.equal(h.session.path, "C:\\d\\docB.md");
+  assert.equal(h.disk.get("C:\\d\\docB.md"), "B");
+  assert.equal(h.disk.has("C:\\d\\stale-for-A.md"), false);
+  assert.deepEqual(h.renameCalls, [], "stale blur from docA is dropped once docB opened");
+});
+
+test("regression 1: typing (with or without blur) during a failed Draft save is preserved on retry for openOther and closeWindow", async () => {
+  for (const [withBlur, viaClose] of [[true, false], [false, false], [true, true]]) {
+    const h = titleHarness();
+    const { b, title, flow, gate } = h;
+    h.disk.set("C:\\d\\other.md", "other-body");
+    h.openDraft();
+    type(title, "한");
+    h.dialogScript = ["save", "retry"];
+    let calls = 0;
+    const origCreate = h.ipc.createDocument;
+    h.ipc.createDocument = async (dir, tName, text) => {
+      calls++;
+      if (calls === 1) {
+        if (h.createGate) await h.createGate.p;
+        throw { code: "writeFailed" };
+      }
+      return origCreate(dir, tName, text);
+    };
+    h.createGate = gate();
+    const p = viaClose ? h.serial(() => flow.closeWindow())() : h.openOther("other");
+    await new Promise((r) => setImmediate(r));
+    b.focusTitle();
+    type(title, "한글");
+    if (withBlur) title.blur();
+    h.createGate.go();
+    await p;
+    await h.queue;
+    assert.equal(h.disk.has("C:\\d\\한글.md"), true, `withBlur=${withBlur} viaClose=${viaClose}: retry saved 한글.md`);
+    assert.equal(h.disk.has("C:\\d\\한.md"), false, `withBlur=${withBlur} viaClose=${viaClose}: stale 한.md not created`);
+  }
+});
+
+test("regression 2: rename failure blocks already-queued leave and closeWindow, then allows a fresh request", async () => {
+  const h = titleHarness();
+  const { title, titleFlow, flow, gate } = h;
+  h.disk.set("C:\\d\\충돌.md", "keep-conflict");
+  h.disk.set("C:\\d\\other.md", "keep-other");
+  h.openDraft();
+  type(title, "한");
+  h.createGate = gate();
+  const pSave = h.serial(() => titleFlow.doSave())();
+  await Promise.resolve();
+  type(title, "충돌");
+  const pQueuedLeave = h.openOther("other"); // queued before rename fails
+  const closeEvent = { preventDefault() {} };
+  flow.requestClose(closeEvent);             // closeWindow also queued before rename fails
+  h.createGate.go();
+  await pSave;
+  await pQueuedLeave;
+  await h.queue;
+  assert.equal(h.session.path, "C:\\d\\한.md", "queued openOther was blocked after rename failure");
+  assert.equal(h.destroyed, 0, "queued closeWindow was blocked after rename failure");
+  assert.equal(h.disk.get("C:\\d\\충돌.md"), "keep-conflict");
+
+  // Fresh close request after the failure succeeds (closeQueued and closing were not stuck).
+  flow.requestClose(closeEvent);
+  await new Promise((r) => setImmediate(r));
+  await h.queue;
+  assert.equal(h.destroyed, 1, "fresh closeWindow after failure closes the window");
+});
+
+test("regression 3: reverting title back to baseline during save (한 -> 한글 Tab -> 한 Tab) does not rename to 한글", async () => {
+  const h = titleHarness();
+  const { b, title, titleFlow, gate } = h;
+  h.openDraft();
+  type(title, "한");
+  h.createGate = gate();
+  const pSave = h.serial(() => titleFlow.doSave())();
+  await Promise.resolve();
+  type(title, "한글");
+  title.blur();
+  b.focusTitle();
+  type(title, "한");
+  title.blur();
+  h.createGate.go();
+  await pSave;
+  await h.queue;
+  assert.equal(h.disk.has("C:\\d\\한.md"), true);
+  assert.equal(h.disk.has("C:\\d\\한글.md"), false, "reverted title must not rename to 한글.md");
+  assert.deepEqual(h.renameCalls, []);
+});
+
+test("regression 4: blur after #create sets path while deleteDraftRecovery is awaited is still applied", async () => {
+  const h = titleHarness();
+  const { title, titleFlow, gate } = h;
+  h.openDraft({ recovered: true });
+  type(title, "한");
+  h.deleteGate = gate();
+  const pSave = h.serial(() => titleFlow.doSave())();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.session.path, "C:\\d\\한.md", "#create already set session.path before deleteDraftRecovery finished");
+  type(title, "한글");
+  title.blur();
+  h.syncBar(); // external refresh overwrites unfocused title field during recovery delete
+  h.deleteGate.go();
+  await pSave;
+  await h.queue;
+  assert.equal(h.disk.has("C:\\d\\한글.md"), true, "blur during deleteDraftRecovery renamed file to 한글.md");
+  assert.equal(h.disk.has("C:\\d\\한.md"), false);
+});
+
+test("Draft save interleaving matrix: triggers x timings x actions x outcomes", async () => {
+  const triggers = ["ctrl-s", "leave-save", "archive"];
+  const timings = ["before-create", "during-recovery", "during-rename"];
+  const actions = ["type-blur", "type-noblur", "revert-blur", "external-refresh", "queued-leave"];
+  const outcomes = ["create-ok-rename-ok", "create-ok-rename-fail", "create-fail-retry", "create-fail-cancel"];
+  let ran = 0;
+
+  for (const trigger of triggers) {
+    for (const timing of timings) {
+      for (const action of actions) {
+        for (const outcome of outcomes) {
+          // Exclude meaningless combinations:
+          // 1) create-fail-retry / create-fail-cancel only exist on leave-save (ctrl-s / archive have no retry/cancel dialog).
+          if ((outcome === "create-fail-retry" || outcome === "create-fail-cancel") && trigger !== "leave-save") continue;
+          // 2) On create-fail-*, create never succeeds so during-recovery and during-rename phases never happen.
+          if ((outcome === "create-fail-retry" || outcome === "create-fail-cancel") && timing !== "before-create") continue;
+          // 3) create-ok-rename-fail requires a rename to actually be attempted (not revert-blur / external-refresh / queued-leave alone on before-create/during-recovery).
+          if (outcome === "create-ok-rename-fail" && timing !== "during-rename" && !["type-blur", "type-noblur"].includes(action)) continue;
+
+          ran++;
+          const label = `${trigger} | ${timing} | ${action} | ${outcome}`;
+          const h = titleHarness();
+          const { b, title, titleFlow, gate } = h;
+          h.disk.set("C:\\d\\other.md", "other-exact");
+          if (outcome === "create-ok-rename-fail") h.disk.set("C:\\d\\충돌.md", "conflict-exact");
+          h.openDraft({ recovered: true });
+          type(title, "한");
+
+          const targetTitle = outcome === "create-ok-rename-fail" ? "충돌" : (timing === "during-rename" ? "한글2" : "한글");
+          let createCalls = 0;
+          const origCreate = h.ipc.createDocument;
+          h.ipc.createDocument = async (dir, tName, text) => {
+            createCalls++;
+            if ((outcome === "create-fail-retry" || outcome === "create-fail-cancel") && createCalls === 1) {
+              if (h.createGate) await h.createGate.p;
+              throw { code: "writeFailed" };
+            }
+            return origCreate(dir, tName, text);
+          };
+
+          if (timing === "before-create") h.createGate = gate();
+          if (timing === "during-recovery") h.deleteGate = gate();
+          if (timing === "during-rename") {
+            h.createGate = gate();
+            h.renameGate = gate();
+          }
+          if (trigger === "leave-save") {
+            h.dialogScript = outcome === "create-fail-retry" ? ["save", "retry"]
+              : outcome === "create-fail-cancel" ? ["save", "cancel"]
+              : ["save"];
+          }
+
+          const startOp = () => {
+            if (trigger === "ctrl-s") return h.serial(() => titleFlow.doSave())();
+            if (trigger === "archive") return b.el.querySelector('[data-slot="archive"]').click();
+            return h.openOther("other");
+          };
+          const p = startOp();
+          await new Promise((r) => setImmediate(r));
+
+          if (timing === "during-rename") {
+            // Trigger an initial rename ("한" -> "중간") so renameDocument is entered, then pause inside renameGate.
+            b.focusTitle();
+            type(title, "중간");
+            h.createGate.go();
+            await new Promise((r) => setImmediate(r));
+            await new Promise((r) => setImmediate(r));
+          }
+
+          const baseForRevert = timing === "during-rename" ? "중간" : "한";
+          if (action === "type-blur") {
+            b.focusTitle();
+            type(title, targetTitle);
+            title.blur();
+          } else if (action === "type-noblur") {
+            b.focusTitle();
+            type(title, targetTitle);
+          } else if (action === "revert-blur") {
+            b.focusTitle();
+            type(title, "임시변경");
+            title.blur();
+            b.focusTitle();
+            type(title, baseForRevert);
+            title.blur();
+          } else if (action === "external-refresh") {
+            h.syncBar();
+          } else if (action === "queued-leave") {
+            h.openOther("other");
+          }
+
+          if (timing === "before-create") h.createGate.go();
+          if (timing === "during-recovery") h.deleteGate.go();
+          if (timing === "during-rename") {
+            // For rename-fail during-rename, make the first or second rename collide.
+            if (outcome === "create-ok-rename-fail" && !["type-blur", "type-noblur"].includes(action)) h.renameFail = "invalidName";
+            h.renameGate.go();
+          }
+
+          await p;
+          await h.queue;
+
+          // Universal invariant: other.md is NEVER renamed or modified.
+          assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact", `${label}: other.md unchanged`);
+          if (outcome === "create-ok-rename-fail") {
+            assert.equal(h.disk.get("C:\\d\\충돌.md"), "conflict-exact", `${label}: conflict file untouched`);
+          }
+
+          const draftFiles = [...h.disk.keys()].filter((k) => k !== "C:\\d\\other.md" && k !== "C:\\d\\충돌.md");
+          if (outcome === "create-fail-cancel") {
+            assert.deepEqual(draftFiles, [], `${label}: cancel created no file`);
+            assert.equal(h.session.path, null, `${label}: Draft stays open`);
+            const expectedTitle = (action === "type-blur" || action === "type-noblur") ? targetTitle : "한";
+            assert.equal(h.session.title, expectedTitle, `${label}: cancel kept last committed title`);
+          } else if (outcome === "create-ok-rename-fail") {
+            assert.ok(h.notices.length >= 1, `${label}: rename failure raised notice`);
+            assert.equal(draftFiles.length, 1, `${label}: exactly one saved file remains`);
+            assert.equal(h.session.path, draftFiles[0], `${label}: stayed on saved file`);
+          } else {
+            const expectedFinal = (action === "type-blur" || action === "type-noblur") ? targetTitle : baseForRevert;
+            assert.deepEqual(draftFiles, [`C:\\d\\${expectedFinal}.md`], `${label}: exactly one file with final committed title`);
+            if (trigger === "leave-save" || action === "queued-leave") {
+              assert.equal(h.session.path, "C:\\d\\other.md", `${label}: other.md opened after save`);
+            } else if (trigger === "archive") {
+              assert.deepEqual(h.archived, [`C:\\d\\${expectedFinal}.md`], `${label}: archived final file`);
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(ran >= 60, `matrix ran ${ran} valid combinations`);
+});
+
+test("regression busy-queue 1: Draft blur while queue is busy with Ctrl+S does not later overwrite a newer title", async () => {
+  const h = titleHarness();
+  const { b, title, titleFlow, gate } = h;
+  h.openDraft();
+  type(title, "한");
+  const busy = gate();
+  h.serial(() => busy.p)();
+  h.serial(() => titleFlow.doSave())(); // Ctrl+S queued behind busy
+  title.blur();                         // blur while queue is busy
+  b.focusTitle();
+  type(title, "한글");                  // user edits to 한글 before queue drains
+  busy.go();
+  await h.queue;
+  assert.equal(h.disk.has("C:\\d\\한글.md"), true, "saved as 한글.md, not overwritten back to 한.md by a late queued rename");
+  assert.equal(h.disk.has("C:\\d\\한.md"), false);
+});
+
+test("regression busy-queue 2: Draft blur + refresh while openOther is queued behind busy queue still asks and saves", async () => {
+  const h = titleHarness();
+  const { title, gate } = h;
+  h.disk.set("C:\\d\\other.md", "other-exact");
+  h.openDraft();
+  type(title, "한");
+  const busy = gate();
+  h.serial(() => busy.p)();
+  h.dialogScript = ["save"];
+  const pOpen = h.openOther("other"); // queued behind busy
+  title.blur();                       // blur while queue is busy
+  h.syncBar();                        // external refresh must not revert the title field to "제목 없음"
+  busy.go();
+  await pOpen;
+  await h.queue;
+  assert.equal(h.disk.has("C:\\d\\한.md"), true, "Draft was saved as 한.md instead of silently discarded");
+  assert.equal(h.session.path, "C:\\d\\other.md");
+});
+
+test("regression busy-queue 3: Draft blur + refresh + refocus while queue is busy keeps the typed title on save", async () => {
+  const h = titleHarness();
+  const { b, title, titleFlow, gate } = h;
+  h.openDraft();
+  type(title, "한");
+  const busy = gate();
+  h.serial(() => busy.p)();
+  title.blur();
+  h.syncBar();
+  b.focusTitle();
+  busy.go();
+  await h.serial(() => titleFlow.doSave())();
+  await h.queue;
+  assert.equal(h.disk.has("C:\\d\\한.md"), true, "saved as 한.md, not 제목 없음.md");
+  assert.equal(h.disk.has("C:\\d\\제목 없음.md"), false);
+});
+
+/** Shared deterministic fuzz runner for random user/IPC orderings against the real title modules. */
+async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
+  const tick = () => new Promise((r) => setImmediate(r));
+  const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const conflict = mode === "conflict";
+  const decisions = mode === "decisions";
+  const VALUES = conflict ? ["한", "한글", "충돌", "충돌"]
+    : decisions ? ["한", "한글", "", "   "]
+    : ["한", "한글", "한나"];
+  const STEPS = decisions
+    ? ["type", "type", "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "close", "release", "busy"]
+    : ["type", "type", "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "close", "release", "busy"];
+
+  async function runOnce(steps, { failFirst, leaveChoice }) {
+    const h = titleHarness();
+    const { b, title, titleFlow, flow } = h;
+    const held = [];
+    const hold = (name) => new Promise((r) => held.push({ name, r }));
+    const orig = { ...h.ipc };
+    let creates = 0;
+    h.ipc.createDocument = async (...a) => {
+      creates++;
+      await hold("create");
+      if (failFirst && creates === 1) throw { code: "writeFailed" };
+      if (h.disk.has(`C:\\d\\${a[1]}.md`)) a[1] = `${a[1]} 2`;
+      return orig.createDocument(...a);
+    };
+    if (conflict) h.disk.set("C:\\d\\충돌.md", "conflict-exact");
+    let leaveAfterFailure = false;
+    let discardedByDialog = false;
+    let cancelledByDialog = false;
+    let explicitSave = false;
+    h.ipc.renameDocument = async (...a) => { await hold("rename"); return orig.renameDocument(...a); };
+    h.ipc.deleteDraftRecovery = async () => { await hold("recovery"); };
+    h.dialogScript = {
+      shift: () => {
+        h.asked = (h.asked ?? 0) + 1;
+        if (decisions && leaveChoice !== "save") {
+          if (leaveChoice === "discard") discardedByDialog = true;
+          if (leaveChoice === "cancel") cancelledByDialog = true;
+          return leaveChoice;
+        }
+        return h.asked === 1 || !failFirst ? "save" : "retry";
+      },
+    };
+    h.disk.set("C:\\d\\other.md", "other-exact");
+    h.openDraft({ recovered: true });
+    const doc = titleFlow.shownDoc;
+    type(title, "한");
+    let last = "한";
+    const trace = ["type:한"];
+    let since = ["한"], confirmed = title.dataset.value ?? "";
+    const escapeBad = [];
+    const mine = () => titleFlow.shownDoc === doc && !title.readOnly && !title.disabled;
+
+    for (const [s, v] of steps) {
+      if (s === "type") {
+        if (!mine() || document.activeElement !== title) continue;
+        type(title, v); last = v; since.push(v); trace.push(`type:${JSON.stringify(v)}`);
+      } else if (s === "blur") {
+        if (document.activeElement !== title) continue;
+        title.blur(); trace.push("blur"); since = []; confirmed = last;
+      } else if (s === "enter") {
+        if (!mine() || document.activeElement !== title) continue;
+        key(title, "Enter"); trace.push("Enter"); since = []; confirmed = last;
+      } else if (s === "escape") {
+        if (!mine() || document.activeElement !== title) continue;
+        const reverted = title.dataset.value ?? "";
+        key(title, "Escape");
+        if (since.length) {
+          const norm = (x) => x.trim() || "제목 없음";
+          if (!h.notices.length && ![confirmed, ...since].map(norm).includes(norm(reverted))) {
+            escapeBad.push(`Escape went to ${reverted}, confirmed=${confirmed}`);
+          }
+          last = reverted;
+        }
+        since = []; confirmed = last;
+        trace.push(`Escape(->${reverted})`);
+      } else if (s === "focus") {
+        if (titleFlow.shownDoc !== doc || title.disabled || document.activeElement === title) continue;
+        title.focus(); trace.push(`focus(field=${title.value}${title.readOnly ? " readOnly" : ""})`);
+      } else if (s === "refresh") {
+        h.syncBar(); trace.push("refresh");
+      } else if (s === "save") {
+        explicitSave = true; h.serial(() => titleFlow.doSave())(); trace.push("Ctrl+S");
+      } else if (s === "archive") {
+        explicitSave = true; b.el.querySelector('[data-slot="archive"]').click(); trace.push("archive");
+      } else if (s === "leave") {
+        if (h.notices.length) leaveAfterFailure = true;
+        h.openOther("other"); trace.push("open other");
+      } else if (s === "close") {
+        if (h.notices.length) leaveAfterFailure = true;
+        flow.requestClose({ preventDefault() {} }); trace.push("close window");
+      } else if (s === "busy") {
+        h.serial(() => hold("busy"))(); trace.push("queue busy");
+      } else if (s === "release") {
+        const g = held.shift(); if (!g) continue; g.r(); trace.push(`release ${g.name}`);
+      }
+      await tick();
+    }
+
+    trace.push("| drain");
+    const drain = async () => {
+      for (let quiet = 0; quiet < 4;) { const g = held.shift(); if (g) { g.r(); quiet = 0; } else quiet++; await tick(); }
+    };
+    await drain();
+    if (!decisions || leaveChoice === "save") {
+      if (titleFlow.shownDoc === doc && h.session?.path === null) { h.serial(() => titleFlow.doSave())(); await drain(); }
+      if (titleFlow.shownDoc === doc && h.session?.path === null) { h.serial(() => titleFlow.doSave())(); await drain(); }
+    }
+
+    const files = [...h.disk.keys()].filter((k) => k !== "C:\\d\\other.md" && !(conflict && k === "C:\\d\\충돌.md")).map((k) => k.slice(5, -3));
+    const bad = [...escapeBad];
+    const left = titleFlow.shownDoc !== doc || h.destroyed > 0;
+    if (!left && h.session?.path != null && title.value !== h.session.title) bad.push(`field shows ${title.value}, file is ${h.session.title}`);
+    const expectedNorm = last.trim() || "제목 없음";
+    if (h.disk.get("C:\\d\\other.md") !== "other-exact") bad.push("other.md changed");
+    if (conflict) {
+      if (h.disk.get("C:\\d\\충돌.md") !== "conflict-exact") bad.push("충돌.md changed");
+      if (expectedNorm === "제목 없음" && left && files.length === 0) return { bad, trace };
+      if (files.length !== 1) bad.push(`files=${JSON.stringify(files)}`);
+      const kept = files[0] === expectedNorm || (expectedNorm === "충돌" && files[0] === "충돌 2");
+      if (!kept && !h.notices.length) bad.push(`silent: files=${JSON.stringify(files)} expected=${expectedNorm}`);
+      if (!kept && left && !leaveAfterFailure) bad.push(`left after a failed rename: files=${JSON.stringify(files)} expected=${expectedNorm}`);
+      return { bad, trace };
+    }
+    if (decisions) {
+      if (files.length > 1) bad.push(`multiple files=${JSON.stringify(files)}`);
+      if (discardedByDialog && !explicitSave && files.length !== 0) bad.push(`discarded Draft still created files=${JSON.stringify(files)}`);
+      if (cancelledByDialog && !explicitSave && files.length !== 0) bad.push(`cancel created files=${JSON.stringify(files)}`);
+      return { bad, trace };
+    }
+    if (expectedNorm === "제목 없음" && left && files.length === 0) return { bad, trace };
+    if (files.length !== 1 || files[0] !== expectedNorm) bad.push(`files=${JSON.stringify(files)} expected=${expectedNorm}`);
+    return { bad, trace };
+  }
+
+  for (let seed = fromSeed + 1; seed <= fromSeed + runs; seed++) {
+    const r = rng(seed * 7919);
+    for (let i = 0; i < 5; i++) r();
+    const len = 2 + Math.floor(r() * 9);
+    const steps = Array.from({ length: len }, () => [STEPS[Math.floor(r() * STEPS.length)], VALUES[Math.floor(r() * VALUES.length)]]);
+    const leaveChoices = ["save", "discard", "cancel"];
+    const opt = {
+      failFirst: !decisions && r() < 0.3,
+      leaveChoice: decisions ? leaveChoices[Math.floor(r() * leaveChoices.length)] : "save",
+    };
+    let res = await runOnce(steps, opt);
+    if (!res.bad.length) continue;
+    let cur = steps;
+    for (let again = true; again;) {
+      again = false;
+      for (let i = 0; i < cur.length; i++) {
+        const next = cur.filter((_, j) => j !== i);
+        const rr = await runOnce(next, opt);
+        if (rr.bad.length) { cur = next; res = rr; again = true; break; }
+      }
+    }
+    assert.fail(`[mode=${mode} seed=${seed}${opt.failFirst ? " failFirst" : ""}] ${res.trace.join(" > ")} => ${res.bad.join("; ")}`);
+  }
+}
+
+test("fuzz title orderings (basic, conflict, decisions) with fixed seeds", async () => {
+  await runTitleFuzz({ mode: "basic", runs: 1500 });
+  await runTitleFuzz({ mode: "conflict", runs: 1500 });
+  await runTitleFuzz({ mode: "decisions", runs: 500 });
+});
+
+test("regression refocus-readonly: clicking (and Tabbing) read-only title during in-flight rename never reverts 한글.md back to 한.md across all 4 paths", async () => {
+  for (const trigger of ["save", "openOther", "closeWindow", "archive"]) {
+    for (const withTab of [false, true]) {
+      const h = titleHarness();
+      const { b, title, titleFlow, flow, gate } = h;
+      h.disk.set("C:\\d\\other.md", "other-exact");
+      h.openDraft();
+      type(title, "한");
+      h.createGate = gate();
+      h.renameGate = gate();
+      h.dialogScript = ["save"];
+      const p = trigger === "save" ? h.serial(() => titleFlow.doSave())()
+        : trigger === "openOther" ? h.openOther("other")
+        : trigger === "closeWindow" ? h.serial(() => flow.closeWindow())()
+        : b.el.querySelector('[data-slot="archive"]').click();
+      await new Promise((r) => setImmediate(r));
+      b.focusTitle();
+      type(title, "한글");
+      title.blur();
+      h.createGate.go();
+      // Wait for createDocument to finish and renameDocument to be entered (title is now readOnly).
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      h.syncBar();
+      assert.equal(title.readOnly, true, `${trigger}/${withTab}: title is readOnly while rename is in flight`);
+      title.focus(); // click read-only title without typing
+      if (withTab) title.blur();
+      h.renameGate.go();
+      await p;
+      await h.queue;
+      const draftFiles = [...h.disk.keys()].filter((k) => k !== "C:\\d\\other.md");
+      assert.deepEqual(draftFiles, ["C:\\d\\한글.md"], `${trigger}/withTab=${withTab}: file stays 한글.md`);
+      assert.equal(h.renameCalls.length, 1, `${trigger}/withTab=${withTab}: rename called exactly once`);
+      if (trigger === "save" || trigger === "archive") {
+        assert.equal(title.value, "한글", `${trigger}/withTab=${withTab}: title field shows 한글`);
+      }
+      assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact");
+    }
+  }
+});
+
+test("regression refocus-readonly: editing back to baseline still saves 한.md, and Escape during save keeps confirmed 한글", async () => {
+  // 1) Actually editing back to baseline ("한" -> "한글" Tab -> "한" Tab) still saves 한.md.
+  {
+    const h = titleHarness();
+    const { b, title, titleFlow, gate } = h;
+    h.openDraft();
+    type(title, "한");
+    h.createGate = gate();
+    const p = h.serial(() => titleFlow.doSave())();
+    await Promise.resolve();
+    type(title, "한글");
+    title.blur();
+    b.focusTitle();
+    type(title, "한");
+    title.blur();
+    h.createGate.go();
+    await p;
+    await h.queue;
+    assert.deepEqual([...h.disk.keys()], ["C:\\d\\한.md"]);
+    assert.equal(title.value, "한");
+    assert.equal(h.renameCalls.length, 0);
+  }
+  // 2) Confirming "한글" during save, refocusing, typing "임시", and pressing Escape restores "한글" (not "한").
+  {
+    const h = titleHarness();
+    const { b, title, titleFlow, gate } = h;
+    h.openDraft();
+    type(title, "한");
+    h.createGate = gate();
+    const p = h.serial(() => titleFlow.doSave())();
+    await Promise.resolve();
+    type(title, "한글");
+    title.blur();
+    h.syncBar(); // refresh during save must keep showing "한글"
+    assert.equal(title.value, "한글");
+    b.focusTitle();
+    type(title, "임시");
+    key(title, "Escape");
+    assert.equal(title.value, "한글", "Escape restores last confirmed title 한글, not initial 한");
+    h.createGate.go();
+    await p;
+    await h.queue;
+    assert.deepEqual([...h.disk.keys()], ["C:\\d\\한글.md"]);
+    assert.equal(title.value, "한글");
+  }
 });
 
 test("action bar: › holds what the bar hides, runs the action and closes; a compact bar holds everything", () => {

@@ -246,11 +246,15 @@ export function createExporter({ host, notice, invoke = (cmd, args) => window.__
           const plan = lib.notionRequest(doc.markdown, { title: doc.title, parentPageId: page.value.trim() });
           // Without a typed token Rust uses the stored one; a typed one is stored once Notion accepts it.
           const send = (body, appendTo = null) => invoke("export_notion", { token: typed || null, appendTo, body: JSON.stringify(body) });
+          // No reply: the user declined the new token in the Windows dialog. The form stays as it was.
+          const declined = () => { if (!stale(mine)) { busy = false; setStatus(line, ""); } };
           const created = await send(plan.create);
+          if (!created) return declined();
           if (created.status < 200 || created.status >= 300) throw new Error(replyError(created));
           const pageInfo = JSON.parse(created.body);
           for (const batch of plan.append) {
             const r = await send({ children: batch }, pageInfo.id);
+            if (!r) return declined();
             if (r.status < 200 || r.status >= 300) throw new Error(replyError(r));
           }
           if (stale(mine)) return;

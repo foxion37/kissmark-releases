@@ -89,6 +89,14 @@ The app bundles `kissmark-mcp` at `Contents/Helpers/kissmark-mcp` and the Claude
 | `recent_documents` | 최근 문서 조회 / List recent documents |
 | `search_documents` | 기록된 문서 검색 / Search recorded documents |
 
+macOS에서 연결된 에이전트는 MCP 도구 `search_documents`로 Kissmark에서 지금까지 연 문서의 제목과 본문을 검색하고, 찾은 문서의 경로, 제목, 본문 발췌를 받을 수 있습니다. `project`를 지정하지 않으면 다른 프로젝트에서 연 문서도 검색합니다. Windows 도우미에는 `search_documents`가 없습니다.
+
+On macOS, a connected agent can use the MCP tool `search_documents` to search the titles and text of documents opened in Kissmark so far, and receives each match's path, title and an excerpt of its text. Without `project`, the search also covers documents opened from other projects. The Windows helper has no `search_documents`.
+
+Windows에서 에이전트가 `review_status`와 `wait_for_review`로 검토를 읽을 수 있는 범위는 `kissmark-mcp.exe`의 작업 폴더(보통 에이전트를 실행한 위치)가 속한 Git 저장소 전체입니다. Git 저장소가 아니면 그 작업 폴더와 하위 폴더입니다. `reply_to_comment`도 같은 범위의 문서에만 답장합니다. macOS 도우미에는 이 범위 제한이 없어, 경로를 지정하면 다른 위치에 있는 문서의 검토도 읽습니다.
+
+On Windows, an agent can use `review_status` and `wait_for_review` to read reviews of documents anywhere in the Git repository that contains the working folder of `kissmark-mcp.exe` (usually where the agent was started). Outside a Git repository, the range is that working folder and its subfolders. `reply_to_comment` answers only on documents in the same range. The macOS helper has no such limit: given a path, it also reads the review of a document located elsewhere.
+
 설정 → 연결에서 후보를 검색하고 필요한 항목만 추가합니다. 설치와 MCP 등록은 CLI 안내를 확인한 뒤 사용자가 직접 승인합니다. 앱의 검색이나 목록 추가만으로 설치하거나 기존 세션을 강제로 바꾸지 않습니다.
 
 Use Settings → Connect to find candidates and add only the connections you want. Installation and MCP registration require the user's explicit CLI approval. Searching or adding a list entry does not install anything or forcibly change existing sessions.
