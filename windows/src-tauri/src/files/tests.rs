@@ -167,6 +167,60 @@
     }
 
     #[test]
+    fn a_verbatim_spelling_with_dots_is_refused_rather_than_collapsed() {
+        for p in [r"\\?\C:\a\link\..\b.md", r"\\?\C:\a\.\b.md", r"\\?\UNC\srv\share\..\b.md", r"\\?\C:\a\.."] {
+            assert!(links_elsewhere(Path::new(p), |_| true), "{p}");
+        }
+        for p in [r"C:\a\..\b.md", r"\\?\C:\a\b..md", r"\\?\C:\a\...\b.md", r"\\?\C:\a\.b\c.md"] {
+            assert!(!verbatim_with_dots(Path::new(p)), "{p}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_drive_and_volume_link_targets_are_local() {
+        for p in [r"C:\a", r"\\?\C:\a", r"\\?\Volume{0b1c2d3e}\a"] {
+            assert!(on_a_drive(Path::new(p)), "{p}");
+        }
+        for p in [r"\\srv\share\a", r"\\?\UNC\srv\share\a", r"\\.\pipe\a", r"\\?\GLOBALROOT\Device\Mup\srv\share", r"\a", "a"] {
+            assert!(!on_a_drive(Path::new(p)), "{p}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_link_to_a_share_is_refused_without_looking_the_share_up() {
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+        let t = tmp();
+        let root = t.path().join("root");
+        put(&root, r"notes\a.md", b"x");
+        let remote = r"\\km-no-such-host.invalid\share";
+        // Making a symlink needs developer mode or elevation.
+        if symlink_file(format!(r"{remote}\a.md"), root.join("remote.md")).is_err() {
+            return;
+        }
+        symlink_dir(remote, root.join("share")).unwrap();
+        // A local link that leads to one, and local links that stay on the drive.
+        symlink_file(r"..\remote.md", root.join(r"notes\chain.md")).unwrap();
+        symlink_file(r"notes\a.md", root.join("near.md")).unwrap();
+        symlink_dir(root.join("notes"), root.join("alias")).unwrap();
+        let s = state(&root);
+        let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+        // A lookup of this host would answer NotFound.
+        for p in ["remote.md", r"share\a.md", r"share\gone.md", r"notes\chain.md"] {
+            assert_eq!(s.read_document(&at(p)).unwrap_err(), OutsideFolder, "{p}");
+        }
+        // Collapsing this spelling would drop the link before it was ever read.
+        let dotted = format!(r"\\?\{}\share\..\notes\a.md", root.display());
+        assert_eq!(s.read_document(&dotted).unwrap_err(), OutsideFolder);
+        assert_eq!(s.list_dir(&at("share")).unwrap_err(), OutsideFolder);
+        assert!(Grant::from_saved(Path::new(&at("remote.md"))).unwrap().bind().is_none());
+        for p in ["near.md", r"alias\a.md"] {
+            assert_eq!(s.read_document(&at(p)).unwrap().text, "x", "{p}");
+        }
+    }
+
+    #[test]
     fn valid_name_rules() {
         for bad in ["", "CON", "con.md", "Nul", "aux.tar.gz", "COM1", "lpt9.md", "COM¹", "con .md", "a:b", "x.", "x ", "a/b", "a\\b", "a|b", "a?b", "a*b", "a<b", "a\"b", "tab\there"] {
             assert!(!valid_name(bad), "{bad:?} should be rejected");

@@ -11,6 +11,12 @@ import { t } from "./i18n.js";
  *   notice: (text: string) => void,
  *   refresh: () => void,                       // the bar and info follow the session
  *   updateEditor: () => void,                  // the editor shows the session's text
+ *   flushTitle?: () => void,                   // commits any uncommitted Draft title before commit()
+ *   captureTitle?: () => unknown,              // remembers the Draft title field value before an async discard
+ *   syncTitle?: (snap: unknown) => void,       // syncs the title field to the session if the user did not edit it since captureTitle()
+ *   beginDraftSave?: () => unknown,            // starts tracking an in-flight Draft save
+ *   finishDraftSave?: (save: unknown, ok: boolean) => Promise<boolean>, // settles Draft title after save succeeds or fails
+ *   shouldBlockLeave?: () => boolean,          // true when this queued leave predates a post-save rename failure
  *   failReasons: Record<string, string>,       // saveError -> text for the failed-write dialog
  *   openRecovered: (leftover: object) => Promise<void>,
  *   settle: () => Promise<void>,               // pending settings writes, before the window goes
@@ -28,8 +34,10 @@ export function createLeave(d) {
   // Leaves the open Document through the one commit path; false = the user kept it open (취소) or it could not be left.
   // A Draft with text asks 저장 / 저장 안 함 / 취소; a failed write asks 다시 시도 / 변경 내용 버리고 닫기 / 취소.
   async function leave() {
+    if (d.shouldBlockLeave?.()) return false;
     const session = d.session();
     if (!session) return true;
+    d.flushTitle?.();
     const done = await session.commit();
     d.refresh(); // the bar follows the session: never 저장 on a read-only editor
     if (done) {
@@ -37,6 +45,22 @@ export function createLeave(d) {
       return true;
     }
     return session.path === null ? draftDecision(session) : escapeFailure(session, () => session.commit());
+  }
+
+  async function saveWithTitleSync(session, saveFn) {
+    const wasDraft = session.path === null;
+    if (wasDraft) d.flushTitle?.();
+    const save = wasDraft ? (d.beginDraftSave ? d.beginDraftSave() : d.captureTitle?.()) : null;
+    const ok = await saveFn();
+    if (!wasDraft) return ok ? "saved" : "failed";
+    if (d.finishDraftSave) {
+      const synced = await d.finishDraftSave(save, ok);
+      if (!ok) return "failed";
+      return synced ? "saved" : "stay";
+    }
+    if (!ok) return "failed";
+    d.syncTitle?.(save);
+    return "saved";
   }
 
   async function draftDecision(session) {
@@ -47,15 +71,21 @@ export function createLeave(d) {
     });
     if (a === "discard") { await discarded(session); return true; }
     if (a !== "save") return false;
-    if (await session.save()) { d.refresh(); return true; }
-    return escapeFailure(session, () => session.save());
+    const saveDraft = () => saveWithTitleSync(session, () => session.save());
+    const result = await saveDraft();
+    if (result === "saved") { d.refresh(); return true; }
+    if (result === "stay") { d.refresh(); return false; }
+    return escapeFailure(session, saveDraft);
   }
 
   // After a discard the editor must show what the session holds: an action that then aborts (picker cancelled, read
   // failed) leaves the user on this Document, and the editor would otherwise keep the discarded text on screen.
   async function discarded(session) {
+    const wasDraft = session.path === null;
+    const titleSnap = wasDraft ? d.captureTitle?.() : null;
     await session.discard();
     d.updateEditor();
+    if (wasDraft) d.syncTitle?.(titleSnap);
     d.refresh();
   }
 
@@ -71,7 +101,9 @@ export function createLeave(d) {
       });
       if (a === "discard") { await discarded(session); return true; }
       if (a !== "retry") return false;
-      if (await retry()) { d.refresh(); return true; }
+      const result = await retry();
+      if (result === "saved" || result === true) { d.refresh(); return true; }
+      if (result === "stay") { d.refresh(); return false; }
     }
   }
 

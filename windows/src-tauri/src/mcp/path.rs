@@ -21,6 +21,10 @@ pub(crate) fn from_helper(raw: &str, cwd: &Path) -> Result<PathBuf, Reason> {
 pub(crate) fn validate_absolute(path: &Path) -> Result<PathBuf, Reason> {
     check_components(path)?;
     check_drive(path)?;
+    // Canonicalizing follows links: one that leads off the drives is refused before the server is contacted.
+    if crate::files::links_elsewhere(path, |_| false) {
+        return Err(Reason::InvalidPath);
+    }
     let canonical = fs::canonicalize(path).map_err(filesystem_error)?;
     check_components(&canonical)?;
     check_drive(&canonical)?;
@@ -96,6 +100,20 @@ mod tests {
         for path in [r"\\host\share\file.md", r"//host/share/file.md", r"\\?\C:\file.md", r"\\.\C:\file.md", r"C:file.md", r"\file.md", "NUL.md", "file.md:stream", "a\0.md"] {
             assert_eq!(from_helper(path, Path::new(r"C:\")), Err(Reason::InvalidPath), "{path}");
         }
+    }
+
+    #[test]
+    fn refuses_a_link_to_a_share_without_looking_the_share_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("remote.md");
+        // Making a symlink needs developer mode or elevation.
+        if std::os::windows::fs::symlink_file(r"\\km-no-such-host.invalid\share\note.md", &link).is_err() {
+            return;
+        }
+        // A lookup of this host would answer NotFound.
+        assert_eq!(from_helper("remote.md", dir.path()), Err(Reason::InvalidPath));
+        let dotted = PathBuf::from(format!(r"\\?\{}\remote.md\..\note.md", dir.path().display()));
+        assert_eq!(validate_absolute(&dotted), Err(Reason::InvalidPath));
     }
 
     #[test]

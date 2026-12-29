@@ -1,3 +1,31 @@
+# Kissmark 2.3.40 (56)
+
+## 한국어
+
+Windows에서 새 문서의 제목이 사라지던 문제를 고치고, 내보내기 연결을 바꿀 때 확인을 받습니다. macOS 앱의 동작은 2.3.39와 같습니다.
+
+- **Windows 새 문서 제목:** 제목 칸에 커서가 있는 채로 `Ctrl+S`를 누르면 입력한 제목 대신 `제목 없음.md`로 저장되던 문제를 고쳤습니다. 저장, 다른 문서로 이동, 보관은 제목 칸에 입력 중인 제목을 먼저 반영합니다.
+- **Windows 제목만 쓴 새 문서:** 제목을 바꾸고 본문은 비워 둔 새 문서를 떠날 때 묻지 않고 버리던 것을, 저장 / 저장 안 함 / 취소를 묻도록 바꿨습니다.
+- **Windows 저장 중 입력한 제목:** 새 문서가 저장되는 동안 입력한 제목이 그다음에 연 다른 문서의 이름을 바꿀 수 있던 문제를 고쳤습니다. 입력한 제목은 그 새 문서의 파일에 적용됩니다.
+- **Windows Notion, Google Drive 내보내기:** 새로 입력한 Notion 토큰으로 처음 보낼 때와 Google 계정 연결을 저장할 때 Windows 확인 창이 뜹니다. 기본 선택은 취소입니다. 이미 연결된 계정으로 내보낼 때는 뜨지 않습니다.
+- **Windows 폴더 안의 링크:** 폴더 안의 링크가 네트워크 공유를 가리키면 그 서버에 접속하지 않고 열기를 거절합니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 내려받습니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes lost titles of new documents on Windows and asks before an export connection changes. The macOS app behaves as in 2.3.39.
+
+- **Windows new document title:** pressing `Ctrl+S` while the cursor was still in the title field saved the document as `제목 없음.md` instead of the typed title. Fixed. Saving, opening another document and archiving first apply the title still in the field.
+- **Windows new document with only a title:** leaving a new document whose title was changed but whose text is empty discarded it without asking. It now asks Save / Don't Save / Cancel.
+- **Windows title typed during a save:** a title typed while a new document was being saved could rename the document opened next. Fixed: the title goes to the new document's own file.
+- **Windows Notion and Google Drive export:** a Windows confirmation window appears before a newly typed Notion token is used for the first time and before a Google account connection is stored. Cancel is the default. It does not appear when exporting with an account that is already connected.
+- **Windows links inside a folder:** when a link inside a folder points to a network share, Kissmark refuses to open it without contacting that server.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. Setup downloads WebView2 if it is missing. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.39 (55)
 
 ## 한국어

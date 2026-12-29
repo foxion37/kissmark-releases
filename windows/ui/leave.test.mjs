@@ -26,7 +26,7 @@ function fakeDialog(script) {
   };
 }
 
-function setup({ session = null, folder = {}, script = [], failReasons = {} } = {}) {
+function setup({ session = null, folder = {}, script = [], failReasons = {}, flushTitle, captureTitle, syncTitle, finishDraftSave } = {}) {
   const t = {
     session, folder, calls: [], dialog: fakeDialog(script), deleted: [], notices: [], opened: [], destroyed: 0, settled: 0,
     deleteFails: false,
@@ -38,6 +38,10 @@ function setup({ session = null, folder = {}, script = [], failReasons = {} } = 
     notice: (s) => t.notices.push(s),
     refresh: () => t.calls.push("refresh"),
     updateEditor: () => t.calls.push(`editor:${t.session.discards}`),
+    flushTitle: () => { t.calls.push("flushTitle"); flushTitle?.(); },
+    captureTitle: () => { t.calls.push("captureTitle"); return captureTitle ? captureTitle() : "snap"; },
+    syncTitle: (snap) => { t.calls.push(["syncTitle", snap]); syncTitle?.(snap); },
+    finishDraftSave: finishDraftSave ? async (snap) => { t.calls.push(["finishDraftSave", snap]); return finishDraftSave(snap); } : undefined,
     failReasons,
     openRecovered: async (r) => { t.opened.push(r.id); t.session = fakeSession({ path: null, text: r.text }); },
     settle: async () => { t.settled++; },
@@ -248,4 +252,83 @@ test("once closing, the offer does not start", async () => {
   t.flow.leftovers = [{ id: "a" }];
   await t.flow.offerRecovery();
   assert.equal(t.dialog.asked.length, 0);
+});
+
+test("leave flushes a pending title before commit, and syncs the title after Draft discard, save, or retry — never on a saved Document", async () => {
+  let titleDirty = false;
+  const makeDraft = (saves = [true]) => ({
+    path: null, saveError: null, isDirty: false, text: "", discards: 0,
+    async commit() { return !titleDirty; },
+    async save() { return saves.length > 1 ? saves.shift() : saves[0]; },
+    async discard() { this.discards++; titleDirty = false; },
+  });
+
+  // Draft discard captures title before discard and passes snapshot to syncTitle.
+  let t = setup({ session: makeDraft(), script: ["discard"], flushTitle: () => { titleDirty = true; }, captureTitle: () => "draft-snap" });
+  assert.equal(await t.flow.leave(), true);
+  assert.equal(t.calls[0], "flushTitle");
+  assert.ok(t.calls.includes("captureTitle"));
+  assert.deepEqual(t.calls.find((c) => Array.isArray(c)), ["syncTitle", "draft-snap"]);
+
+  // Draft save captures title before save and passes snapshot to syncTitle.
+  t = setup({ session: makeDraft([true]), script: ["save"], flushTitle: () => { titleDirty = true; }, captureTitle: () => "save-snap" });
+  assert.equal(await t.flow.leave(), true);
+  assert.deepEqual(t.calls.find((c) => Array.isArray(c)), ["syncTitle", "save-snap"]);
+
+  // Draft retry in escapeFailure captures title before retry and syncs on success.
+  let n = 0;
+  t = setup({ session: makeDraft([false, true]), script: ["save", "retry"], flushTitle: () => { titleDirty = true; }, captureTitle: () => `retry-${++n}` });
+  assert.equal(await t.flow.leave(), true);
+  assert.deepEqual(t.calls.filter((c) => Array.isArray(c)), [["syncTitle", "retry-2"]]);
+
+  // Saved Document discard and retry NEVER call captureTitle or syncTitle.
+  t = setup({ session: fakeSession({ commits: [false], saveError: "writeFailed" }), script: ["discard"] });
+  assert.equal(await t.flow.leave(), true);
+  assert.equal(t.calls.includes("captureTitle"), false);
+  assert.equal(t.calls.some((c) => Array.isArray(c)), false);
+
+  t = setup({ session: fakeSession({ commits: [false, true], saveError: "writeFailed" }), script: ["retry"] });
+  assert.equal(await t.flow.leave(), true);
+  assert.equal(t.calls.includes("captureTitle"), false);
+  assert.equal(t.calls.some((c) => Array.isArray(c)), false);
+});
+
+test("leave & closeWindow: finishDraftSave returning false stays on the saved Document without raising escapeFailure, and next leave succeeds", async () => {
+  let saved = false;
+  const session = {
+    get path() { return saved ? "C:\\d\\한.md" : null; },
+    saveError: null, isDirty: false, text: "", discards: 0,
+    async commit() { return saved; },
+    async save() { saved = true; return true; },
+    async discard() { this.discards++; },
+  };
+  const t = setup({
+    session, script: ["save"],
+    captureTitle: () => "snap-stay",
+    finishDraftSave: async () => false, // rename after save failed
+  });
+  assert.equal(await t.flow.leave(), false, "stays on the saved Document when post-save rename fails");
+  assert.equal(t.dialog.asked.length, 1, "does not raise the failed-write dialog after save already succeeded");
+  assert.deepEqual(t.calls.filter((c) => Array.isArray(c)), [["finishDraftSave", "snap-stay"]]);
+  // Next leave (e.g. closeWindow) succeeds because the Document is already saved and clean.
+  await t.flow.closeWindow();
+  assert.equal(t.destroyed, 1);
+});
+
+test("closeWindow: Draft save with finishDraftSave commits in-flight title before destroying the window", async () => {
+  const events = [];
+  const session = {
+    path: null, saveError: null, isDirty: false, text: "", discards: 0,
+    async commit() { return false; },
+    async save() { events.push("save"); return true; },
+    async discard() {},
+  };
+  const t = setup({
+    session, script: ["save"],
+    captureTitle: () => "한",
+    finishDraftSave: async (snap) => { events.push(`finish:${snap}`); return true; },
+  });
+  await t.flow.closeWindow();
+  assert.deepEqual(events, ["save", "finish:한"]);
+  assert.equal(t.destroyed, 1);
 });

@@ -9,7 +9,7 @@ export class DocumentSession {
   path = null; title; text; bom = false; mode = "read"; version = null; saveError = null;
   id; // names this session's recovery file
   #baseline = ""; // 변경 표시's baseline: the text when 수정 last started (at open until then; a Draft's is empty), or what the shell set
-  #orig; #ipc; #em; #dir = null; #timer = null; #chain = Promise.resolve();
+  #orig; #origTitle = ""; #ipc; #em; #dir = null; #timer = null; #chain = Promise.resolve();
   #writing = false; #mirrored = false; #mirrorTimer = null; #mirrorQ = Promise.resolve(); #recoveredFrom = null;
 
   // ipc: { writeDocument, createDocument, saveDraftRecovery, deleteDraftRecovery }; editorMode: { toRead, toEdit }
@@ -28,12 +28,18 @@ export class DocumentSession {
   // `recovered`: built from a leftover, so its file exists even when its text is empty and must go on discard.
   static draft({ ipc, editorMode, dir, title = t("제목 없음"), id, text = "", originalPath = null, recovered = false }) {
     const s = new DocumentSession(ipc, editorMode, id);
-    s.title = title; s.text = text; s.#orig = ""; s.#dir = dir; s.mode = "edit";
+    s.title = title; s.#origTitle = title; s.text = text; s.#orig = ""; s.#dir = dir; s.mode = "edit";
     s.#recoveredFrom = originalPath; s.#mirrored = recovered || text !== "";
     return s;
   }
 
   get isDirty() { return this.text !== this.#orig; }
+  get isTitleDirty() { return this.path === null && this.title !== this.#origTitle; }
+  // Updates a Draft's title; blank or whitespace-only falls back to the default title.
+  setDraftTitle(value) {
+    if (this.path !== null) return;
+    this.title = String(value ?? "").trim() || t("제목 없음");
+  }
   // A write is in flight: the disk may already hold it while `version` is still the one before (disk-watch.js).
   get isSaving() { return this.#writing; }
   get changeBaseline() { return this.#baseline; }
@@ -43,6 +49,7 @@ export class DocumentSession {
 
   #adopt(f) {
     this.path = f.path; this.title = titleFromPath(f.path);
+    this.#origTitle = this.title;
     this.text = this.#orig = f.text; this.bom = f.bom; this.version = f.version; this.saveError = null;
   }
 
@@ -142,8 +149,10 @@ export class DocumentSession {
   async #commit(createDraft) {
     clearTimeout(this.#timer); this.#timer = null;
     if (this.mode === "edit") { await this.#em.toRead(); this.mode = "read"; }
-    // a Draft without save() has no file to write; its text stays dirty
-    const ok = this.path === null ? (createDraft ? await this.#create() : !this.isDirty) : await this.#flush({ sendIfClean: true });
+    // a Draft without save() has no file to write; its text or title stays dirty
+    const ok = this.path === null
+      ? (createDraft ? await this.#create() : !this.isDirty && !this.isTitleDirty)
+      : await this.#flush({ sendIfClean: true });
     if (!ok) { this.mode = "edit"; await this.#em.toEdit(); }
     return ok;
   }
@@ -152,7 +161,9 @@ export class DocumentSession {
   // The recovery file goes with it.
   discard() {
     clearTimeout(this.#timer); this.#timer = null;
-    this.text = this.#orig; this.saveError = null;
+    this.text = this.#orig;
+    if (this.path === null) this.title = this.#origTitle;
+    this.saveError = null;
     return this.#queue(async () => {
       const ok = this.isDirty ? await this.#flush({ send: false }) : ((this.saveError = null), true);
       await this.#syncRecovery();

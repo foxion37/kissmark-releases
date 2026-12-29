@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSections, FolderTree, rowMenuItems } from "./sidebar.js";
+import { buildSections, createTreeReloader, FolderTree, rowMenuItems } from "./sidebar.js";
 import { togglePin } from "./settings.js";
 
 const f = (p, n) => ({ name: n, path: `${p}/${n}`, kind: "folder" });
@@ -123,4 +123,39 @@ test("toggling a recent Document moves it into Pinned and changes its row action
   assert.deepEqual(off.pinned, []);
   assert.deepEqual(off.recents.map((row) => row.path), [path]);
   assert.equal(pinLabel(false), "문서 고정");
+});
+
+test("createTreeReloader: a stale reload finishing late does not revive an old filename or selection", async () => {
+  const gates = [];
+  const snapshots = [
+    [d("/r", "한.md")],
+    [d("/r", "한글.md")],
+  ];
+  let call = 0;
+  const listDir = async () => {
+    const i = call++;
+    return new Promise((resolve) => gates.push(() => resolve(snapshots[i])));
+  };
+  const initialTree = new FolderTree("/r", async () => []);
+  await initialTree.toggle("/r");
+  let folder = { root: "/r", tree: initialTree };
+  let renders = 0;
+  const reloadTree = createTreeReloader({
+    getFolder: () => folder,
+    listDir,
+    onReloaded: () => { renders++; },
+  });
+
+  const pOld = reloadTree("/r/한.md");
+  const pNew = reloadTree("/r/한글.md");
+  // Newer reload finishes first, older reload finishes second.
+  gates[1]();
+  await pNew;
+  assert.deepEqual(folder.tree.rows().map((r) => [r.name, r.selected]), [["한글", true]]);
+  assert.equal(renders, 1);
+
+  gates[0]();
+  await pOld;
+  assert.deepEqual(folder.tree.rows().map((r) => [r.name, r.selected]), [["한글", true]], "stale reload was ignored");
+  assert.equal(renders, 1);
 });

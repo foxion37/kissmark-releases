@@ -30,28 +30,35 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 /// Tauri has no app ACL manifest here (build.rs declares none), so every window may call every app command.
-/// The window an invoke came from is checked instead. Preferences, connections and mirror folders are for
-/// Settings, most commands are for the shell, and both windows can read the system appearance, open the fixed
-/// release page and read or pick the archive folder.
+/// The window an invoke came from is checked instead, against the list of what that window's pages call
+/// (ui/commands.test.mjs). A command on neither list is refused everywhere, so a new one has to be listed on
+/// purpose. The editor frame shares the shell's label.
+const MAIN_COMMANDS: &[&str] = &[
+    "pick_folder", "list_dir", "existing", "load_settings", "save_settings", "open_settings",
+    "read_document", "document_version", "open_document", "close_document",
+    "write_document", "create_document", "rename_mirrored_document", "mirror_document",
+    "save_draft_recovery", "delete_draft_recovery", "list_draft_recovery",
+    "review_open", "review_action", "review_refresh",
+    "take_external_open", "finish_external_open", "finish_external_review",
+    "search_folder", "cancel_search", "reveal_in_explorer",
+    "archive_document", "archive_source", "pick_archive_folder",
+    "export_save", "export_notion", "export_google_device_code", "export_google_poll", "export_drive_upload",
+    "export_secret_has", "export_secret_delete", "export_open_link",
+    "system_appearance", "open_release_page",
+];
 const SETTINGS_COMMANDS: &[&str] = &[
     "load_preferences", "save_preferences", "show_localized_settings", "markdown_default_apps", "open_default_apps",
     "load_mirror", "pick_mirror_target", "remove_mirror_target", "send_mirror_all",
+    "list_connection_instances", "probe_connection_instance", "discover_connection_clients",
+    "load_connection_selections", "set_connection_selection", "connection_helper_path", "pick_connection_project",
+    "archive_folder", "pick_archive_folder",
+    "system_appearance", "open_release_page",
 ];
 
 fn allowed(window: &str, command: &str) -> bool {
-    if matches!(command, "system_appearance" | "open_release_page" | "archive_folder" | "pick_archive_folder") {
-        return matches!(window, "main" | settings::WINDOW);
-    }
-    if matches!(
-        command,
-        "list_connection_instances" | "probe_connection_instance" | "discover_connection_clients"
-            | "load_connection_selections" | "set_connection_selection" | "connection_helper_path" | "pick_connection_project"
-    ) {
-        return window == settings::WINDOW;
-    }
     match window {
+        "main" => MAIN_COMMANDS.contains(&command),
         settings::WINDOW => SETTINGS_COMMANDS.contains(&command),
-        "main" => !SETTINGS_COMMANDS.contains(&command),
         _ => false,
     }
 }
@@ -333,7 +340,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{allowed, app_page};
+    use super::{allowed, app_page, MAIN_COMMANDS, SETTINGS_COMMANDS};
+    use std::collections::BTreeSet;
 
     const EXPORT_COMMANDS: &[&str] = &[
         "export_save", "export_notion", "export_google_device_code", "export_google_poll", "export_drive_upload",
@@ -348,6 +356,19 @@ mod tests {
             .filter_map(|line| line.trim().strip_prefix("export::")?.strip_suffix(','))
             .collect();
         assert_eq!(registered, EXPORT_COMMANDS);
+    }
+
+    #[test]
+    fn every_registered_command_is_listed_for_a_window_and_the_reverse() {
+        let handler = include_str!("main.rs").split_once("generate_handler![").unwrap().1.split_once("]))").unwrap().0;
+        let registered: BTreeSet<&str> = handler
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(|line| line.trim_end_matches(',').rsplit("::").next().unwrap())
+            .collect();
+        let listed: BTreeSet<&str> = MAIN_COMMANDS.iter().chain(SETTINGS_COMMANDS).copied().collect();
+        assert_eq!(registered, listed);
     }
 
     #[test]
@@ -392,9 +413,13 @@ mod tests {
         }
         assert!(allowed("main", "mirror_document"));
         assert!(!allowed("settings", "mirror_document"));
-        for c in ["system_appearance", "open_release_page", "archive_folder", "pick_archive_folder"] {
+        for c in ["system_appearance", "open_release_page", "pick_archive_folder"] {
             assert!(allowed("main", c) && allowed("settings", c), "{c} is shared by both windows");
             assert!(!allowed("other", c), "{c}");
+        }
+        assert!(allowed("settings", "archive_folder") && !allowed("main", "archive_folder"));
+        for window in ["main", "settings", "other"] {
+            assert!(!allowed(window, "a_command_on_no_list"), "{window}");
         }
     }
 }

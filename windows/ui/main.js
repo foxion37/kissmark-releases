@@ -6,7 +6,7 @@ import { Surface } from "./surface.js";
 import { READY_TIMEOUT_SECONDS, SurfaceBridge } from "./surface-bridge.js";
 import { DocumentSession, titleFromPath } from "./session.js";
 import * as realIpc from "./ipc.js";
-import { buildSections, buildSearchField, FolderTree, listErrorText, movePath, renderSections, renderTree, SettingsStore } from "./sidebar.js";
+import { buildSections, buildSearchField, createTreeReloader, FolderTree, listErrorText, movePath, renderSections, renderTree, SettingsStore } from "./sidebar.js";
 import { normalizePath, sanitizeSidebarShortcut, textLintEnabled, togglePin, touchRecent } from "./settings.js";
 import { routeKey } from "./keys.js";
 import { DocumentZoom } from "./zoom.js";
@@ -16,9 +16,10 @@ import { buildDialog } from "./dialog.js";
 import { createExporter } from "./export.js";
 import { buildSearchSheet, SearchModel } from "./search.js";
 import { createLeave } from "./leave.js";
+import { createActionQueue, createTitleFlow } from "./title.js";
 import { mountSettings } from "./settings-window.js";
 import { createMirrorQueue, failureNotice, targetName } from "./mirror.js";
-import { createNoticeTimer, NOTICE_HIDE_MS, renameErrorText } from "./notices.js";
+import { createNoticeTimer, NOTICE_HIDE_MS } from "./notices.js";
 import { applyChrome, documentStyle, effectiveScheme, resolveSystemPalette, setEditorStyle, watchSystemAppearance } from "./style.js";
 import { createUpdateChecker, newVersionText, openReleaseFailedText, openReleasePage } from "./update.js";
 import { initI18n, t } from "./i18n.js";
@@ -41,7 +42,6 @@ const tokens = readTokens();
 
 let folder = null;              // { root, name, tree }
 let session = null;             // DocumentSession | null
-let shownDoc = 0;               // bumped when a different Document (or Draft) replaces the open one; not on rename or a Draft save
 let shellMode = "read";         // what the editor was last told; the session's mode lags it inside commit()
 let viewMode = "render";
 let sourceOnly = false;         // the open Document is above the size limit: 코드 보기 only, the toggle is disabled
@@ -62,11 +62,11 @@ $("main").addEventListener("mousedown", (e) => {
 });
 
 // ---- one queue for every action that can leave or replace the open Document ----
-let queue = Promise.resolve();
-const serial = (fn) => (...a) => (queue = queue.then(() => fn(...a)).then(() => flow.offerRecovery()).catch((e) => console.error(e)));
+const actionQueue = createActionQueue({ onSettled: () => flow.offerRecovery() });
+const serial = actionQueue.serial;
 // Waits for what is queued (a rename the title field's blur just scheduled) without joining the queue: a clipboard write
 // that hangs on a permission prompt must not hold up every other action.
-const afterQueue = (fn) => async (...args) => { await queue; return fn(...args); };
+const afterQueue = actionQueue.afterQueue;
 
 // ---- settings (shape: `Settings` in src-tauri/src/settings.rs): one chained save queue; a failed load starts from these ----
 const store = new SettingsStore({
@@ -254,7 +254,7 @@ async function unload() {
   setDraftLoading(false);
   if (session?.path != null) await realIpc.closeDocument();
   review.clear();
-  session = null; shownDoc++; shellMode = "read"; viewMode = "render"; sourceOnly = false; changes.reset(); relative = null;
+  session = null; titleFlow.nextDoc(); shellMode = "read"; viewMode = "render"; sourceOnly = false; changes.reset(); relative = null;
   clearTimeout(readyTimer);
   bridge.didStartLoading();
   $("doc-error").hidden = true;
@@ -336,7 +336,8 @@ const bar = buildActionBar({
   toggleSidebar,
   toggleSearch,
   chooseFolder: serial(chooseFolder),
-  rename: serial(rename),
+  rename: (value, doc) => titleFlow.onBlurRename(value, doc),
+  onTitleBlur: (value, doc) => titleFlow.onTitleBlur(value, doc),
   new: serial(newDocument),
   source: () => { if (!session || sourceOnly) return; viewMode = viewMode === "source" ? "render" : "source"; bridge.update(current()); render(); },
   changes: toggleChanges,
@@ -358,7 +359,7 @@ function barState() {
     hasFolder: !!folder, folderName: folder?.name ?? null, hasDocument: !!session, hasFile: session?.path != null, showsChanges: changes.shows,
     canPin: session?.path != null && known.get(normalizePath(session.path)) !== false,
     pinned: session?.path != null && store.value.pinned.some((r) => normalizePath(r.path) === normalizePath(session.path)),
-    title: session?.title ?? "", doc: shownDoc, mode: shellMode, viewMode, sourceOnly, sidebarShown: sidebarPres.isVisible,
+    title: titleFlow.shownTitle(), doc: titleFlow.shownDoc, mode: shellMode, viewMode, sourceOnly, sidebarShown: sidebarPres.isVisible,
     searchShown: searchShown && !!folder, findShown: findModel.isPresented && !!session,
   };
 }
@@ -638,23 +639,49 @@ async function toggleFolder(path) {
 }
 
 // FolderTree has no reload: rebuild it, re-expanding what was open, to show a new or renamed file.
-async function reloadTree(select = null) {
-  if (!folder) return;
-  const open = folder.tree.rows().filter((r) => r.kind === "folder" && r.expanded).map((r) => r.path);
-  const tree = new FolderTree(folder.root, realIpc.listDir);
-  await tree.toggle(folder.root);
-  for (const p of open) await tree.toggle(p);
-  if (select) tree.select(select);
-  folder.tree = tree;
-  renderSidebar();
-  renderEmpty();
-}
+// Only the latest reload applies to folder.tree so an older reload finishing late never revives a stale filename.
+const reloadTree = createTreeReloader({
+  getFolder: () => folder,
+  listDir: realIpc.listDir,
+  onReloaded: () => { renderSidebar(); renderEmpty(); },
+});
 
 // ---- actions ----
+// Title synchronization, Draft save finalization and doc-bound rename: title.js.
+const titleFlow = createTitleFlow({
+  session: () => session,
+  bar: () => bar,
+  leave: () => leave(),
+  async renameFile(proposed) {
+    const from = session.path;
+    const file = await ipc.renameDocument(from, proposed);
+    session = DocumentSession.open(file, { ipc, editorMode, changeBaseline: session.changeBaseline });
+    relative = file.relative;
+    changeSettings((s) => movePath(s, from, file.path));
+    await review.open(session);
+    // The new name has no stored text yet: while a notice waits it is the baseline, else what is on screen.
+    review.markSeen(changes.notice ? session.changeBaseline : session.text);
+    await reloadTree(file.path);
+  },
+  notice,
+  failureText,
+  refresh,
+  render,
+  resumeEdit: () => startEdit({ resume: true }),
+  onTitleFailure: () => actionQueue.markFailure(),
+  serial,
+});
+
 // Leaving the open Document, the window close and the recovery offer: leave.js.
 const flow = createLeave({
   session: () => session, folder: () => folder, dialog: dlg, ipc: realIpc, notice, refresh,
   updateEditor: () => bridge.update(current()),
+  flushTitle: titleFlow.flushDraftTitle,
+  captureTitle: titleFlow.captureDraftTitle,
+  syncTitle: titleFlow.syncDraftTitle,
+  beginDraftSave: titleFlow.beginDraftSave,
+  finishDraftSave: titleFlow.finishDraftSave,
+  shouldBlockLeave: () => actionQueue.isStaleAfterFailure(),
   failReasons: FAIL_REASON, openRecovered,
   settle: () => store.idle(), destroy: async () => { await mirrorQueue.idle(); await win.destroy(); }, serial,
 });
@@ -744,7 +771,7 @@ async function openDocument(path, { reload = false, outside = false, load = real
   const kept = reload && outside
     ? { viewMode, baseline: changes.reloadedOutside({ baseline: session.changeBaseline, shown: reloadText, huge: sourceOnly || isSourceOnly(file.text) }) } : null;
   if (!kept) changes.reset();
-  session = DocumentSession.open(file, { ipc, editorMode, changeBaseline: kept?.baseline }); shownDoc++;
+  session = DocumentSession.open(file, { ipc, editorMode, changeBaseline: kept?.baseline }); titleFlow.nextDoc();
   relative = file.relative;
   sourceOnly = isSourceOnly(file.text);
   shellMode = "read"; viewMode = sourceOnly ? "source" : (kept?.viewMode ?? "render");
@@ -782,7 +809,7 @@ async function newDocument() {
   if (session?.path != null) await realIpc.closeDocument();
   review.clear();
   resetFind();
-  session = DocumentSession.draft({ ipc, editorMode, dir: folder.root }); shownDoc++;
+  session = DocumentSession.draft({ ipc, editorMode, dir: folder.root }); titleFlow.nextDoc();
   sourceOnly = false; changes.reset();
   shellMode = "edit"; viewMode = "render";
   folder.tree.select(null);
@@ -799,7 +826,7 @@ async function openRecovered(r) {
   review.clear();
   resetFind();
   const title = r.originalPath ? titleFromPath(r.originalPath) : undefined;
-  session = DocumentSession.draft({ ipc, editorMode, dir: folder.root, title, id: r.id, text: r.text, originalPath: r.originalPath, recovered: true }); shownDoc++;
+  session = DocumentSession.draft({ ipc, editorMode, dir: folder.root, title, id: r.id, text: r.text, originalPath: r.originalPath, recovered: true }); titleFlow.nextDoc();
   sourceOnly = false; changes.reset();
   shellMode = "edit"; viewMode = "render";
   folder.tree.select(null);
@@ -830,16 +857,9 @@ function startEdit(opts) {
   refresh();
 }
 
-// 저장 returns to Read Mode through commit(); a failed write has already put the editor back in Edit Mode.
-async function doSave() {
-  if (!session) return;
-  if (!(await session.save())) notice(failureText());
-  render();
-}
-
 async function toggleMode() {
   if (!session) return;
-  if (session.mode === "edit") await doSave();
+  if (session.mode === "edit") await titleFlow.doSave();
   else startEdit();
 }
 
@@ -864,7 +884,7 @@ async function archiveDocument(path = session?.path) {
     active = !!session && path === openPath;
     wasEditing = active && session.mode === "edit";
     if (active && (wasEditing || path === null)) {
-      if (!(await session.save())) { notice(failureText()); return; }
+      if (!(await titleFlow.saveActive())) return;
       path = session.path;
     }
     if (path == null) return;
@@ -909,30 +929,6 @@ async function revealInExplorer(path = session?.path) {
   }
 }
 
-async function rename(value) {
-  if (!session) return;
-  const proposed = value.trim();
-  if (session.path === null) { session.title = proposed || t("제목 없음"); refresh(); return; }
-  if (!proposed || proposed === session.title) { refresh(); return; }
-  const wasEditing = session.mode === "edit";
-  if (!(await leave())) return;
-  try {
-    const from = session.path;
-    const file = await realIpc.renameDocument(from, proposed);
-    session = DocumentSession.open(file, { ipc, editorMode, changeBaseline: session.changeBaseline });
-    relative = file.relative;
-    changeSettings((s) => movePath(s, from, file.path));
-    await review.open(session);
-    // The new name has no stored text yet: while a notice waits it is the baseline, else what is on screen.
-    review.markSeen(changes.notice ? session.changeBaseline : session.text);
-    await reloadTree(file.path);
-  } catch (e) {
-    notice(t("이름을 바꾸지 못했습니다. %@", renameErrorText(e?.code)));
-  }
-  if (wasEditing) startEdit({ resume: true });
-  render();
-}
-
 // ---- keys: one capture-phase handler on the shell window and on every editor frame ----
 async function openSettings() {
   try {
@@ -947,7 +943,7 @@ const KEY_ACTIONS = {
   openFolder: serial(chooseFolder),
   newDocument: serial(newDocument),
   edit: serial(async () => startEdit()),
-  save: serial(doSave),
+  save: serial(titleFlow.doSave),
   find: openFind,
   findNext: () => stepFind(1),
   findPrevious: () => stepFind(-1),
@@ -999,12 +995,12 @@ win?.onCloseRequested(flow.requestClose);
 // `if (false) window.__kmShell = ...` (dead code, never runs); `tauri build --debug --config src-tauri/tauri.debug.conf.json`
 // defines it true. Undefined (plain `npm run build:ui`, node tests) also leaves window.__kmShell unset.
 if (typeof __KM_DEBUG__ !== "undefined" && __KM_DEBUG__) window.__kmShell = {
-  bridge, surface, session: () => session, folder: () => folder, mode: () => shellMode,
+  bridge, surface, ipc, session: () => session, folder: () => folder, mode: () => shellMode,
   store: () => store.value, find: findModel, sheet, dialog: dlg,
   /** For scripts/e2e.mjs: what Settings last sent, the Document zoom, and the sidebar the layout uses. */
   preferences: () => preferences, zoom: () => zoom.level, sidebar: () => ({ shown: sidebarPres.isVisible, width: sidebarWidth }),
   /** Resolves when every queued shell action (open, save, rename, close) has settled. */
-  idle: () => queue,
+  idle: () => actionQueue.queue,
 };
 
 const preferencesEvents = listen?.("preferences-changed", ({ payload }) => {

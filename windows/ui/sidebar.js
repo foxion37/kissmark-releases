@@ -444,3 +444,26 @@ export function buildSearchField({ onInput, onSubmit }) {
     focus() { input.focus(); },
   };
 }
+
+/**
+ * Rebuilds a Folder's tree while preserving expanded folders; if a newer reload starts before an older one finishes,
+ * the older result is discarded so it cannot restore a stale filename or selection.
+ */
+export function createTreeReloader({ getFolder, listDir, onReloaded }) {
+  let seq = 0;
+  return async function reloadTree(select = null) {
+    const current = getFolder();
+    if (!current) return;
+    const mySeq = ++seq;
+    const root = current.root;
+    const open = current.tree.rows().filter((r) => r.kind === "folder" && r.expanded).map((r) => r.path);
+    const tree = new FolderTree(root, listDir);
+    await tree.toggle(root);
+    for (const p of open) await tree.toggle(p);
+    const latest = getFolder();
+    if (mySeq !== seq || !latest || latest.root !== root) return;
+    if (select) tree.select(select);
+    latest.tree = tree;
+    onReloaded();
+  };
+}
