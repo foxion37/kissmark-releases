@@ -2866,6 +2866,120 @@ test("first", "draft.title-refocus-readonly", "clicking and Tabbing the read-onl
   }
 });
 
+test("first", "draft.title-ime-post-save", "IME composition still open when Draft Ctrl+S finishes keeps the committed title and handles Ctrl+N without commit", ["bar.title", "key.save", "key.newDocument"], async (X) => {
+  const { main } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-ime-post-save");
+  const otherFile = path.join(dir, "other.md");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(otherFile, "# Other\n\nkeep-other-exact\n");
+  const otherBytes = fs.readFileSync(otherFile);
+  let release = async () => {};
+  try {
+    await X.ensureFolder(dir);
+
+    // 1) Simulated WebView2 composition via CDP (not real Microsoft IME):
+    //    start composing "한그", press Ctrl+S while create_document is gated,
+    //    release create_document and wait for save to finish, then commit "한글".
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await X.typeDraft("ime post-save body");
+    await main.click("#bar .km-title");
+    await main.press("Ctrl+KeyA");
+    await main.cdp.send("Input.imeSetComposition", { text: "한그", selectionStart: 2, selectionEnd: 2 });
+    release = await gateCreateDocument(main);
+    await main.press("Ctrl+KeyS");
+    await main.waitFor("create_document in flight (ime post-save)", () => window.__e2eCreateStarted === true);
+    await release();
+    await X.waitDoc("한그.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+
+    // Now commit composition after save has finished.
+    await main.cdp.send("Input.insertText", { text: "한글" });
+    await X.waitDoc("한글.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const afterCommit = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return { value: title.value, dataset: title.dataset.value, readOnly: title.readOnly };
+    });
+    assert.deepEqual(afterCommit, { value: "한글", dataset: "한글", readOnly: true }, "post-save composition commit renamed the file and locked the title field");
+    assert.equal(fs.existsSync(path.join(dir, "한글.md")), true, "한글.md exists on disk after post-save composition commit");
+    assert.ok(fs.readFileSync(path.join(dir, "한글.md"), "utf8").includes("ime post-save body"), "한글.md keeps the Draft body");
+    assert.equal(fs.existsSync(path.join(dir, "한그.md")), false, "intermediate 한그.md was renamed away");
+    assert.equal(Buffer.compare(fs.readFileSync(otherFile), otherBytes), 0, "other.md is unchanged byte for byte");
+
+    // 2) Leave with Ctrl+N without committing composition after save has finished.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await X.typeDraft("ime leave-noblur body");
+    await main.click("#bar .km-title");
+    await main.press("Ctrl+KeyA");
+    await main.cdp.send("Input.imeSetComposition", { text: "메", selectionStart: 1, selectionEnd: 1 });
+    release = await gateCreateDocument(main);
+    await main.press("Ctrl+KeyS");
+    await main.waitFor("create_document in flight (ime leave-noblur)", () => window.__e2eCreateStarted === true);
+    await release();
+    await X.waitDoc("메.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    // Update composition after save finished, then leave with Ctrl+N without committing.
+    await main.cdp.send("Input.imeSetComposition", { text: "메모", selectionStart: 2, selectionEnd: 2 });
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal((await X.snap()).draft, true, "Ctrl+N opened a new Draft");
+    assert.equal(fs.existsSync(path.join(dir, "메모.md")), true, "메모.md exists on disk when leaving with Ctrl+N before composition commit");
+    assert.ok(fs.readFileSync(path.join(dir, "메모.md"), "utf8").includes("ime leave-noblur body"), "메모.md keeps the Draft body");
+    assert.equal(fs.existsSync(path.join(dir, "메.md")), false, "intermediate 메.md was renamed away");
+    assert.equal(Buffer.compare(fs.readFileSync(otherFile), otherBytes), 0, "other.md is unchanged byte for byte after Ctrl+N");
+
+    // 3) Repeated Ctrl+S (2x) while composing, then commit "두번글" and leave with Ctrl+N.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await X.typeDraft("ime double-save body");
+    await main.click("#bar .km-title");
+    await main.press("Ctrl+KeyA");
+    await main.cdp.send("Input.imeSetComposition", { text: "두번그", selectionStart: 3, selectionEnd: 3 });
+    await main.press("Ctrl+KeyS");
+    await X.waitDoc("두번그.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    await main.press("Ctrl+KeyS");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    await main.cdp.send("Input.insertText", { text: "두번글" });
+    await X.waitDoc("두번글.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(fs.existsSync(path.join(dir, "두번글.md")), true, "double Ctrl+S while composing still renames to 두번글.md on commit");
+    assert.ok(fs.readFileSync(path.join(dir, "두번글.md"), "utf8").includes("ime double-save body"), "두번글.md keeps the Draft body after double Ctrl+S");
+    assert.equal(fs.existsSync(path.join(dir, "두번그.md")), false, "intermediate 두번그.md was renamed away after double Ctrl+S");
+    assert.equal(Buffer.compare(fs.readFileSync(otherFile), otherBytes), 0, "other.md is unchanged byte for byte after double Ctrl+S");
+
+    // 4) Measure WebView2 title.blur() during active IME composition: compositionend must fire synchronously before blur.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.click("#bar .km-title");
+    await main.press("Ctrl+KeyA");
+    await main.cdp.send("Input.imeSetComposition", { text: "측정", selectionStart: 2, selectionEnd: 2 });
+    const blurTrace = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      const events = [];
+      const onEnd = (e) => events.push({ ev: "compositionend", data: e.data ?? null, value: title.value });
+      const onBlur = () => events.push({ ev: "blur", value: title.value });
+      title.addEventListener("compositionend", onEnd, { once: true });
+      title.addEventListener("blur", onBlur, { once: true });
+      events.push({ ev: "before", value: title.value });
+      title.blur();
+      events.push({ ev: "afterSync", value: title.value });
+      return events;
+    });
+    assert.deepEqual(
+      blurTrace.map((e) => [e.ev, e.value]),
+      [["before", "측정"], ["compositionend", "측정"], ["blur", "측정"], ["afterSync", "측정"]],
+      `WebView2 blur must fire compositionend synchronously with visible text: ${JSON.stringify(blurTrace)}`,
+    );
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("first", "reload.keys", "F5 and Ctrl+R reload the open Document from disk", ["key.reloadDocument"], async (X) => {
   const { main, d } = X;
   await X.ensureDoc("beta");

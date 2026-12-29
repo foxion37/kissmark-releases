@@ -131,8 +131,8 @@ export function popMove(key, count, at) {
 }
 
 /**
- * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string, doc: (string | null)), onTitleBlur?: (title: string, doc: (string | null)) => void, new, source, changes, find, mode, pin, archive, export, copyPath, reveal, settings, close }} handlers
- * @returns {{ el: HTMLElement, update(state): void, applyLayout({sidebar: boolean, wide: boolean, sidebarWidth: number}): void, focusTitle(): void, titleValue(): string, hasEditedTitle(): boolean, isComposing(): boolean, pendingTitle(): (string | null), syncTitle(text: string, expected?: (string | null)): void }}
+ * @param {{ toggleSidebar, toggleSearch, chooseFolder, rename(title: string, doc: (string | null)), onTitleBlur?: (title: string, doc: (string | null)) => (boolean | void), onCompositionEnd?: (title: string, doc: (string | null)) => (boolean | void), new, source, changes, find, mode, pin, archive, export, copyPath, reveal, settings, close }} handlers
+ * @returns {{ el: HTMLElement, update(state): void, applyLayout({sidebar: boolean, wide: boolean, sidebarWidth: number}): void, focusTitle(): void, endComposition(): void, titleValue(): string, hasEditedTitle(): boolean, isComposing(): boolean, pendingTitle(): (string | null), syncTitle(text: string, expected?: (string | null)): void }}
  */
 export function buildActionBar(handlers) {
   const el = document.createElement("header");
@@ -171,6 +171,11 @@ export function buildActionBar(handlers) {
   title.spellcheck = false;
   // Only typing (input) makes the field's text the user's; focusing or blurring alone never does.
   let edited = false;
+  let composing = false;
+  let wantReadOnly = false;
+  let hasFile = false;
+  let suppressBlurRename = false;
+  let deferredSync = null;
   title.addEventListener("input", () => { edited = true; });
   title.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); title.blur(); }
@@ -178,21 +183,30 @@ export function buildActionBar(handlers) {
   });
   title.addEventListener("blur", () => {
     const doc = title.dataset.doc ?? null;
+    if (wantReadOnly) title.readOnly = true;
+    if (suppressBlurRename) { edited = false; return; }
     if (!edited) return;
     edited = false;
-    handlers.onTitleBlur?.(title.value, doc);
+    if (handlers.onTitleBlur?.(title.value, doc) === true) return;
     if (title.value !== (title.dataset.value ?? "")) handlers.rename(title.value, doc);
   });
-  let composing = false;
-  let deferredSync = null;
   title.addEventListener("compositionstart", () => { composing = true; });
   title.addEventListener("compositionend", () => {
     composing = false;
-    if (!deferredSync) return;
-    const { expected, text, doc } = deferredSync;
-    deferredSync = null;
-    if ((title.dataset.doc ?? "") === doc && title.value === expected && title.value !== text) {
-      title.value = text;
+    const doc = title.dataset.doc ?? "";
+    if (deferredSync) {
+      const { expected, text, doc: syncDoc } = deferredSync;
+      deferredSync = null;
+      if (doc === syncDoc && title.value === expected && title.value !== text) {
+        title.value = text;
+        edited = false;
+      }
+    }
+    if (wantReadOnly) title.readOnly = true;
+    if (handlers.onCompositionEnd?.(title.value, doc) === true) {
+      edited = false;
+    } else if (hasFile && !title.value.trim() && (title.dataset.value ?? "")) {
+      title.value = title.dataset.value ?? "";
       edited = false;
     }
   });
@@ -294,10 +308,18 @@ export function buildActionBar(handlers) {
       searchBtn.disabled = !s.hasFolder; // the Folder is the search scope
       searchBtn.classList.toggle("active", !!s.searchShown);
       searchBtn.setAttribute("aria-pressed", String(!!s.searchShown));
+      const docChanged = String(s.doc ?? "") !== (title.dataset.doc ?? "");
       title.disabled = !s.hasDocument;
-      title.readOnly = s.mode !== "edit"; // the Mac's isEditable: mode == .edit
-      if (String(s.doc ?? "") !== (title.dataset.doc ?? "")) edited = false;
-      syncTitleField(title, s.title ?? "", edited && document.activeElement === title, s.doc ?? "");
+      hasFile = !!s.hasFile;
+      wantReadOnly = s.mode !== "edit"; // the Mac's isEditable: mode == .edit
+      if (docChanged) {
+        edited = false;
+        deferredSync = null;
+      }
+      if (!wantReadOnly || docChanged || title.disabled || !composing || title.readOnly) {
+        title.readOnly = wantReadOnly;
+      }
+      syncTitleField(title, s.title ?? "", (edited || composing) && document.activeElement === title, s.doc ?? "");
       if (pop && JSON.stringify(shown()) !== popSig) closePopover();
     },
     applyLayout(l) {
@@ -311,6 +333,13 @@ export function buildActionBar(handlers) {
       for (const slot of SLOTS) buttons[slot.id].hidden = !(l.wide && slot.bar);
     },
     focusTitle() { title.focus(); title.select(); },
+    endComposition() {
+      if (document.activeElement === title) {
+        suppressBlurRename = true;
+        try { title.blur(); } finally { suppressBlurRename = false; }
+      }
+      if (wantReadOnly) title.readOnly = true;
+    },
     focusTitleAtEnd() {
       if (title.disabled || title.readOnly) return;
       if (document.activeElement === title) return;
