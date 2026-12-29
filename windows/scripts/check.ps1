@@ -52,10 +52,19 @@ try {
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "windows\src-tauri\target" }
     $nsis = Join-Path $target "release\bundle\nsis"
     Remove-Item -Recurse -Force $nsis -ErrorAction Ignore
+    # The bundler caches the WebView2 bootstrapper it embeds and never checks it: fetch it again, then check who signed it.
+    $bootstrapper = Join-Path $target ".tauri\MicrosoftEdgeWebview2Setup.exe"
+    Remove-Item -Force $bootstrapper -ErrorAction Ignore
     Push-Location windows
     try {
         Step "tauri build" { npx tauri build }
     } finally { Pop-Location }
+
+    if (-not (Test-Path -LiteralPath $bootstrapper -PathType Leaf)) { throw "missing WebView2 bootstrapper: $bootstrapper" }
+    $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+    $signer = $signature.SignerCertificate.Subject
+    Write-Host "WebView2 bootstrapper: $((Get-Item $bootstrapper).Length) bytes, signature $($signature.Status), $signer"
+    if ($signature.Status -ne "Valid" -or $signer -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw "the WebView2 bootstrapper is not signed by Microsoft" }
 
     # Cargo tests and Tauri's release build both include the second [[bin]].
     $helper = Join-Path $target "release\kissmark-mcp.exe"

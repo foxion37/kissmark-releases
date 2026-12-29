@@ -1852,6 +1852,367 @@ test("first", "new.typing-stale-signals", "late error and change from the outgoi
   }
 });
 
+test("first", "new.early-typing-ctrln", "Ctrl+N accepts typing immediately while closeDocument is in flight, on close failure, and at 0ms", ["key.newDocument", "bar.title"], async (X) => {
+  const { main } = X;
+  const bigDir = path.join(X.d.root, "fixtures", "big-early-ctrln");
+  const sourceFile = path.join(bigDir, "source.md");
+  fs.mkdirSync(bigDir, { recursive: true });
+  fs.writeFileSync(sourceFile, "# Source\n\noriginal source body\n");
+  for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(bigDir, `item-${String(i).padStart(4, "0")}.md`), `# ${i}\n`);
+  try {
+    await X.ensureFolder(bigDir);
+    await X.openDoc("source");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+
+    // 1) Deterministic gate: hold ipc.closeDocument() across Ctrl+N + typing + queued Ctrl+S.
+    const bytesBeforeHeld = fs.readFileSync(sourceFile);
+    await main.eval(() => {
+      const ipc = window.__kmShell.ipc;
+      window.__e2eOrigClose = ipc.closeDocument;
+      window.__e2eOrigCreate = ipc.createDocument;
+      window.__e2eOrder = [];
+      let releaseClose;
+      const closeGate = new Promise((r) => { releaseClose = r; });
+      window.__e2eReleaseClose = releaseClose;
+      ipc.closeDocument = async (...a) => {
+        window.__e2eOrder.push("close-start");
+        await closeGate;
+        const res = await window.__e2eOrigClose(...a);
+        window.__e2eOrder.push("close-done");
+        return res;
+      };
+      ipc.createDocument = async (...a) => {
+        window.__e2eOrder.push("create-start");
+        return await window.__e2eOrigCreate(...a);
+      };
+      return true;
+    });
+    try {
+      await main.press("Ctrl+KeyN");
+      await main.type("held-close");
+      const whileHeld = await main.eval(() => {
+        const title = document.querySelector("#bar .km-title");
+        return {
+          title: title.value,
+          focused: document.activeElement === title,
+          order: [...(window.__e2eOrder ?? [])],
+        };
+      });
+      assert.equal(whileHeld.title, "held-close", "typing immediately after Ctrl+N lands in the title while closeDocument is still pending");
+      assert.equal(whileHeld.focused, true, "title field is already focused while closeDocument is pending");
+      assert.deepEqual(whileHeld.order, ["close-start"], "closeDocument started and is still held");
+
+      // Queue Ctrl+S while closeDocument is still held: createDocument must wait until closeDocument completes.
+      await main.press("Ctrl+KeyS");
+      await main.eval(() => { window.__e2eReleaseClose(); return true; });
+      await X.waitDoc("held-close.md", "read");
+      await main.eval(() => window.__kmShell.idle().then(() => true));
+      const orderAfter = await main.eval(() => [...(window.__e2eOrder ?? [])]);
+      assert.deepEqual(orderAfter, ["close-start", "close-done", "create-start"], "closeDocument finishes before queued createDocument");
+      assert.equal(fs.existsSync(path.join(bigDir, "held-close.md")), true);
+      assert.equal(Buffer.compare(bytesBeforeHeld, fs.readFileSync(sourceFile)), 0, "source.md bytes unchanged");
+    } finally {
+      await main.eval(() => {
+        window.__e2eReleaseClose?.();
+        if (window.__e2eOrigClose) window.__kmShell.ipc.closeDocument = window.__e2eOrigClose;
+        if (window.__e2eOrigCreate) window.__kmShell.ipc.createDocument = window.__e2eOrigCreate;
+        return true;
+      }).catch(() => {});
+    }
+
+    // 2) closeDocument failure: Draft, typed text, save, and subsequent open still succeed.
+    await X.openDoc("source");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    await main.eval(() => {
+      const ipc = window.__kmShell.ipc;
+      window.__e2eOrigCloseFail = ipc.closeDocument;
+      ipc.closeDocument = async () => { throw new Error("injected closeDocument failure"); };
+      return true;
+    });
+    try {
+      await main.eval(() => { window.__e2ePrevDoc = document.getElementById("doc").contentDocument; return true; });
+      await main.press("Ctrl+KeyN");
+      await main.type("after-close-fail");
+      await main.waitUntil("Draft editor after close failure", 15000, () => {
+        const k = window.__kmShell;
+        return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+      });
+      await main.eval(() => window.__kmShell.idle().then(() => true));
+      const failTitle = await main.eval(() => document.querySelector("#bar .km-title").value);
+      assert.equal(failTitle, "after-close-fail", "Draft keeps typed title even when closeDocument rejects");
+      await main.press("Ctrl+KeyS");
+      await X.waitDoc("after-close-fail.md", "read");
+      await X.openDoc("source");
+      await X.waitDoc("source.md", "read");
+    } finally {
+      await main.eval(() => {
+        if (window.__e2eOrigCloseFail) window.__kmShell.ipc.closeDocument = window.__e2eOrigCloseFail;
+        return true;
+      }).catch(() => {});
+    }
+
+    // 3) Unheld 0ms typing right after Ctrl+N (10 runs from Read Mode, 5 runs from clean Edit Mode).
+    for (const [modeName, count] of [["read", 10], ["editClean", 5]]) {
+      let lost = 0, oldChanged = 0;
+      for (let i = 0; i < count; i++) {
+        const token = `zero-${modeName}-${i}`;
+        await X.settleDocument();
+        if (!endsWithPath((await X.snap()).path, "\\source.md")) await X.openDoc("source");
+        await main.eval(() => window.__kmShell.idle().then(() => true));
+        if (modeName === "editClean") {
+          await X.act("mode");
+          await X.waitMode("edit");
+          await X.focusEditor();
+        }
+        const bytesBefore = fs.readFileSync(sourceFile);
+        await main.eval(() => { window.__e2ePrevDoc = document.getElementById("doc").contentDocument; return true; });
+        await main.press("Ctrl+KeyN");
+        await main.type(token);
+        await main.waitUntil("Draft editor ready (0ms)", 15000, () => {
+          const k = window.__kmShell;
+          return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+        });
+        await main.eval(() => window.__kmShell.idle().then(() => true));
+        const r = await main.eval(() => ({ title: document.querySelector("#bar .km-title").value }));
+        if (Buffer.compare(bytesBefore, fs.readFileSync(sourceFile)) !== 0) oldChanged++;
+        if (r.title !== token) lost++;
+      }
+      assert.equal(lost, 0, `0ms Ctrl+N typing from ${modeName} must not lose characters`);
+      assert.equal(oldChanged, 0, `0ms Ctrl+N typing from ${modeName} must not modify source.md`);
+    }
+  } finally {
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(bigDir, { recursive: true, force: true });
+  }
+});
+
+test("first", "new.early-typing-recovered", "clicking the loading body of a recovered Draft focuses the title at end without overwriting it, then unblocks after ready", ["dialog.recovery", "bar.title"], async (X) => {
+  const { main, tr } = X;
+  const bigDir = path.join(X.d.root, "fixtures", "big-early-recovered");
+  const sourceFile = path.join(bigDir, "source.md");
+  fs.mkdirSync(bigDir, { recursive: true });
+  fs.writeFileSync(sourceFile, "# Source\n\noriginal source body\n");
+  for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(bigDir, `item-${String(i).padStart(4, "0")}.md`), `# ${i}\n`);
+  let release = async () => {};
+  try {
+    await X.ensureFolder(bigDir);
+
+    // 1) Recovered Draft with originalPath (previous Document open): clicking loading body focuses title at end.
+    await X.openDoc("source");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const bytesBefore = fs.readFileSync(sourceFile);
+    const origPath = path.join(bigDir, "orig-report.md");
+    await main.eval((p) => {
+      window.__kmShell.leftovers().push({ id: "e2e-rec-orig", text: "recovered-body-orig", originalPath: p });
+      void window.__kmShell.offerRecovery();
+      return true;
+    }, origPath);
+    await X.waitDialog(tr("복구할 문서가 있습니다"));
+    release = await holdNewFrameReady(main);
+    await main.click("#dialog .km-dialog-actions button:nth-child(1)");
+    await main.eval(() => new Promise((resolve, reject) => {
+      const start = performance.now(), ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        if (window.__kmShell.session()?.path === null) resolve(true);
+        else if (performance.now() - start > 5000) reject(new Error("timed out waiting for recovered session"));
+        else ch.port2.postMessage(0);
+      };
+      ch.port2.postMessage(0);
+    }));
+    const beforeClick = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return { focused: document.activeElement === title, title: title.value, blocked: document.getElementById("doc").classList.contains("draft-loading") };
+    });
+
+    await main.click("#doc");
+    const afterClick = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return { focused: document.activeElement === title, start: title.selectionStart, end: title.selectionEnd, len: title.value.length };
+    });
+
+    await main.type("-v2");
+    // Clicking loading body again while title already has focus keeps custom selection untouched.
+    const typedBeforeSecondClick = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      const val = title.value;
+      if (document.activeElement === title) title.setSelectionRange(2, 5);
+      return val;
+    });
+    await main.click("#doc");
+    const keptSel = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return { focused: document.activeElement === title, start: title.selectionStart, end: title.selectionEnd, title: title.value };
+    });
+
+    await release();
+    release = async () => {};
+    await main.waitUntil("recovered editor ready", 15000, () => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+    });
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const afterReady = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return {
+        title: title.value,
+        focused: document.activeElement === title,
+        blocked: document.getElementById("doc").classList.contains("draft-loading"),
+        text: window.__kmShell.session()?.text ?? "",
+      };
+    });
+    // Assert typing preservation first so a regression fails directly on character loss.
+    assert.equal(afterReady.title, "orig-report-v2", "typing after clicking a loading recovered body is kept at the end of the original title");
+    assert.equal(typedBeforeSecondClick, "orig-report-v2");
+    assert.equal(beforeClick.focused, false, "opening a recovered Draft does not focus the title until body click");
+    assert.equal(beforeClick.title, "orig-report");
+    assert.equal(beforeClick.blocked, true);
+    assert.equal(afterClick.focused, true, "clicking loading body focuses title");
+    assert.equal(afterClick.start, afterClick.len, "caret placed at end without selecting original title");
+    assert.equal(afterClick.end, afterClick.len);
+    assert.equal(keptSel.focused, true);
+    assert.equal(keptSel.start, 2, "existing title selection start preserved on loading-body click");
+    assert.equal(keptSel.end, 5, "existing title selection end preserved on loading-body click");
+    assert.equal(keptSel.title, "orig-report-v2");
+    assert.equal(afterReady.focused, true);
+    assert.equal(afterReady.blocked, false, "body click guard clears on ready");
+    assert.ok(afterReady.text.includes("recovered-body-orig"), "recovered body stays intact");
+    assert.equal(Buffer.compare(bytesBefore, fs.readFileSync(sourceFile)), 0);
+
+    // Clicking body after ready edits the body; Ctrl+S saves under orig-report-v2.md with recovered body.
+    await X.focusEditor();
+    await main.type(" body-added");
+    await main.waitUntil("recovered body edit", 5000, () => window.__kmShell.session()?.text.includes("body-added"));
+    await main.press("Ctrl+KeyS");
+    await X.waitDoc("orig-report-v2.md", "read");
+    const savedOrig = path.join(bigDir, "orig-report-v2.md");
+    assert.equal(fs.existsSync(savedOrig), true);
+    assert.equal(fs.existsSync(origPath), false, "originalPath is never written");
+    const savedText = fs.readFileSync(savedOrig, "utf8");
+    assert.ok(savedText.includes("recovered-body-orig") && savedText.includes("body-added"));
+
+    // 2) Recovered Draft without originalPath (no previous Document open).
+    await X.act("close");
+    await main.waitFor("closed", () => !window.__kmShell.session());
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    await main.eval(() => {
+      window.__kmShell.leftovers().push({ id: "e2e-rec-plain", text: "recovered-body-plain", originalPath: null });
+      void window.__kmShell.offerRecovery();
+      return true;
+    });
+    await X.waitDialog(tr("복구할 문서가 있습니다"));
+    release = await holdNewFrameReady(main);
+    await main.click("#dialog .km-dialog-actions button:nth-child(1)");
+    await main.eval(() => new Promise((resolve, reject) => {
+      const start = performance.now(), ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        if (window.__kmShell.session()?.path === null) resolve(true);
+        else if (performance.now() - start > 5000) reject(new Error("timed out waiting for plain recovered session"));
+        else ch.port2.postMessage(0);
+      };
+      ch.port2.postMessage(0);
+    }));
+    await main.click("#doc");
+    await main.type("-plain");
+    await release();
+    release = async () => {};
+    await main.waitUntil("plain recovered editor ready", 15000, () => {
+      const k = window.__kmShell;
+      const f = document.getElementById("doc");
+      return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && !f.classList.contains("gone");
+    });
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const plainAfter = await main.eval(() => ({
+      title: document.querySelector("#bar .km-title").value,
+      blocked: document.getElementById("doc").classList.contains("draft-loading"),
+      text: window.__kmShell.session()?.text ?? "",
+    }));
+    assert.equal(plainAfter.title, `${tr("제목 없음")}-plain`, "default title kept with typed suffix at end");
+    assert.equal(plainAfter.blocked, false);
+    assert.ok(plainAfter.text.includes("recovered-body-plain"));
+    await main.press("Ctrl+KeyS");
+    await X.waitDoc(`${tr("제목 없음")}-plain.md`, "read");
+    assert.ok(fs.readFileSync(path.join(bigDir, `${tr("제목 없음")}-plain.md`), "utf8").includes("recovered-body-plain"));
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(bigDir, { recursive: true, force: true });
+  }
+});
+
+test("first", "new.early-typing-busy-queue", "typing after Ctrl+N while actionQueue is busy never leaks into the previous file, while pre-Ctrl+N edits are saved", ["key.newDocument"], async (X) => {
+  const { main } = X;
+  const bigDir = path.join(X.d.root, "fixtures", "big-early-busy-queue");
+  const sourceFile = path.join(bigDir, "source.md");
+  fs.mkdirSync(bigDir, { recursive: true });
+  fs.writeFileSync(sourceFile, "# Source\n\noriginal source body\n");
+  for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(bigDir, `item-${String(i).padStart(4, "0")}.md`), `# ${i}\n`);
+  const runBusyCase = async ({ preEdit, afterToken }) => {
+    await X.settleDocument();
+    if (endsWithPath((await X.snap()).path, "\\source.md")) {
+      await X.act("close");
+      await main.waitFor("closed", () => !window.__kmShell.session());
+    }
+    fs.writeFileSync(sourceFile, "# Source\n\noriginal source body\n");
+    await X.openDoc("source");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    await X.act("mode");
+    await X.waitMode("edit");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    await X.focusEditor();
+    if (preEdit) {
+      await main.type(preEdit);
+      await main.waitUntil("pre-Ctrl+N edit recorded", 3000, (t) => window.__kmShell.session()?.text.includes(t), preEdit);
+    }
+    const bytesBefore = fs.readFileSync(sourceFile);
+    await main.eval(() => {
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      window.__e2eReleaseGate = release;
+      window.__e2eGateHit = false;
+      window.__kmShell.enqueue(async () => {
+        window.__e2eGateHit = true;
+        await gate;
+      });
+      return true;
+    });
+    try {
+      await main.waitUntil("actionQueue gate hit", 5000, () => window.__e2eGateHit === true);
+      await X.focusEditor();
+      await main.eval(() => { window.__e2ePrevDoc = document.getElementById("doc").contentDocument; return true; });
+      await main.press("Ctrl+KeyN");
+      await main.type(afterToken);
+      await main.eval(() => { window.__e2eReleaseGate(); return true; });
+      await main.waitUntil("Draft editor ready after busy queue", 15000, () => {
+        const k = window.__kmShell;
+        return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+      });
+      await main.eval(() => window.__kmShell.idle().then(() => true));
+    } finally {
+      await main.eval(() => { window.__e2eReleaseGate?.(); return true; }).catch(() => {});
+    }
+    const bytesAfter = fs.readFileSync(sourceFile);
+    return { bytesChanged: Buffer.compare(bytesBefore, bytesAfter) !== 0, fileText: bytesAfter.toString("utf8") };
+  };
+  try {
+    await X.ensureFolder(bigDir);
+    // 1) Clean Edit Mode: typing after Ctrl+N while queue is busy must not leak into or modify source.md.
+    const clean = await runBusyCase({ preEdit: null, afterToken: "QZXAFTERCLEAN" });
+    assert.equal(clean.fileText.includes("QZXAFTERCLEAN"), false, "text typed after Ctrl+N while queue is busy must never leak into source.md");
+    assert.equal(clean.bytesChanged, false, "clean source.md bytes must stay unchanged");
+
+    // 2) Dirty Edit Mode: text typed before Ctrl+N is saved, while text typed after Ctrl+N never leaks into source.md.
+    const dirty = await runBusyCase({ preEdit: "PRECTRLN-KEEP ", afterToken: "QZXAFTERDIRTY" });
+    assert.equal(dirty.fileText.includes("PRECTRLN-KEEP"), true, "text typed before Ctrl+N must still be saved to source.md");
+    assert.equal(dirty.fileText.includes("QZXAFTERDIRTY"), false, "text typed after Ctrl+N must never leak into dirty source.md");
+  } finally {
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(bigDir, { recursive: true, force: true });
+  }
+});
+
 test("first", "draft.decision-dialog", "leaving a Draft with text asks 저장 / 저장 안 함 / 취소; Tab cycles, Escape cancels", ["dialog.draft", "dialog.keys", "key.escape"], async (X) => {
   const { main, tr, d } = X;
   await X.ensureDoc("alpha");
@@ -2005,6 +2366,123 @@ test("first", "draft.title-only-leave", "leaving a title-only Draft asks 저장 
     assert.equal(fs.existsSync(savedFile), true, "저장 created title-only-saved.md on disk");
     assert.equal(fs.readFileSync(savedFile, "utf8"), "", "saved title-only Draft has empty body");
     assert.equal(fs.existsSync(path.join(dir, `${tr("제목 없음")}.md`)), false, "default untitled file was not created");
+  } finally {
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("first", "draft.title-only-ctrln-refresh", "title-only Draft keeps title and asks on Ctrl+N even when refresh flips title readOnly before leave runs", ["bar.title", "dialog.draft", "key.newDocument"], async (X) => {
+  const { main, tr } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-ctrln-refresh");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    await X.ensureFolder(dir);
+
+    // 1) Fixed order via actionQueue gate + refresh (Ctrl+Shift+D) while Ctrl+N waits in queue.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("ctrln-queued-keep");
+    const firstId = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      if (document.activeElement !== title) throw new Error("title lost focus");
+      return window.__kmShell.session().id;
+    });
+
+    const runQueuedCtrlN = async (prevId) => {
+      await main.eval(() => {
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        window.__e2eReleaseGate = release;
+        window.__e2eGateHit = false;
+        window.__kmShell.enqueue(async () => {
+          window.__e2eGateHit = true;
+          await gate;
+        });
+        return true;
+      });
+      try {
+        await main.waitUntil("actionQueue gate hit", 5000, () => window.__e2eGateHit === true);
+        await main.press("Ctrl+KeyN");
+        await main.press("Ctrl+Shift+KeyD");
+        await main.waitUntil("title became readOnly after refresh", 5000, () => document.querySelector("#bar .km-title").readOnly === true);
+        await main.eval(() => { window.__e2eReleaseGate(); return true; });
+        await main.waitUntil("dialog or Draft replacement", 10000, (id) => !document.getElementById("dialog").hidden || window.__kmShell.session()?.id !== id, prevId);
+      } finally {
+        await main.eval(() => { window.__e2eReleaseGate?.(); return true; }).catch(() => {});
+      }
+    };
+
+    await runQueuedCtrlN(firstId);
+    let dlg = await X.dialog();
+    assert.equal(dlg.open, true, "queued Ctrl+N + refresh must ask instead of discarding title-only Draft");
+    assert.equal(dlg.title, tr("새 문서를 저장할까요?"));
+
+    // 취소 keeps the Draft, title, and Edit Mode so the user can keep editing and save.
+    await X.dialogClick(2); // 취소
+    const afterCancel = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return {
+        id: window.__kmShell.session()?.id,
+        mode: window.__kmShell.mode(),
+        readOnly: title.readOnly,
+        value: title.value,
+      };
+    });
+    assert.deepEqual(afterCancel, { id: firstId, mode: "edit", readOnly: false, value: "ctrln-queued-keep" }, "취소 restores Draft, Edit Mode, and title");
+    assert.deepEqual(markdownFiles(dir), [], "취소 creates no file");
+
+    // Continue editing title and save via queued Ctrl+N + refresh -> 저장.
+    await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      title.focus();
+      title.setSelectionRange(title.value.length, title.value.length);
+      return true;
+    });
+    await main.type("-edited");
+    await runQueuedCtrlN(firstId);
+    dlg = await X.dialog();
+    assert.equal(dlg.open, true, "second queued Ctrl+N + refresh asks before leaving");
+    assert.equal(dlg.title, tr("새 문서를 저장할까요?"));
+    await main.eval(() => { window.__e2eFrameDoc = document.getElementById("doc").contentDocument; return true; });
+    await X.dialogClick(0); // 저장
+    await main.waitUntil("new Draft after save", 15000, (prevId) => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.session()?.id !== prevId && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2eFrameDoc;
+    }, firstId);
+    const queuedSaved = path.join(dir, "ctrln-queued-keep-edited.md");
+    assert.equal(fs.existsSync(queuedSaved), true, "저장 created ctrln-queued-keep-edited.md on disk");
+    assert.equal(fs.readFileSync(queuedSaved, "utf8"), "", "saved title-only Draft has empty body");
+    assert.equal(fs.existsSync(path.join(dir, `${tr("제목 없음")}.md`)), false, "default untitled file was not created");
+
+    // 2) Body written then cleared, title typed, immediate Ctrl+N (late body change during freeze).
+    await X.typeDraft("temp-body");
+    await X.focusEditor();
+    await main.press("Ctrl+KeyA");
+    await main.press("Backspace");
+    await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      title.focus();
+      title.select();
+      return true;
+    });
+    await main.type("ctrln-cleared-body-saved");
+    const secondId = await main.eval(() => window.__kmShell.session().id);
+    await main.press("Ctrl+KeyN");
+    await main.waitUntil("dialog or Draft replacement after body clear", 10000, (id) => !document.getElementById("dialog").hidden || window.__kmShell.session()?.id !== id, secondId);
+    dlg = await X.dialog();
+    assert.equal(dlg.open, true, "Ctrl+N right after clearing body and typing title must ask");
+    assert.equal(dlg.title, tr("새 문서를 저장할까요?"));
+    await main.eval(() => { window.__e2eFrameDoc = document.getElementById("doc").contentDocument; return true; });
+    await X.dialogClick(0); // 저장
+    await main.waitUntil("new Draft after cleared-body save", 15000, (prevId) => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.session()?.id !== prevId && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2eFrameDoc;
+    }, secondId);
+    const clearedSaved = path.join(dir, "ctrln-cleared-body-saved.md");
+    assert.equal(fs.existsSync(clearedSaved), true, "저장 created ctrln-cleared-body-saved.md on disk");
+    assert.equal(fs.readFileSync(clearedSaved, "utf8"), "", "saved cleared-body Draft has empty body");
   } finally {
     await X.settleDocument();
     await X.ensureFolder(X.d.a);

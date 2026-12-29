@@ -161,14 +161,46 @@ extension DocumentSurfaceView {
           window.__KISSMARK_UI__ = \(ui);
           if (document.documentElement) { \(SurfaceStyleScript.styleScript(applying: style, removing: [])) }
           try {
-            var raw = atob('\(text.data(using: .utf8)?.base64EncodedString() ?? "")');
-            var bytes = Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });
-            window.__KISSMARK_INITIAL_MARKDOWN__ = new TextDecoder('utf-8').decode(bytes);
+            \(decodingStatements(text, into: "window.__KISSMARK_INITIAL_MARKDOWN__", indent: "    "))
           } catch (e) {
             window.__KISSMARK_INITIAL_MARKDOWN__ = '';
           }
         })();
         """
+    }
+
+    static func setMarkdownScript(_ markdown: String) -> String {
+        """
+        (function(){
+          \(decodingStatements(markdown, into: "var text", indent: "  "))
+          if (window.KissmarkEditor) { window.KissmarkEditor.setMarkdown(text); }
+        })();
+        """
+    }
+
+    static func setChangesScript(_ changes: DocumentChanges) -> String {
+        """
+        (function(){
+          \(decodingStatements(changes.baseline, into: "var baseline", indent: "  "))
+          if (window.KissmarkEditor) { window.KissmarkEditor.setChanges({ enabled: \(changes.enabled ? "true" : "false"), baseline: baseline, notice: \(changes.notice ? "true" : "false") }); }
+        })();
+        """
+    }
+
+    /// A call of the editor's `function` with `value` as its JSON argument; `nil` when it does not encode.
+    static func editorCallScript(_ function: String, _ value: some Encodable) -> String? {
+        guard let data = try? JSONEncoder().encode(value),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return "window.KissmarkEditor && window.KissmarkEditor.\(function)(\(json));"
+    }
+
+    /// The statements that decode `text` into `target`, joined at the caller's `indent`.
+    private static func decodingStatements(_ text: String, into target: String, indent: String) -> String {
+        [
+            "var raw = atob('\(text.data(using: .utf8)?.base64EncodedString() ?? "")');",
+            "var bytes = Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });",
+            "\(target) = new TextDecoder('utf-8').decode(bytes);",
+        ].joined(separator: "\n" + indent)
     }
 }
 
@@ -379,14 +411,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         }
 
         func setMarkdown(_ markdown: String) {
-            evaluate("""
-            (function(){
-              var raw = atob('\(Self.base64(markdown))');
-              var bytes = Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });
-              var text = new TextDecoder('utf-8').decode(bytes);
-              if (window.KissmarkEditor) { window.KissmarkEditor.setMarkdown(text); }
-            })();
-            """)
+            evaluate(DocumentSurfaceView.setMarkdownScript(markdown))
         }
 
         func setStyle(_ variables: [String: String], crossfade: Bool) {
@@ -396,26 +421,15 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         }
 
         func setDocumentInfo(_ info: DocumentInfo) {
-            guard let data = try? JSONEncoder().encode(info),
-                  let json = String(data: data, encoding: .utf8) else { return }
-            evaluate("window.KissmarkEditor && window.KissmarkEditor.setDocumentInfo(\(json));")
+            evaluate(call: "setDocumentInfo", info)
         }
 
         func setReview(_ review: DocumentReview) {
-            guard let data = try? JSONEncoder().encode(review),
-                  let json = String(data: data, encoding: .utf8) else { return }
-            evaluate("window.KissmarkEditor && window.KissmarkEditor.setReview(\(json));")
+            evaluate(call: "setReview", review)
         }
 
         func setChanges(_ changes: DocumentChanges) {
-            evaluate("""
-            (function(){
-              var raw = atob('\(Self.base64(changes.baseline))');
-              var bytes = Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });
-              var baseline = new TextDecoder('utf-8').decode(bytes);
-              if (window.KissmarkEditor) { window.KissmarkEditor.setChanges({ enabled: \(changes.enabled ? "true" : "false"), baseline: baseline, notice: \(changes.notice ? "true" : "false") }); }
-            })();
-            """)
+            evaluate(DocumentSurfaceView.setChangesScript(changes))
         }
 
         func reload() {
@@ -448,9 +462,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         private func sendFindIfNeeded() {
             guard bridge.isReady, findRequest.id != sentFindID else { return }
             sentFindID = findRequest.id
-            guard let data = try? JSONEncoder().encode(findRequest),
-                  let json = String(data: data, encoding: .utf8) else { return }
-            evaluate("window.KissmarkEditor && window.KissmarkEditor.find(\(json));")
+            evaluate(call: "find", findRequest)
         }
 
         // MARK: Loading
@@ -492,6 +504,11 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
             webView?.evaluateJavaScript(js, completionHandler: nil)
         }
 
+        private func evaluate(call function: String, _ value: some Encodable) {
+            guard let js = DocumentSurfaceView.editorCallScript(function, value) else { return }
+            evaluate(js)
+        }
+
         /// Native-resolved editor copy; a JSON object literal is valid JavaScript.
         private static let uiJSON: String = {
             let encoder = JSONEncoder()
@@ -500,10 +517,6 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
                   let json = String(data: data, encoding: .utf8) else { return "{}" }
             return json
         }()
-
-        private static func base64(_ text: String) -> String {
-            text.data(using: .utf8)?.base64EncodedString() ?? ""
-        }
 
         private static func pointID(_ body: [String: Any]) -> Int64? {
             (body["id"] as? NSNumber)?.int64Value

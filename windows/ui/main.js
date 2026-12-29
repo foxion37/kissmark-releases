@@ -17,6 +17,7 @@ import { createExporter } from "./export.js";
 import { buildSearchSheet, SearchModel } from "./search.js";
 import { createLeave } from "./leave.js";
 import { createActionQueue, createTitleFlow } from "./title.js";
+import { createDraftLoadingGuard, finishDraftStart, requestNewDocument as requestDraftStart } from "./draft-start.js";
 import { mountSettings } from "./settings-window.js";
 import { createMirrorQueue, failureNotice, targetName } from "./mirror.js";
 import { createNoticeTimer, NOTICE_HIDE_MS } from "./notices.js";
@@ -52,13 +53,10 @@ let relative = null;            // the open Document's path inside the Folder, f
 let sidebarWidth = tokens.sidebarIdeal;
 const clampWidth = (w) => Math.round(Math.min(Math.max(w, tokens.sidebarMin), tokens.sidebarMax));
 let readyTimer = null;
-let draftLoading = false;       // true while a newDocument Draft's editor frame is loading: keeps body clicks from blurring the title
-function setDraftLoading(on) {
-  draftLoading = on;
-  $("doc").classList.toggle("draft-loading", on);
-}
-$("main").addEventListener("mousedown", (e) => {
-  if (draftLoading && e.target === $("main")) e.preventDefault();
+const draftGuard = createDraftLoadingGuard({
+  docEl: $("doc"),
+  mainEl: $("main"),
+  focusTitleAtEnd: () => bar.focusTitleAtEnd(),
 });
 
 // ---- one queue for every action that can leave or replace the open Document ----
@@ -133,12 +131,12 @@ const bridge = new SurfaceBridge({
     refresh();
   },
   onError: (message) => {
-    if (message) setDraftLoading(false);
+    if (message) draftGuard.set(false);
     const el = $("doc-error");
     el.textContent = message ?? "";
     el.hidden = !message;
   },
-  onReady: () => { setDraftLoading(false); clearTimeout(readyTimer); resendFind(); },
+  onReady: () => { draftGuard.set(false); clearTimeout(readyTimer); resendFind(); },
   onReview: (message) => {
     if (message.type === "reviewComplete") { changes.completed(); refresh(); } // Rust stores the text as seen with it
     review.receive(message, reviewText);
@@ -211,7 +209,7 @@ const ipc = {
 };
 
 function loadSurface({ holdFocus = false } = {}) {
-  setDraftLoading(holdFocus);
+  draftGuard.set(holdFocus);
   $("doc-error").textContent = "";
   $("doc-error").hidden = true;
   bridge.didStartLoading(viewMode);
@@ -251,8 +249,8 @@ function changesSeen() {
 }
 
 async function unload() {
-  setDraftLoading(false);
-  if (session?.path != null) await realIpc.closeDocument();
+  draftGuard.set(false);
+  if (session?.path != null) await ipc.closeDocument();
   review.clear();
   session = null; titleFlow.nextDoc(); shellMode = "read"; viewMode = "render"; sourceOnly = false; changes.reset(); relative = null;
   clearTimeout(readyTimer);
@@ -338,7 +336,7 @@ const bar = buildActionBar({
   chooseFolder: serial(chooseFolder),
   rename: (value, doc) => titleFlow.onBlurRename(value, doc),
   onTitleBlur: (value, doc) => titleFlow.onTitleBlur(value, doc),
-  new: serial(newDocument),
+  new: requestNewDocument,
   source: () => { if (!session || sourceOnly) return; viewMode = viewMode === "source" ? "render" : "source"; bridge.update(current()); render(); },
   changes: toggleChanges,
   find: openFind,
@@ -391,7 +389,7 @@ function renderEmpty() {
   text.textContent = label;
   b.replaceChildren(icon(action), text);
 }
-$("empty-action").addEventListener("click", () => ($("empty").dataset.action === "open" ? serial(chooseFolder) : serial(newDocument))());
+$("empty-action").addEventListener("click", () => ($("empty").dataset.action === "open" ? serial(chooseFolder) : requestNewDocument)());
 
 // Settings changed: save (chained), then rebuild 고정됨 / 최근 from what Rust actually wrote.
 function changeSettings(fn) {
@@ -803,39 +801,60 @@ startDiskWatch({
 // An agent's reply to a comment shows on the card, also in Edit Mode. Only the card is redrawn.
 setInterval(() => review.refresh(), DISK_POLL_MS);
 
+const queuedNewDocument = serial(newDocument);
+function requestNewDocument() {
+  return requestDraftStart({
+    hasFolder: !!folder,
+    session,
+    getShellMode: () => shellMode,
+    setShellMode: (mode) => { shellMode = mode; },
+    updateBridge: () => bridge.update(current()),
+    enqueue: queuedNewDocument,
+  });
+}
+
 async function newDocument() {
   if (!folder) { notice(t("먼저 Folder를 여세요.")); return; }
-  if (!(await leave())) return;
-  if (session?.path != null) await realIpc.closeDocument();
+  if (!(await leave())) {
+    if (session?.mode === "edit" && shellMode !== "edit") {
+      shellMode = "edit";
+      bridge.update(current());
+      refresh();
+    }
+    return;
+  }
+  const hadFile = session?.path != null;
   review.clear();
   resetFind();
   session = DocumentSession.draft({ ipc, editorMode, dir: folder.root }); titleFlow.nextDoc();
+  relative = null;
   sourceOnly = false; changes.reset();
   shellMode = "edit"; viewMode = "render";
   folder.tree.select(null);
-  loadSurface({ holdFocus: true });
+  loadSurface({ holdFocus: "hold" });
   render();
   bar.focusTitle();
-  await reloadTree(null);
+  await finishDraftStart({ hadFile, closeDocument: () => ipc.closeDocument(), reloadTree });
 }
 
 // A Draft in Edit Mode that keeps the leftover's file as its mirror. Its 저장 creates a new Document in the Folder
 // root; it never writes to the original path.
 async function openRecovered(r) {
-  if (session?.path != null) await realIpc.closeDocument();
+  const hadFile = session?.path != null;
   review.clear();
   resetFind();
   const title = r.originalPath ? titleFromPath(r.originalPath) : undefined;
   session = DocumentSession.draft({ ipc, editorMode, dir: folder.root, title, id: r.id, text: r.text, originalPath: r.originalPath, recovered: true }); titleFlow.nextDoc();
+  relative = null;
   sourceOnly = false; changes.reset();
   shellMode = "edit"; viewMode = "render";
   folder.tree.select(null);
-  loadSurface();
+  loadSurface({ holdFocus: "focus-title" });
   render();
   notice(r.originalPath
     ? t("복구한 내용입니다. 원래 문서: %@ 저장하면 폴더에 새 문서로 만들어집니다.", r.originalPath)
     : t("복구한 내용입니다. 저장하면 폴더에 새 문서로 만들어집니다."));
-  await reloadTree(null);
+  await finishDraftStart({ hadFile, closeDocument: () => ipc.closeDocument(), reloadTree });
 }
 
 async function closeDocument() {
@@ -941,7 +960,7 @@ async function openSettings() {
 
 const KEY_ACTIONS = {
   openFolder: serial(chooseFolder),
-  newDocument: serial(newDocument),
+  newDocument: requestNewDocument,
   edit: serial(async () => startEdit()),
   save: serial(titleFlow.doSave),
   find: openFind,
@@ -1001,6 +1020,9 @@ if (typeof __KM_DEBUG__ !== "undefined" && __KM_DEBUG__) window.__kmShell = {
   preferences: () => preferences, zoom: () => zoom.level, sidebar: () => ({ shown: sidebarPres.isVisible, width: sidebarWidth }),
   /** Resolves when every queued shell action (open, save, rename, close) has settled. */
   idle: () => actionQueue.queue,
+  enqueue: (fn) => serial(fn)(),
+  leftovers: () => flow.leftovers,
+  offerRecovery: serial(() => {}),
 };
 
 const preferencesEvents = listen?.("preferences-changed", ({ payload }) => {

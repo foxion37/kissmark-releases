@@ -11,6 +11,7 @@ import { initI18n, t } from "./i18n.js";
 import { routeKey, shortcutLabel, SHORTCUTS, sidebarShortcutProblem } from "./keys.js";
 import { createLeave } from "./leave.js";
 import { createActionQueue, createTitleFlow } from "./title.js";
+import { requestNewDocument } from "./draft-start.js";
 import { buildSearchSheet, SearchModel } from "./search.js";
 import { DocumentSession } from "./session.js";
 import { buildSearchField, FolderTree, listErrorText, renderSections, renderTree } from "./sidebar.js";
@@ -102,8 +103,9 @@ class Element extends Target {
   get offsetWidth() { return 0; }
   get offsetHeight() { return 0; }
   scrollIntoView() {}
-  setSelectionRange() {}
-  select() {}
+  selectionStart = 0; selectionEnd = 0;
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+  select() { this.selectionStart = 0; this.selectionEnd = this.value.length; }
   focus() {
     if (document.activeElement === this) return;
     const previous = document.activeElement;
@@ -382,10 +384,18 @@ test("action bar: pendingTitle reports uncommitted edits and syncTitle prevents 
   title.blur();
   assert.deepEqual(calls, []);
 
-  // Read-only or disabled title field never reports a pending title.
+  // Read-only or disabled title field without user input never reports a pending title,
+  // but an uncommitted user edit still reports even if readOnly flips before leave() runs.
   b.update({ ...SAVED, mode: "read", title: "alpha" });
   title.value = "changed";
   assert.equal(b.pendingTitle(), null);
+
+  b.update({ ...SAVED, hasFile: false, title: "제목 없음", doc: 2, mode: "edit" });
+  b.focusTitle();
+  type(title, "frozen-mid-edit");
+  b.update({ ...SAVED, hasFile: false, title: "제목 없음", doc: 2, mode: "read" });
+  assert.equal(title.readOnly, true);
+  assert.equal(b.pendingTitle(), "frozen-mid-edit");
 });
 
 test("action bar: syncTitle with expected keeps text typed during save, respects IME composition, and skips redundant value writes", () => {
@@ -473,10 +483,42 @@ test("action bar: syncTitle with expected keeps text typed during save, respects
   assert.deepEqual(calls, [], "blurring focused unedited field triggers no rename");
 });
 
+test("action bar: focusTitleAtEnd places caret at end without selecting, keeps existing focus/selection, and ignores read-only/disabled", () => {
+  const { b, title } = bar();
+
+  // Disabled (no document): no-op.
+  b.update({ hasFolder: true, hasDocument: false, hasFile: false, title: "", doc: 0, mode: "read", viewMode: "render", sidebarShown: true });
+  b.focusTitleAtEnd();
+  assert.notEqual(document.activeElement, title);
+
+  // Read-only (Read Mode): no-op.
+  b.update({ ...SAVED, title: "report", doc: 1, mode: "read" });
+  b.focusTitleAtEnd();
+  assert.notEqual(document.activeElement, title);
+
+  // Edit Mode (e.g. recovered Draft with original title): focuses title at end without selecting or marking edited.
+  b.update({ ...SAVED, hasFile: false, title: "report", doc: 2, mode: "edit" });
+  b.focusTitleAtEnd();
+  assert.equal(document.activeElement, title);
+  assert.equal(title.selectionStart, 6);
+  assert.equal(title.selectionEnd, 6);
+  assert.equal(b.hasEditedTitle(), false);
+  assert.equal(b.pendingTitle(), null);
+
+  // Already focused in title: leaves cursor and selection untouched.
+  title.setSelectionRange(1, 4);
+  b.focusTitleAtEnd();
+  assert.equal(document.activeElement, title);
+  assert.equal(title.selectionStart, 1);
+  assert.equal(title.selectionEnd, 4);
+});
+
 /** Wires the real buildActionBar + DocumentSession + createActionQueue + createTitleFlow + createLeave with controllable IPC gates. */
 function titleHarness() {
   const gate = () => { let go; const p = new Promise((r) => (go = r)); return { p, go }; };
   let session = null;
+  let shellMode = "read";
+  let pendingBodyClear = false;
   const actionQueue = createActionQueue({ onError: (e) => { throw e; } });
   const serial = actionQueue.serial;
   const h = {
@@ -529,7 +571,10 @@ function titleHarness() {
     async saveDraftRecovery() {},
     async deleteDraftRecovery() { if (h.deleteGate) await h.deleteGate.p; },
   };
-  const editorMode = { async toRead() {}, async toEdit() {} };
+  const editorMode = {
+    async toRead() { shellMode = "read"; },
+    async toEdit() { shellMode = "edit"; },
+  };
 
   const b = buildActionBar({
     toggleSidebar() {}, toggleSearch() {}, chooseFolder() {}, new() {}, source() {}, changes() {}, find() {},
@@ -549,7 +594,7 @@ function titleHarness() {
   const title = b.el.querySelector(".km-title");
   const syncBar = () => b.update({
     hasFolder: true, folderName: "d", hasDocument: !!session, hasFile: session?.path != null,
-    title: titleFlow.shownTitle?.() ?? session?.title ?? "", doc: titleFlow.shownDoc, mode: session?.mode ?? "read", viewMode: "render", sidebarShown: true,
+    title: titleFlow.shownTitle?.() ?? session?.title ?? "", doc: titleFlow.shownDoc, mode: shellMode, viewMode: "render", sidebarShown: true,
   });
 
   const titleFlow = createTitleFlow({
@@ -564,7 +609,7 @@ function titleHarness() {
     failureText: () => "save-failed",
     refresh: syncBar,
     render: syncBar,
-    resumeEdit: () => session?.edit({ resume: true }),
+    resumeEdit: () => { session?.edit({ resume: true }); shellMode = "edit"; },
     onTitleFailure: () => actionQueue.markFailure(),
     serial,
   });
@@ -592,6 +637,8 @@ function titleHarness() {
   h.openDraft = (extra = {}) => {
     session = DocumentSession.draft({ ipc, editorMode, dir: "C:\\d", ...extra });
     titleFlow.nextDoc();
+    shellMode = "edit";
+    pendingBodyClear = false;
     syncBar();
     b.focusTitle();
   };
@@ -600,6 +647,8 @@ function titleHarness() {
     h.disk.set(p, text);
     session = DocumentSession.open({ path: p, text, bom: false, version: { mtimeMs: 1, size: text.length } }, { ipc, editorMode });
     titleFlow.nextDoc();
+    shellMode = "read";
+    pendingBodyClear = false;
     syncBar();
   };
   h.openOther = serial(async (name) => {
@@ -608,8 +657,40 @@ function titleHarness() {
     const p = `C:\\d\\${name}.md`;
     session = DocumentSession.open({ path: p, text: h.disk.get(p) ?? "", bom: false, version: { mtimeMs: 1, size: 0 } }, { ipc, editorMode });
     titleFlow.nextDoc();
+    shellMode = "read";
+    pendingBodyClear = false;
     syncBar();
   });
+  const queuedNewDocument = serial(async () => {
+    if (!(await flow.leave())) {
+      if (session?.mode === "edit" && shellMode !== "edit") {
+        shellMode = "edit";
+        syncBar();
+      }
+      return;
+    }
+    session = DocumentSession.draft({ ipc, editorMode, dir: "C:\\d" });
+    titleFlow.nextDoc();
+    shellMode = "edit";
+    pendingBodyClear = false;
+    syncBar();
+    b.focusTitle();
+  });
+  h.requestNewDocument = () => requestNewDocument({
+    hasFolder: true,
+    session,
+    getShellMode: () => shellMode,
+    setShellMode: (mode) => { shellMode = mode; },
+    updateBridge: () => {
+      if (pendingBodyClear && session) {
+        pendingBodyClear = false;
+        session.setText("");
+        syncBar();
+      }
+    },
+    enqueue: queuedNewDocument,
+  });
+  h.markPendingBodyClear = () => { pendingBodyClear = true; };
   return h;
 }
 
@@ -1131,8 +1212,8 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
     : decisions ? ["한", "한글", "", "   "]
     : ["한", "한글", "한나"];
   const STEPS = decisions
-    ? ["type", "type", "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "close", "release", "busy"]
-    : ["type", "type", "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "close", "release", "busy"];
+    ? ["type", "type", "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "ctrln", "lateClear", "close", "release", "busy"]
+    : ["type", "type", "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "ctrln", "lateClear", "close", "release", "busy"];
 
   async function runOnce(steps, { failFirst, leaveChoice }) {
     const h = titleHarness();
@@ -1140,13 +1221,17 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
     const held = [];
     const hold = (name) => new Promise((r) => held.push({ name, r }));
     const orig = { ...h.ipc };
+    const ignoredFiles = new Set(["C:\\d\\other.md", ...(conflict ? ["C:\\d\\충돌.md"] : [])]);
     let creates = 0;
     h.ipc.createDocument = async (...a) => {
-      creates++;
+      const fromOrig = titleFlow.shownDoc === doc;
+      if (fromOrig) creates++;
       await hold("create");
-      if (failFirst && creates === 1) throw { code: "writeFailed" };
+      if (failFirst && fromOrig && creates === 1) throw { code: "writeFailed" };
       if (h.disk.has(`C:\\d\\${a[1]}.md`)) a[1] = `${a[1]} 2`;
-      return orig.createDocument(...a);
+      const res = await orig.createDocument(...a);
+      if (!fromOrig) ignoredFiles.add(res.path);
+      return res;
     };
     if (conflict) h.disk.set("C:\\d\\충돌.md", "conflict-exact");
     let leaveAfterFailure = false;
@@ -1205,12 +1290,20 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
       } else if (s === "refresh") {
         h.syncBar(); trace.push("refresh");
       } else if (s === "save") {
+        if (titleFlow.shownDoc !== doc) continue;
         explicitSave = true; h.serial(() => titleFlow.doSave())(); trace.push("Ctrl+S");
       } else if (s === "archive") {
+        if (titleFlow.shownDoc !== doc) continue;
         explicitSave = true; b.el.querySelector('[data-slot="archive"]').click(); trace.push("archive");
       } else if (s === "leave") {
         if (h.notices.length) leaveAfterFailure = true;
         h.openOther("other"); trace.push("open other");
+      } else if (s === "ctrln") {
+        if (h.notices.length) leaveAfterFailure = true;
+        h.requestNewDocument(); trace.push("Ctrl+N");
+      } else if (s === "lateClear") {
+        if (titleFlow.shownDoc !== doc || h.session?.path !== null) continue;
+        h.session.setText("tmp"); h.markPendingBodyClear(); trace.push("lateClear");
       } else if (s === "close") {
         if (h.notices.length) leaveAfterFailure = true;
         flow.requestClose({ preventDefault() {} }); trace.push("close window");
@@ -1232,7 +1325,7 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
       if (titleFlow.shownDoc === doc && h.session?.path === null) { h.serial(() => titleFlow.doSave())(); await drain(); }
     }
 
-    const files = [...h.disk.keys()].filter((k) => k !== "C:\\d\\other.md" && !(conflict && k === "C:\\d\\충돌.md")).map((k) => k.slice(5, -3));
+    const files = [...h.disk.keys()].filter((k) => !ignoredFiles.has(k)).map((k) => k.slice(5, -3));
     const bad = [...escapeBad];
     const left = titleFlow.shownDoc !== doc || h.destroyed > 0;
     if (!left && h.session?.path != null && title.value !== h.session.title) bad.push(`field shows ${title.value}, file is ${h.session.title}`);
@@ -1282,6 +1375,191 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
     assert.fail(`[mode=${mode} seed=${seed}${opt.failFirst ? " failFirst" : ""}] ${res.trace.join(" > ")} => ${res.bad.join("; ")}`);
   }
 }
+
+test("regression ctrln-title-loss: late body clear or busy-queue refresh keeps title-only Draft across cancel, discard, and save", async () => {
+  for (const trigger of ["lateClear", "busyRefresh"]) {
+    // 1) Cancel keeps the original Draft, title, body, and Edit Mode, and allows editing + saving next.
+    {
+      const h = titleHarness();
+      h.openDraft();
+      const origId = h.session.id;
+      if (trigger === "lateClear") {
+        h.session.setText("typed-then-cleared");
+        h.markPendingBodyClear();
+      }
+      type(h.title, "지켜야할제목");
+      h.dialogScript = ["cancel"];
+      let releaseBusy = null;
+      let pBusy = Promise.resolve();
+      if (trigger === "busyRefresh") {
+        const g = h.gate();
+        releaseBusy = g.go;
+        pBusy = h.serial(() => g.p)();
+      }
+      const pNew = h.requestNewDocument();
+      if (trigger === "busyRefresh") {
+        h.syncBar();
+        assert.equal(h.title.readOnly, true);
+        releaseBusy();
+      }
+      await Promise.all([pBusy, pNew]);
+      assert.equal(h.session.id, origId, `${trigger}: cancel keeps original Draft`);
+      assert.equal(h.session.mode, "edit", `${trigger}: cancel keeps Edit Mode`);
+      assert.equal(h.title.readOnly, false, `${trigger}: cancel restores editable title`);
+      assert.equal(h.title.value, "지켜야할제목", `${trigger}: cancel keeps typed title`);
+      assert.equal(h.session.text, "", `${trigger}: body stays empty`);
+      assert.equal(h.disk.size, 0, `${trigger}: cancel creates no file`);
+
+      // User can keep editing the title and save via Ctrl+N -> save.
+      type(h.title, "이어서고친제목");
+      h.dialogScript = ["save"];
+      await h.requestNewDocument();
+      assert.equal(h.disk.has("C:\\d\\이어서고친제목.md"), true, `${trigger}: follow-up save creates file`);
+      assert.equal(h.disk.get("C:\\d\\이어서고친제목.md"), "");
+      assert.notEqual(h.session.id, origId, `${trigger}: new Draft opens after save`);
+    }
+
+    // 2) Discard drops the Draft and opens a fresh Draft without creating a file.
+    {
+      const h = titleHarness();
+      h.openDraft();
+      const origId = h.session.id;
+      if (trigger === "lateClear") {
+        h.session.setText("tmp");
+        h.markPendingBodyClear();
+      }
+      type(h.title, "버릴제목");
+      h.dialogScript = ["discard"];
+      let releaseBusy = null;
+      let pBusy = Promise.resolve();
+      if (trigger === "busyRefresh") {
+        const g = h.gate();
+        releaseBusy = g.go;
+        pBusy = h.serial(() => g.p)();
+      }
+      const pNew = h.requestNewDocument();
+      if (trigger === "busyRefresh") {
+        h.syncBar();
+        releaseBusy();
+      }
+      await Promise.all([pBusy, pNew]);
+      assert.notEqual(h.session.id, origId, `${trigger}: discard opens new Draft`);
+      assert.equal(h.disk.size, 0, `${trigger}: discard creates no file`);
+    }
+
+    // 3) Save creates the file under the typed title.
+    {
+      const h = titleHarness();
+      h.openDraft();
+      const origId = h.session.id;
+      if (trigger === "lateClear") {
+        h.session.setText("tmp");
+        h.markPendingBodyClear();
+      }
+      type(h.title, "저장할제목");
+      h.dialogScript = ["save"];
+      let releaseBusy = null;
+      let pBusy = Promise.resolve();
+      if (trigger === "busyRefresh") {
+        const g = h.gate();
+        releaseBusy = g.go;
+        pBusy = h.serial(() => g.p)();
+      }
+      const pNew = h.requestNewDocument();
+      if (trigger === "busyRefresh") {
+        h.syncBar();
+        releaseBusy();
+      }
+      await Promise.all([pBusy, pNew]);
+      assert.notEqual(h.session.id, origId, `${trigger}: save opens new Draft`);
+      assert.deepEqual([...h.disk.keys()], ["C:\\d\\저장할제목.md"], `${trigger}: saves under typed title`);
+    }
+  }
+});
+
+test("regression ctrln-title-loss: Ctrl+N during in-flight Draft save preserves continued typing even after refresh", async () => {
+  const h = titleHarness();
+  h.openDraft();
+  type(h.title, "한");
+  h.createGate = h.gate();
+  const pSave = h.serial(() => h.titleFlow.doSave())();
+  await new Promise((r) => setImmediate(r));
+  type(h.title, "한글");
+  const pNew = h.requestNewDocument();
+  h.syncBar();
+  assert.equal(h.title.value, "한글", "refresh during in-flight save + Ctrl+N does not revert title to 한");
+  h.createGate.go();
+  await Promise.all([pSave, pNew]);
+  assert.deepEqual([...h.disk.keys()], ["C:\\d\\한글.md"], "continued typing during activeSave is renamed to 한글.md");
+});
+
+test("regression ctrln-title-loss: IME composition during Ctrl+N keeps visible text and late compositionend never mutates new Draft", async () => {
+  // 1) Cancel keeps visible composing text.
+  {
+    const h = titleHarness();
+    h.openDraft();
+    const origId = h.session.id;
+    h.session.setText("tmp");
+    h.markPendingBodyClear();
+    h.title.focus();
+    fire(h.title, "compositionstart");
+    h.title.value = "한";
+    fire(h.title, "input");
+    h.dialogScript = ["cancel"];
+    await h.requestNewDocument();
+    assert.equal(h.session.id, origId, "cancel keeps original Draft");
+    assert.equal(h.title.value, "한", "visible composing text is preserved on cancel");
+    fire(h.title, "compositionend");
+    assert.equal(h.title.value, "한");
+  }
+  // 2) Discard opens a new Draft and late compositionend never mutates the new Draft's title.
+  {
+    const h = titleHarness();
+    h.openDraft();
+    const origId = h.session.id;
+    h.session.setText("tmp");
+    h.markPendingBodyClear();
+    h.title.focus();
+    fire(h.title, "compositionstart");
+    h.title.value = "한";
+    fire(h.title, "input");
+    h.dialogScript = ["discard"];
+    await h.requestNewDocument();
+    assert.notEqual(h.session.id, origId, "new Draft opened after discard");
+    fire(h.title, "compositionend");
+    assert.equal(h.title.value, t("제목 없음"));
+    assert.equal(h.session.title, t("제목 없음"));
+  }
+});
+
+test("regression ctrln-title-loss: empty Draft still leaves without asking; saved Document with title edit behaves unchanged", async () => {
+  // Empty Draft with late body clear still leaves without asking.
+  {
+    const h = titleHarness();
+    h.openDraft();
+    const origId = h.session.id;
+    h.session.setText("tmp");
+    h.markPendingBodyClear();
+    let asked = 0;
+    h.dialogScript = { shift: () => { asked++; return "cancel"; } };
+    await h.requestNewDocument();
+    assert.equal(asked, 0, "empty Draft does not ask");
+    assert.notEqual(h.session.id, origId, "empty Draft transitions to new Draft");
+  }
+  // Saved Document with unblurred title edit + Ctrl+N leaves cleanly without renaming the new Draft.
+  {
+    const h = titleHarness();
+    h.openSaved("alpha", "body");
+    h.session.edit();
+    h.syncBar();
+    h.b.focusTitle();
+    type(h.title, "alpha-edited");
+    await h.requestNewDocument();
+    assert.equal(h.session.path, null, "switched to new Draft");
+    assert.equal(h.title.value, t("제목 없음"), "new Draft title is untouched");
+    assert.equal(h.disk.has("C:\\d\\alpha.md"), true);
+  }
+});
 
 test("fuzz title orderings (basic, conflict, decisions) with fixed seeds", async () => {
   await runTitleFuzz({ mode: "basic", runs: 1500 });
