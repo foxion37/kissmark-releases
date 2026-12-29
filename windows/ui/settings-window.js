@@ -324,14 +324,13 @@ function codeFontRow() {
 }
 
 function typographyTab() {
-  const T0 = () => T();
-  const bodyDefault = () => BODY_SPACING.every((f) => T0().spacing[f] == null);
-  const codeDefault = () => !T0().code?.fontFamily && T0().code?.wrapsLines == null && CODE_SPACING.every((f) => T0().spacing[f] == null);
+  const bodyDefault = () => BODY_SPACING.every((f) => T().spacing[f] == null);
+  const codeDefault = () => !T().code?.fontFamily && T().code?.wrapsLines == null && CODE_SPACING.every((f) => T().spacing[f] == null);
   const elKeys = Object.keys(ELEMENTS).filter((key) => supportsSize(key) || supportsWeight(key));
   const elementRows = elKeys.map((key) => {
     const rows = [];
-    const sz = () => T0().elements[key]?.sizeScale;
-    const wt = () => T0().elements[key]?.weight;
+    const sz = () => T().elements[key]?.sizeScale;
+    const wt = () => T().elements[key]?.weight;
     const setEl = (field, v) => mutate((p) => { const e = (p.typography.elements[key] ??= {}); put(e, field, v); });
     if (supportsSize(key)) {
       rows.push(slider(t("크기"), () => ({ set: sz() != null, shown: sz() ?? 1 }), SIZE_RANGE,
@@ -349,11 +348,11 @@ function typographyTab() {
   });
   return [
     group(t("본문"), [
-      select(t("글자 크기"), Object.entries(TEXT_SIZES), () => T0().textSize ?? "medium", (v) => mutate((p) => { p.typography.textSize = v; })),
-      select(t("정렬"), [["start", t("좌측 정렬")], ["justify", t("양끝 맞춤")]], () => T0().textAlign ?? "start", (v) => mutate((p) => { p.typography.textAlign = v; })),
+      select(t("글자 크기"), Object.entries(TEXT_SIZES), () => T().textSize ?? "medium", (v) => mutate((p) => { p.typography.textSize = v; })),
+      select(t("정렬"), [["start", t("좌측 정렬")], ["justify", t("양끝 맞춤")]], () => T().textAlign ?? "start", (v) => mutate((p) => { p.typography.textAlign = v; })),
     ], t("글자 크기는 읽기와 편집 모두에 적용됩니다. 정렬은 문서 전체에 적용되고, 어절 단위로 줄이 바뀝니다.")),
     group(t("글꼴"), [
-      select(t("영문 글꼴"), [["system", t("기본 (Pretendard)")], ["inter", "Inter"]], () => T0().englishFont ?? "system",
+      select(t("영문 글꼴"), [["system", t("기본 (Pretendard)")], ["inter", "Inter"]], () => T().englishFont ?? "system",
         (v) => mutate((p) => { p.typography.englishFont = v; })),
     ], t("한글은 Pretendard로 표시됩니다. 영문 글꼴은 열린 문서에 바로 적용됩니다.")),
     group(t("간격"), [
@@ -364,7 +363,7 @@ function typographyTab() {
     group(t("코드"), [
       codeFontRow(),
       ...CODE_SPACING.map(spacingRow),
-      check(t("긴 줄 자동 줄바꿈"), () => T0().code?.wrapsLines !== false,
+      check(t("긴 줄 자동 줄바꿈"), () => T().code?.wrapsLines !== false,
         (on) => mutate((p) => { p.typography.code ??= {}; put(p.typography.code, "wrapsLines", on ? null : false); })),
       h("div", { class: "row end" }, resetButton(t("코드 기본값으로"), codeDefault, () => mutate((p) => {
         p.typography.code = {};
@@ -374,7 +373,7 @@ function typographyTab() {
     group(t("요소"), elementRows, t("요소의 크기와 굵기는 타이포그래피에 저장됩니다. 요소 색은 테마에서 라이트와 다크에 따로 저장합니다.")),
     group(null, [h("div", { class: "row end" }, resetButton(t("모두 초기화"),
       () => bodyDefault() && codeDefault()
-        && Object.values(T0().elements).every((e) => e.sizeScale == null && e.weight == null),
+        && Object.values(T().elements).every((e) => e.sizeScale == null && e.weight == null),
       () => mutate((p) => {
         p.typography.spacing = {};
         p.typography.code = {};

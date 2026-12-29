@@ -2,8 +2,6 @@
 //  KissmarkApp.swift
 //  Kissmark
 //
-//  Created by 김성규 on 7/14/26.
-//
 
 import SwiftUI
 #if os(macOS)

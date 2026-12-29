@@ -251,6 +251,7 @@ button { background: none; border: 0; padding: 0; cursor: default; }
   border: 0; opacity: 0; transition: opacity var(--km-dur-quick) var(--km-ease-out);
 }
 #doc.gone { display: none; }
+#doc.draft-loading { pointer-events: none; }
 #empty, #doc-error {
   position: absolute; inset: var(--km-header-content-gap) 0 0 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; text-align: center; padding: var(--km-doc-pad);

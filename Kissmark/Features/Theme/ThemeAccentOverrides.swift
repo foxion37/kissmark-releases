@@ -40,6 +40,15 @@ nonisolated struct ThemeAccentOverrides: Equatable {
         "\(theme.variant(for: scheme).rawValue).\(scheme == .dark ? "dark" : "light")"
     }
 
+    /// Test hosts share the app container; only a normal launch migrates preferences.
+    @MainActor
+    static func migrateLegacyOnNormalLaunch(theme: DocumentTheme, scheme: ColorScheme) {
+        guard !AppLaunchRoute.isUITestGate(),
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              NSClassFromString("XCTestCase") == nil else { return }
+        migrateLegacy(in: KissmarkDefaults.app, theme: theme, scheme: scheme)
+    }
+
     /// Move the former global choice into the current scope only, never every theme.
     @MainActor
     static func migrateLegacy(in defaults: UserDefaults, theme: DocumentTheme, scheme: ColorScheme) {

@@ -457,8 +457,7 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
 
         private func loadSurface() {
             guard let webView else { return }
-            guard let pageURL = Bundle.main.url(forResource: "editor", withExtension: "html", subdirectory: "Editor")
-                    ?? Bundle.main.url(forResource: "editor", withExtension: "html") else {
+            guard let pageURL = EditorNavigationPolicy.page else {
                 surfaceError.wrappedValue = .kissmarkLocalized("editor.html을 찾을 수 없습니다.")
                 return
             }
@@ -572,7 +571,8 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            decisionHandler(EditorNavigationPolicy.allows(navigationAction.request.url) ? .allow : .cancel)
+            let allowed = EditorNavigationPolicy.allows(navigationAction.request.url, type: navigationAction.navigationType)
+            decisionHandler(allowed ? .allow : .cancel)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

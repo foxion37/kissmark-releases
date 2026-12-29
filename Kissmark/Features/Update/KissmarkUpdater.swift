@@ -41,7 +41,20 @@ enum KissmarkVersionOrdering {
 
 struct KissmarkGitHubRelease: Equatable, Decodable {
     let tagName: String
-    let htmlURL: URL
+    /// `html_url` as received; open `htmlURL` instead.
+    private let releasePage: URL
+
+    /// The release page to open: the received one only when it is an HTTPS page of
+    /// the public releases repository, otherwise that repository's latest release.
+    var htmlURL: URL {
+        let isTrusted = releasePage.scheme == "https"
+            && releasePage.host == "github.com"
+            && releasePage.path.hasPrefix("/foxion37/kissmark-releases/")
+            && !releasePage.pathComponents.contains("..")
+        return isTrusted
+            ? releasePage
+            : URL(string: "https://github.com/foxion37/kissmark-releases/releases/latest")!
+    }
 
     var marketingVersion: String {
         if tagName.hasPrefix("v") || tagName.hasPrefix("V") {
@@ -52,7 +65,7 @@ struct KissmarkGitHubRelease: Equatable, Decodable {
 
     enum CodingKeys: String, CodingKey {
         case tagName = "tag_name"
-        case htmlURL = "html_url"
+        case releasePage = "html_url"
     }
 }
 

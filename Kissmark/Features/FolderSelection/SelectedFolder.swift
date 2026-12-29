@@ -28,11 +28,11 @@ struct SelectedFolder: Equatable {
 
     /// Whether `url` is inside this grant, by path components only (no filesystem
     /// access, so it answers before the scope starts). A leading `/private` is dropped
-    /// on both sides — the same rule `MirrorCoordinator.relativePath` uses, because a
-    /// pick and a resolved bookmark disagree on it for `/var` and `/tmp`.
+    /// on both sides (`droppingPrivatePrefix`), because a pick and a resolved bookmark
+    /// disagree on it for `/var` and `/tmp`.
     func contains(_ url: URL) -> Bool {
-        let root = Self.scopeComponents(of: self.url)
-        let parts = Self.scopeComponents(of: url)
+        let root = Self.droppingPrivatePrefix(self.url.standardizedFileURL.pathComponents)
+        let parts = Self.droppingPrivatePrefix(url.standardizedFileURL.pathComponents)
         return parts.count >= root.count && Array(parts.prefix(root.count)) == root
     }
 
@@ -42,22 +42,13 @@ struct SelectedFolder: Equatable {
     static func make(fromPicked url: URL, isSingleFile: Bool = false) throws -> SelectedFolder {
         let didStart = url.startAccessingSecurityScopedResource()
         defer { if didStart { url.stopAccessingSecurityScopedResource() } }
-        // Security-scoped first; plain bookmark as fallback for URLs that are not scoped
-        // (temp folders in tests, the iCloud ubiquity container).
-        let data = try (try? url.bookmarkData(
-            options: Self.creationOptions,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )) ?? url.bookmarkData(
-            options: [],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
-        return SelectedFolder(url: url, bookmarkData: data, isSingleFile: isSingleFile)
+        return SelectedFolder(url: url, bookmarkData: try Self.bookmarkData(for: url), isSingleFile: isSingleFile)
     }
 
-    private static func scopeComponents(of url: URL) -> [String] {
-        let parts = url.standardizedFileURL.pathComponents
+    /// `parts` with a leading `/private` dropped when it wraps a symlinked system root
+    /// (`var`, `tmp`, `etc`); e.g. `/private/var/tmp/X` → `/var/tmp/X`. Pure string rule,
+    /// so `/private/Users/...` is left alone.
+    static func droppingPrivatePrefix(_ parts: [String]) -> [String] {
         guard parts.count > 2, parts[1] == "private", ["var", "tmp", "etc"].contains(parts[2]) else {
             return parts
         }
@@ -76,7 +67,24 @@ struct SelectedFolder: Equatable {
         FolderAccess(url: url)
     }
 
-    fileprivate static var creationOptions: URL.BookmarkCreationOptions {
+    /// Security-scoped first; plain bookmark as fallback for URLs that are not scoped
+    /// (temp folders in tests, the iCloud ubiquity container). The caller holds access.
+    fileprivate static func bookmarkData(for url: URL) throws -> Data {
+        if let scoped = try? url.bookmarkData(
+            options: creationOptions,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) {
+            return scoped
+        }
+        return try url.bookmarkData(
+            options: [],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+    }
+
+    private static var creationOptions: URL.BookmarkCreationOptions {
         #if os(macOS)
         [.withSecurityScope]
         #else
@@ -119,6 +127,9 @@ enum FolderBookmarkKind: Hashable {
     case inbox
     case archive
     case mirror(id: UUID)
+
+    /// The Folders whose grant can cover a Document: current Folder, Inbox, then Archive.
+    static let held: [FolderBookmarkKind] = [.main, .inbox, .archive]
 
     var key: String {
         switch self {
@@ -173,20 +184,19 @@ struct FolderBookmarks {
         }
     }
 
+    /// First held bookmark whose scope covers `url`, in `FolderBookmarkKind.held` order.
+    func holder(containing url: URL) -> SelectedFolder? {
+        for kind in FolderBookmarkKind.held {
+            guard let folder = try? load(kind), folder.contains(url) else { continue }
+            return folder
+        }
+        return nil
+    }
+
     /// Fresh bookmark data for a resolved (stale) URL; nil when new data cannot be made.
     private static func refreshedBookmarkData(for url: URL) -> Data? {
         let didStart = url.startAccessingSecurityScopedResource()
         defer { if didStart { url.stopAccessingSecurityScopedResource() } }
-        let scoped = try? url.bookmarkData(
-            options: SelectedFolder.creationOptions,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
-        if let scoped { return scoped }
-        return try? url.bookmarkData(
-            options: [],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
+        return try? SelectedFolder.bookmarkData(for: url)
     }
 }

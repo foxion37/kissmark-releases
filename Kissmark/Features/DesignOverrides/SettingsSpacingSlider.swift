@@ -41,10 +41,7 @@ struct SettingsSpacingSlider: View {
     let label: String
 
     private var tint: Color {
-        let theme = DocumentTheme(rawValue: themeID) ?? .system
-        let accent = ThemeAccentOverrides.decode(accentJSON).accent(for: theme, scheme: colorScheme)
-        return DocumentThemeResolver.chromeAccentHex(theme: theme, scheme: colorScheme, override: accent)
-            .flatMap { Color(kissmarkHex: $0) } ?? .accentColor
+        DocumentThemeResolver.chromeAccent(themeID: themeID, accentJSON: accentJSON, scheme: colorScheme) ?? .accentColor
     }
 
     var body: some View {

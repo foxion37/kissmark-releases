@@ -3,7 +3,7 @@ import { isReviewMessage } from "./review.js";
 // Modes: "read" | "edit". View modes: "render" | "source".
 import { formatNumber, t } from "./i18n.js";
 
-const READY_TIMEOUT_SECONDS = 5;
+export const READY_TIMEOUT_SECONDS = 5;
 const NO_CHANGES = { enabled: false, baseline: "", notice: false }; // what a freshly loaded page shows
 
 export class SurfaceBridge {

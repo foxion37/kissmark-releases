@@ -20,9 +20,9 @@
 	<array>
 		<string>iCloud.com.singandmong.kissmark</string>
 	</array>
-	<!-- Required for WKWebView helper processes under App Sandbox,
-	     even for local-only file:// content. Actual network access is
-	     still blocked by the editor CSP and EditorNavigationPolicy. -->
+	<!-- Used by the update check and by export uploads, and required for
+	     WKWebView helper processes under App Sandbox. The editor page itself
+	     is kept offline by its CSP and EditorNavigationPolicy. -->
 	<key>com.apple.security.network.client</key>
 	<true/>
 </dict>

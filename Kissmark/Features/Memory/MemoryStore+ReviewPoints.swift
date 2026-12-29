@@ -4,7 +4,7 @@ import SQLite3
 
 extension MemoryStore {
     func completeReview(url: URL, text: String, at: Date = .now) {
-        guard let db else { return }
+        guard db != nil else { return }
         do {
             let path = normalize(url)
             try run {
@@ -25,12 +25,12 @@ extension MemoryStore {
                 try upsertSeen(path: path, text: text, at: at)
             }
         } catch {
-            logger.error("memory: completeReview failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: completeReview failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 
     func checkPoint(id: Int64, comment: String?, at: Date = .now) {
-        guard let db else { return }
+        guard db != nil else { return }
         do {
             try run {
                 // A re-check (adding a comment) keeps the first check time and makes it the person's own check.
@@ -42,12 +42,12 @@ extension MemoryStore {
                 try step(statement)
             }
         } catch {
-            logger.error("memory: checkPoint failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: checkPoint failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 
     func reviewPoints(for url: URL) -> [ReviewPoint] {
-        guard let db else { return [] }
+        guard db != nil else { return [] }
         do {
             return try query("SELECT id, source, kind, heading, quote, note, checked_at, comment, created_at FROM review_points WHERE path = ? ORDER BY created_at, id") {
                 self.bind($0, 1, self.normalize(url))
@@ -65,7 +65,7 @@ extension MemoryStore {
                 )
             }
         } catch {
-            logger.error("memory: reviewPoints failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: reviewPoints failed: \(error.localizedDescription, privacy: .private)")
             return []
         }
     }
@@ -80,7 +80,7 @@ extension MemoryStore {
                 try step(statement)
             }
         } catch {
-            logger.error("memory: uncheckPoint failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: uncheckPoint failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 

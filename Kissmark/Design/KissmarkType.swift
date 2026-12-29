@@ -7,50 +7,16 @@ import UIKit
 #endif
 
 /// Hangul-first type tokens. Face is Pretendard Variable (OFL) — the family
-/// Karrot SEED ships. Sizes follow Toss product roles (28 / 22 / 18 / 17 / 13).
-/// Body leading is Karrot-article 17/26, not Toss UI-label 17/24.
+/// Karrot SEED ships.
 /// Toss Product Sans and Karrot Sans are proprietary and are not bundled.
 enum KissmarkType {
-    static let familyName = "Pretendard Variable"
-
-    static let bodySize: CGFloat = 17
-    static let h1Size: CGFloat = 28
-    static let h2Size: CGFloat = 22
-    static let h3Size: CGFloat = 18
     static let captionSize: CGFloat = 13
-
-    static let bodyLineHeight: CGFloat = 1.7
-    static let h1LineHeight: CGFloat = 1.5
-    static let h2LineHeight: CGFloat = 1.36
-    static let h3LineHeight: CGFloat = 1.44
-    static let captionLineHeight: CGFloat = 1.52
-
-    // Q 2026-12-03: no negative tracking anywhere; everything tracks at zero.
-    static let bodyLetterSpacingEm: CGFloat = 0
-    static let h1LetterSpacingEm: CGFloat = 0
-    static let h2LetterSpacingEm: CGFloat = 0
-    static let h3LetterSpacingEm: CGFloat = 0
-    static let captionLetterSpacingEm: CGFloat = 0
 
     // Chrome text is one step lighter than the system default for its role
     // (1.5): caption medium→regular, control medium→regular, title semibold→medium.
     static let captionWeight: Font.Weight = .regular
     static let controlWeight: Font.Weight = .regular
     static let chromeTitleWeight: Font.Weight = .medium
-
-    static func tracking(for size: CGFloat) -> CGFloat {
-        size * letterSpacingEm(for: size)
-    }
-
-    static func letterSpacingEm(for size: CGFloat) -> CGFloat {
-        switch size {
-        case h1Size: return h1LetterSpacingEm
-        case h2Size: return h2LetterSpacingEm
-        case h3Size: return h3LetterSpacingEm
-        case captionSize: return captionLetterSpacingEm
-        default: return bodyLetterSpacingEm
-        }
-    }
 
     static var caption: Font {
         font(size: captionSize, weight: captionWeight)

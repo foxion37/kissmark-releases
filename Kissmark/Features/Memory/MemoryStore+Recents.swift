@@ -20,7 +20,7 @@ extension MemoryStore {
             defer { sqlite3_finalize(statement) }
             return readRecentDocuments(from: statement, limit: nil, existingOnly: existingOnly, heldFolders: heldFolders)
         } catch {
-            logger.error("memory: pinnedDocuments failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: pinnedDocuments failed: \(error.localizedDescription, privacy: .private)")
             return []
         }
     }
@@ -50,7 +50,7 @@ extension MemoryStore {
             sqlite3_bind_int64(statement, 1, Int64(existingOnly ? limit * Self.scanFactor : limit))
             return readRecentDocuments(from: statement, limit: limit, existingOnly: existingOnly, heldFolders: heldFolders)
         } catch {
-            logger.error("memory: recentDocuments failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: recentDocuments failed: \(error.localizedDescription, privacy: .private)")
             return []
         }
     }
@@ -111,7 +111,7 @@ extension MemoryStore {
                 }
             }
         } catch {
-            logger.error("memory: setPinned failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: setPinned failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -127,7 +127,7 @@ extension MemoryStore {
                 try step(statement)
             }
         } catch {
-            logger.error("memory: updateBookmark failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: updateBookmark failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 

@@ -38,6 +38,9 @@ const MAX_REPLY: usize = 2000;
 const MAX_REPLY_AGENT: usize = 64;
 const MAX_REPLIES: usize = 50;
 const WAIT_POLL: Duration = Duration::from_secs(1);
+/// The app's executable name, and its per-user install folder under `%LOCALAPPDATA%`.
+const APP_EXE: &str = "kissmark.exe";
+const APP_DIR: &str = "Kissmark";
 
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
@@ -740,7 +743,6 @@ fn deliver(_: Call) -> Result<String, Reason> {
 #[cfg(windows)]
 fn connect_or_start() -> Result<transport::Connection, Reason> {
     use std::{thread, time::{Duration, Instant}};
-    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     const START_TIME: Duration = Duration::from_secs(10);
 
     let deadline = Instant::now() + START_TIME;
@@ -749,14 +751,13 @@ fn connect_or_start() -> Result<transport::Connection, Reason> {
         match transport::connect() {
             Ok(pipe) => return Ok(pipe),
             Err(error) if transport::is_busy(&error) => return Err(Reason::Busy),
-            Err(error) => match error.raw_os_error().map(|code| code as u32) {
-                Some(ERROR_FILE_NOT_FOUND) if start => {
+            Err(error) if transport::is_not_running(&error) => {
+                if start {
                     start_app()?;
                     start = false;
                 }
-                Some(ERROR_FILE_NOT_FOUND) => (),
-                _ => return Err(Reason::PipeUnavailable),
-            },
+            }
+            Err(_) => return Err(Reason::PipeUnavailable),
         }
         if Instant::now() >= deadline { return Err(Reason::TimedOut); }
         thread::sleep(Duration::from_millis(75));
@@ -773,10 +774,10 @@ fn start_app() -> Result<(), Reason> {
     require_console_session(session, unsafe { WTSGetActiveConsoleSessionId() })?;
 
     let helper = env::current_exe().map_err(|_| Reason::AppMissing)?;
-    let sibling = helper.with_file_name("kissmark.exe");
+    let sibling = helper.with_file_name(APP_EXE);
     let installed = || {
         env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|path| path.is_absolute())
-            .map(|path| path.join("Kissmark").join("kissmark.exe"))
+            .map(|path| path.join(APP_DIR).join(APP_EXE))
     };
     let test_app = if cfg!(debug_assertions) {
         env::var_os("KISSMARK_TEST_APP").map(PathBuf::from)

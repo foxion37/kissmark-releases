@@ -16,7 +16,6 @@ enum KissmarkLucide: String, CaseIterable, Identifiable {
     case code
     case diff
     case copy
-    case rotateCcw = "rotate-ccw"
     case check
     case save
     case bot

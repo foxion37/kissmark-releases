@@ -70,3 +70,13 @@ LangString un.kmHelperInUse 2052 "无法移除 Kissmark 的 MCP 辅助程序。�
   ${EndIf}
   ClearErrors
 !macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; The export tokens are in Windows Credential Manager (`secrets` in export.rs), outside the app data folders.
+  ; Same condition as the template's app data removal. 1 is CRED_TYPE_GENERIC; a missing entry is fine.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    System::Call 'advapi32::CredDeleteW(w "Kissmark/notion.token", i 1, i 0)'
+    System::Call 'advapi32::CredDeleteW(w "Kissmark/google.refreshToken", i 1, i 0)'
+  ${EndIf}
+!macroend

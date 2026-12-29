@@ -41,7 +41,7 @@ extension MemoryStore {
         guard sqlite3_exec(db, sql, nil, nil, &error) == SQLITE_OK else {
             let message = error.map { String(cString: $0) } ?? "unknown"
             sqlite3_free(error)
-            logger.error("memory: schema failed: \(message, privacy: .public)")
+            logger.error("memory: schema failed: \(message, privacy: .private)")
             return false
         }
         return true

@@ -64,8 +64,7 @@ fn copy_document(state: &State, path: &str, archive_folder: &Path) -> Result<Pat
 #[tauri::command]
 pub async fn archive_source(path: String, state: tauri::State<'_, Mutex<State>>) -> Result<String, FileError> {
     refresh_pending_pins(&state, std::iter::once(path.as_str()));
-    let snapshot = state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    snapshot.reveal_target(&path).map(|p| p.to_string_lossy().into_owned())
+    crate::files::snap(&state).reveal_target(&path).map(|p| p.to_string_lossy().into_owned())
 }
 
 #[tauri::command]

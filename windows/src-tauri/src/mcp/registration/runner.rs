@@ -76,7 +76,9 @@ impl Runner for Process {
         // Node-based shims find their runtime next to themselves.
         if let Some(dir) = call.program.parent() {
             let inherited = std::env::var_os("PATH").unwrap_or_default();
-            let paths = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&inherited));
+            // A relative entry would resolve inside `cwd`, a project folder anyone may have written to.
+            let paths = std::iter::once(dir.to_path_buf())
+                .chain(std::env::split_paths(&inherited).filter(|p| p.is_absolute()));
             if let Ok(joined) = std::env::join_paths(paths) {
                 command.env("PATH", joined);
             }

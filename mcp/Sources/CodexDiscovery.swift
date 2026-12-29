@@ -141,9 +141,12 @@ final class CodexDiscovery {
             return result
         }
     }
-    func loadedThreads() throws -> [DiscoveryCandidate] {
+    private func handshake() throws {
         _ = try call("initialize", params: ["clientInfo": ["name": "kissmark", "version": "2.2.0"]])
         try send(JSONSerialization.data(withJSONObject: ["method": "initialized"]))
+    }
+    func loadedThreads() throws -> [DiscoveryCandidate] {
+        try handshake()
         var candidates: [DiscoveryCandidate] = []
         var cursor: String?
         var seen = Set<String>()
@@ -169,8 +172,7 @@ final class CodexDiscovery {
 
 extension CodexDiscovery {
     func reloadMCP() throws {
-        _ = try call("initialize", params: ["clientInfo": ["name": "kissmark", "version": "2.2.0"]])
-        try send(JSONSerialization.data(withJSONObject: ["method": "initialized"]))
+        try handshake()
         _ = try call("config/mcpServer/reload")
     }
 }

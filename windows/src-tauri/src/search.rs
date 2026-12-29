@@ -261,7 +261,7 @@ pub fn search_folder(
 ) {
     let flag = Arc::new(AtomicBool::new(false));
     searches.map().insert(search_id, flag.clone());
-    let state = files.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let state = crate::files::snap(&files);
     tauri::async_runtime::spawn_blocking(move || {
         let done = run(&state, &query, &|| flag.load(Relaxed), &online_only, &mut |results| {
             let _ = app.emit("search-result", ResultEvent { search_id, results });

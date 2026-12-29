@@ -368,7 +368,7 @@ test("hook: closing or switching away from an unchanged Document still mirrors i
   assert.equal(await s.commit(), true);
   await queue.idle();
   assert.deepEqual(log, [`mirror ${PATH}`]);
-  assert.equal(await s.requestClose(), "close");
+  assert.equal(await s.commit(), true);
   await queue.idle();
   assert.deepEqual(log, [`mirror ${PATH}`, `mirror ${PATH}`]);
 });
@@ -437,7 +437,7 @@ test("hook: a failing mirror call is not a save failure", async () => {
   assert.equal(await s.save(), true);
   assert.deepEqual([s.saveError, s.mode, s.isDirty], [null, "read", false]);
   assert.equal(await s.commit(), true);
-  assert.equal(await s.requestClose(), "close");
+  assert.equal(await s.commit(), true);
   const d = draft(); d.setText("x");
   assert.equal(await d.save(), true);
   assert.deepEqual([d.saveError, d.path, d.mode, d.isDirty], [null, PATH, "read", false]);

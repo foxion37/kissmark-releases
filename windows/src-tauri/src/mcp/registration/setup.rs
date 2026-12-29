@@ -4,13 +4,12 @@
 //! path, so there is no per-user link to create (the Mac links `~/.local/bin/kissmark-mcp`). What setup
 //! can honestly verify is that this helper is a real local executable (done by `env::helper_path`) and
 //! that the app it must start is installed: `kissmark.exe` in the helper's directory, else
-//! `%LOCALAPPDATA%\Kissmark\kissmark.exe`. The broker, its identity file and any auto start are T19H2.
+//! `%LOCALAPPDATA%\Kissmark\kissmark.exe`.
 
 use super::env::{same_path, Env};
 use super::Failure;
+use crate::{APP_DIR, APP_EXE};
 use std::path::{Path, PathBuf};
-
-const APP_EXE: &str = "kissmark.exe";
 
 pub(super) struct Report {
     pub(super) app: PathBuf,
@@ -20,7 +19,7 @@ pub(super) struct Report {
 
 pub(super) fn verify(helper: &Path, env: &Env) -> Result<Report, Failure> {
     let dir = helper.parent().ok_or(Failure::HelperUnresolved)?;
-    let standard = env.local_app_data().join("Kissmark");
+    let standard = env.local_app_data().join(APP_DIR);
     let app = [dir.join(APP_EXE), standard.join(APP_EXE)]
         .into_iter()
         .find(|candidate| candidate.is_file())

@@ -3,7 +3,7 @@ import SwiftUI
 /// Icon-first chrome control with localized accessibility label.
 struct KissmarkIconButton: View {
     let title: LocalizedStringKey
-    let icon: KissmarkChromeIcon
+    let icon: KissmarkLucide
     var disabled: Bool = false
     var active: Bool = false
     /// Per-glyph optical scale (plus reads small; × / archive read large).
@@ -29,27 +29,7 @@ struct KissmarkIconButton: View {
         action: @escaping () -> Void
     ) {
         self.title = title
-        self.icon = .lucide(lucide)
-        self.disabled = disabled
-        self.active = active
-        self.opticalScale = opticalScale
-        self.rotation = rotation
-        self.accessibilityIdentifier = accessibilityIdentifier
-        self.action = action
-    }
-
-    init(
-        title: LocalizedStringKey,
-        icon: KissmarkChromeIcon,
-        disabled: Bool = false,
-        active: Bool = false,
-        opticalScale: CGFloat = 1,
-        rotation: Angle = .zero,
-        accessibilityIdentifier: String? = nil,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.icon = icon
+        self.icon = lucide
         self.disabled = disabled
         self.active = active
         self.opticalScale = opticalScale
@@ -71,16 +51,14 @@ struct KissmarkIconButton: View {
                     )
                 Circle()
                     .fill(isHovered && !disabled ? inkColor.opacity(KissmarkMetrics.iconButtonHoverOpacity) : .clear)
-                if case .lucide(let lucide) = icon {
-                    KissmarkLucideImage(
-                        icon: lucide,
-                        pointSize: KissmarkMetrics.toolbarIconPointSize,
-                        opticalScale: opticalScale
-                    )
-                    .foregroundStyle(disabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(active ? Color.accentColor : inkColor))
-                    .rotationEffect(reduceMotion ? .zero : rotation)
-                    .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: rotation)
-                }
+                KissmarkLucideImage(
+                    icon: icon,
+                    pointSize: KissmarkMetrics.toolbarIconPointSize,
+                    opticalScale: opticalScale
+                )
+                .foregroundStyle(disabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(active ? Color.accentColor : inkColor))
+                .rotationEffect(reduceMotion ? .zero : rotation)
+                .animation(KissmarkMotion.spring(reduceMotion: reduceMotion), value: rotation)
             }
             .frame(width: KissmarkMetrics.toolbarButtonSize, height: KissmarkMetrics.toolbarButtonSize)
             .kissmarkGlass(in: Circle())

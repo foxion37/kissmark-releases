@@ -1,3 +1,4 @@
+import { mk } from "./dialog.js";
 import { t } from "./i18n.js";
 
 // Action bar: the 28 px outlined Lucide buttons in the Mac window toolbar's slot order for v1.
@@ -136,7 +137,6 @@ export function popMove(key, count, at) {
 export function buildActionBar(handlers) {
   const el = document.createElement("header");
   el.id = "bar";
-  const mk = (tag, cls, parent) => { const e = document.createElement(tag); e.className = cls; parent?.append(e); return e; };
   const button = (label, glyph, onClick, cls = "km-btn") => {
     const b = mk("button", cls);
     b.type = "button";

@@ -30,8 +30,9 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 /// Tauri has no app ACL manifest here (build.rs declares none), so every window may call every app command.
-/// The window an invoke came from is checked instead. Preferences are for Settings, most commands are
-/// for the shell, and both windows can read the system appearance and open the fixed release page.
+/// The window an invoke came from is checked instead. Preferences, connections and mirror folders are for
+/// Settings, most commands are for the shell, and both windows can read the system appearance, open the fixed
+/// release page and read or pick the archive folder.
 const SETTINGS_COMMANDS: &[&str] = &[
     "load_preferences", "save_preferences", "show_localized_settings", "markdown_default_apps", "open_default_apps",
     "load_mirror", "pick_mirror_target", "remove_mirror_target", "send_mirror_all",
@@ -94,27 +95,23 @@ fn system_appearance(app: tauri::AppHandle) -> SystemAppearance {
     }
 }
 
+/// Hands a URL to the Windows shell to open. `false` when nothing could be started.
+#[cfg(windows)]
+pub(crate) fn shell_open(target: &str) -> bool {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    let target: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: Both strings are terminated wide strings. The remaining pointers are optional.
+    let result = unsafe { ShellExecuteW(null_mut(), windows_sys::w!("open"), target.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    result as isize > 32
+}
+
 #[tauri::command]
 fn open_release_page() -> Result<(), &'static str> {
     #[cfg(windows)]
-    {
-        use std::ptr::{null, null_mut};
-        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-
-        // SAFETY: Both names are terminated wide strings. The remaining pointers are optional.
-        let result = unsafe {
-            ShellExecuteW(
-                null_mut(),
-                windows_sys::w!("open"),
-                windows_sys::w!("https://github.com/foxion37/kissmark-releases/releases/latest"),
-                null(),
-                null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if result as isize > 32 {
-            return Ok(());
-        }
+    if shell_open("https://github.com/foxion37/kissmark-releases/releases/latest") {
+        return Ok(());
     }
     Err("openReleaseFailed")
 }
@@ -176,17 +173,8 @@ fn association(extension: *const u16, field: windows_sys::Win32::UI::Shell::ASSO
 #[tauri::command]
 fn open_default_apps() -> Result<(), &'static str> {
     #[cfg(windows)]
-    {
-        use std::ptr::{null, null_mut};
-        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-
-        // SAFETY: Both strings are terminated literals. The remaining pointers are optional.
-        let result = unsafe {
-            ShellExecuteW(null_mut(), windows_sys::w!("open"), windows_sys::w!("ms-settings:defaultapps"), null(), null(), SW_SHOWNORMAL)
-        };
-        if result as isize > 32 {
-            return Ok(());
-        }
+    if shell_open("ms-settings:defaultapps") {
+        return Ok(());
     }
     Err("openDefaultAppsFailed")
 }
@@ -217,6 +205,14 @@ fn scoped<R: tauri::Runtime>(
     }
 }
 
+/// The pages a window may show as its own top-level page: the app's (`http://tauri.localhost`, the origin of
+/// the bundled files; no dev server is configured) and `about:`. A dropped link or a frame's `parent.location`
+/// must not replace the shell. WebView2 asks about the top-level frame only, so the editor and print frames
+/// are not involved.
+fn app_page(url: &tauri::Url) -> bool {
+    url.scheme() == "about" || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost") && url.port().is_none())
+}
+
 fn main() {
     tauri::Builder::default()
         // Registered first (the plugin requires it). A second launch exits at once; this brings the first window forward.
@@ -227,6 +223,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri::plugin::Builder::<_, ()>::new("navigation-guard").on_navigation(|_, url| app_page(url)).build())
         .manage(Mutex::new(files::State::default()))
         .manage(settings::SettingsReady::default())
         .manage(search::Searches::default())
@@ -271,8 +268,6 @@ fn main() {
             files::create_document,
             #[cfg(windows)]
             mirror::rename_mirrored_document,
-            #[cfg(not(windows))]
-            files::rename_document,
             #[cfg(windows)]
             mirror::mirror_document,
             #[cfg(windows)]
@@ -336,7 +331,21 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::allowed;
+    use super::{allowed, app_page};
+
+    #[test]
+    fn only_the_app_pages_may_be_the_top_level_page() {
+        let ok = |url: &str| app_page(&url.parse().unwrap());
+        for url in ["http://tauri.localhost/", "http://tauri.localhost/index.html?settings", "about:blank"] {
+            assert!(ok(url), "{url}");
+        }
+        for url in [
+            "https://example.com/", "http://tauri.localhost.evil.test/", "http://tauri.localhost:8080/",
+            "https://tauri.localhost/", "file:///C:/a.md", "data:text/html,x",
+        ] {
+            assert!(!ok(url), "{url}");
+        }
+    }
 
     #[test]
     fn each_window_reaches_only_its_own_commands() {

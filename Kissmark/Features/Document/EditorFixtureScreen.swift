@@ -31,7 +31,7 @@ struct EditorFixtureScreen: View {
             .init(
                 id: "kissmark.document.mode",
                 title: isEditing ? "저장" : "수정",
-                icon: .lucide(isEditing ? .save : .pencil),
+                icon: isEditing ? .save : .pencil,
                 active: isEditing,
                 opticalScale: KissmarkMetrics.toolbarModeOpticalScale,
                 accessibilityIdentifier: "document-mode-button",
@@ -42,7 +42,7 @@ struct EditorFixtureScreen: View {
             .init(
                 id: "kissmark.document.close",
                 title: "닫기",
-                icon: .lucide(.x),
+                icon: .x,
                 opticalScale: KissmarkMetrics.toolbarCloseOpticalScale,
                 accessibilityIdentifier: "document-close-button",
                 action: onClose

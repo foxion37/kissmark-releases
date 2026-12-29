@@ -39,7 +39,7 @@ extension MemoryStore {
                 try step(statement)
             }
         } catch {
-            logger.error("memory: addUserPoint failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: addUserPoint failed: \(error.localizedDescription, privacy: .private)")
             throw error
         }
     }
@@ -68,7 +68,7 @@ extension MemoryStore {
             }
             #endif
         } catch {
-            logger.error("memory: removeUserPoint failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: removeUserPoint failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -82,7 +82,7 @@ extension MemoryStore {
         do {
             return try ReviewReply.entries(store: replyStore, path: normalize(url))
         } catch {
-            logger.error("memory: reviewReplies failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: reviewReplies failed: \(error.localizedDescription, privacy: .private)")
             return nil
         }
     }
@@ -111,7 +111,7 @@ extension MemoryStore {
                             resolved: resolved, comment: point.comment,
                             createdAt: ReviewReply.nextTime(after: replies)).append(store: replyStore)
         } catch {
-            logger.error("memory: setResolved failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: setResolved failed: \(error.localizedDescription, privacy: .private)")
         }
     }
     #endif

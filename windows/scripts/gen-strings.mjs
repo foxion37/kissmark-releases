@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { LANGUAGES } from "./check-localization.mjs";
 
 const catalogURL = new URL("../../Kissmark/Localizable.xcstrings", import.meta.url);
 const output = new URL("../ui/strings/", import.meta.url);
@@ -11,7 +12,7 @@ function usableValue(entry, language) {
 
 export function generateStrings({ strings }) {
   const keys = Object.keys(strings).sort();
-  return Object.fromEntries(["ko", "en", "ja", "zh-Hans"].map((language) => {
+  return Object.fromEntries(LANGUAGES.map((language) => {
     const rows = [];
     for (const key of keys) {
       const value = usableValue(strings[key], language) ?? (language === "ko" ? key : undefined);

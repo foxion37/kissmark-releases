@@ -45,6 +45,12 @@ final class DocumentSession: Identifiable, Hashable {
     /// view costs seconds per open and per keystroke at that size, CodeMirror does not.
     /// Windows holds the same value (`SOURCE_ONLY_BYTES`, `windows/ui/actionbar.js`).
     static let sourceOnlyByteLimit = 2 * 1024 * 1024
+    /// Whether `text` is above `sourceOnlyByteLimit`. A leading BOM is not counted: Windows
+    /// strips it before counting.
+    static func exceedsSourceOnlyLimit(_ text: String) -> Bool {
+        let bom = text.unicodeScalars.first == "\u{FEFF}" ? 3 : 0
+        return text.utf8.count - bom > sourceOnlyByteLimit
+    }
     /// Set when the Document was opened: the 코드 보기 toggle is disabled for it.
     let isSourceOnly: Bool
     /// Rendered editor or Markdown source. Read/Edit decides editability; this only picks
@@ -91,9 +97,7 @@ final class DocumentSession: Identifiable, Hashable {
         text = snapshot.text
         version = snapshot.version
         mode = .read
-        // A leading BOM is not counted: Windows strips it before counting.
-        let bom = snapshot.text.unicodeScalars.first == "\u{FEFF}" ? 3 : 0
-        isSourceOnly = snapshot.text.utf8.count - bom > Self.sourceOnlyByteLimit
+        isSourceOnly = Self.exceedsSourceOnlyLimit(snapshot.text)
         viewMode = isSourceOnly ? .source : .render
     }
 

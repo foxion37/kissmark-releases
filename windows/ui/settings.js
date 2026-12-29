@@ -16,6 +16,8 @@ export const textLintEnabled = (preferences) => preferences.textLintEnabled !== 
 
 const MAX_RECENT = 30;
 const DEFAULT_RECENT = 8;
+/** Rust rejects a non-integer `recentCount`: an integer in 0..30, the default for anything else. */
+export const clampRecentCount = (n) => (Number.isFinite(n) ? Math.min(MAX_RECENT, Math.max(0, Math.trunc(n))) : DEFAULT_RECENT);
 
 // Matching key only; stored paths keep the caller's spelling.
 export function normalizePath(p) {
@@ -25,7 +27,8 @@ export function normalizePath(p) {
   return s.toLowerCase();
 }
 
-const titleOf = (path) => path.normalize("NFC").split(/[\\/]/).pop().replace(/\.(md|markdown)$/i, "");
+export const stripExt = (name) => name.replace(/\.(md|markdown)$/i, "");
+const titleOf = (path) => stripExt(path.normalize("NFC").split(/[\\/]/).pop());
 
 export function togglePin(settings, path, now) {
   const key = normalizePath(path);
@@ -56,8 +59,7 @@ function rows(list, at, exists, skip = new Set()) {
 export const pinnedRows = (settings, exists) => rows(settings.pinned, "pinnedAt", exists);
 
 export function recentRows(settings, exists) {
-  const n = settings.recentCount;
-  const count = Number.isFinite(n) ? Math.min(MAX_RECENT, Math.max(0, Math.trunc(n))) : DEFAULT_RECENT;
+  const count = clampRecentCount(settings.recentCount);
   const pinned = new Set((settings.pinned ?? []).map((r) => normalizePath(r.path)));
   return rows(settings.recent, "openedAt", exists, pinned).slice(0, count);
 }

@@ -4,6 +4,7 @@
 // cancels the running search and bumps the id, so a slow scan can never put results under a newer query.
 // Node can import this file: `document` is only touched inside functions.
 
+import { mk } from "./dialog.js";
 import { formatNumber, t } from "./i18n.js";
 
 const nameOf = (p) => p.split(/[\\/]/).pop();
@@ -141,7 +142,6 @@ export function describeSearch(m) {
  * @returns {{ el: HTMLElement, show(query: string): void, hide(): void, focus(): void, readonly isOpen: boolean, refresh(): void }}
  */
 export function buildSearchSheet({ model, open, close, rel, onQuery, debounceMs = 250 }) {
-  const mk = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.append(e); return e; };
   const el = mk("div", "");
   el.id = "search-sheet";
   el.hidden = true;

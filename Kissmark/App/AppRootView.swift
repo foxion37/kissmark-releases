@@ -2,8 +2,6 @@
 //  AppRootView.swift
 //  Kissmark
 //
-//  Created by 김성규 on 7/14/26.
-//
 
 import SwiftUI
 import UniformTypeIdentifiers
@@ -56,8 +54,7 @@ struct AppRootView: View {
 
     /// The theme accent (or the user's override); `nil` keeps the system accent.
     private var chromeAccent: Color? {
-        DocumentThemeResolver.chromeAccentHex(theme: theme, scheme: effectiveScheme, override: accentHex)
-            .flatMap { Color(kissmarkHex: $0) }
+        DocumentThemeResolver.chromeAccent(themeID: themeID, accentJSON: accentJSON, scheme: effectiveScheme)
     }
 
     init() {
@@ -109,12 +106,7 @@ struct AppRootView: View {
         #endif
         .accessibilityValue(effectiveScheme == .dark ? "dark" : "light")
         .task {
-            // Test hosts share the app container; only a normal launch migrates preferences.
-            if !AppLaunchRoute.isUITestGate(),
-               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
-               NSClassFromString("XCTestCase") == nil {
-                ThemeAccentOverrides.migrateLegacy(in: KissmarkDefaults.app, theme: theme, scheme: effectiveScheme)
-            }
+            ThemeAccentOverrides.migrateLegacyOnNormalLaunch(theme: theme, scheme: effectiveScheme)
             await updateController.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .kissmarkChooseFolder)) { _ in

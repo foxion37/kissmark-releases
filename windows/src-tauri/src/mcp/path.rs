@@ -25,9 +25,7 @@ pub(crate) fn validate_absolute(path: &Path) -> Result<PathBuf, Reason> {
     check_components(&canonical)?;
     check_drive(&canonical)?;
     let canonical = dunce::simplified(&canonical);
-    if !canonical.extension().and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
-    {
+    if !crate::files::is_markdown(canonical) {
         return Err(Reason::NotMarkdown);
     }
     if !fs::metadata(canonical).map_err(filesystem_error)?.is_file() {

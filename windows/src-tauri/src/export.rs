@@ -9,7 +9,10 @@ const ALLOWED_HOSTS: &[&str] = &["api.notion.com", "oauth2.googleapis.com", "www
 /// Headers the shell may set on those calls.
 const ALLOWED_HEADERS: &[&str] = &["authorization", "content-type", "notion-version"];
 /// Pages `export_open_link` opens in the browser: the exported page, and Google's device sign-in page.
+/// On `www.google.com` that page is the only one.
 const LINK_HOSTS: &[&str] = &["www.notion.so", "notion.so", "docs.google.com", "drive.google.com", "www.google.com"];
+/// The formats `export_save` writes, as ui/export.js sends them (PDF goes through the print dialog).
+const SAVE_EXTENSIONS: &[&str] = &["docx", "pptx", "hwpx"];
 /// Names of the secrets kept in Windows Credential Manager (as `Kissmark/<name>`).
 const SECRET_NAMES: &[&str] = &["notion.token", "google.refreshToken"];
 
@@ -75,13 +78,15 @@ pub(crate) fn link_allowed(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
     let authority = rest.split(['/', '?']).next().unwrap_or("");
     LINK_HOSTS.iter().any(|h| authority.eq_ignore_ascii_case(h))
+        // Google's redirectors (`/url`, `/amp/`) live on this host and lead anywhere.
+        && (!authority.eq_ignore_ascii_case("www.google.com") || rest[authority.len()..].split('?').next() == Some("/device"))
         && !url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"')
 }
 
-/// The file extension filter for the save dialog: letters and digits only.
-pub(crate) fn clean_extension(extension: &str) -> Option<String> {
+/// The file extension filter for the save dialog: one of `SAVE_EXTENSIONS`.
+pub(crate) fn clean_extension(extension: &str) -> Option<&'static str> {
     let ext = extension.trim_start_matches('.');
-    (!ext.is_empty() && ext.len() <= 8 && ext.chars().all(|c| c.is_ascii_alphanumeric())).then(|| ext.to_ascii_lowercase())
+    SAVE_EXTENSIONS.iter().find(|allowed| ext.eq_ignore_ascii_case(allowed)).copied()
 }
 
 /// Asks where to save, then writes `base64` there. `Ok(None)` when the user cancels.
@@ -95,12 +100,16 @@ pub async fn export_save(
 ) -> Result<Option<String>, &'static str> {
     let ext = clean_extension(&extension).ok_or("exportInvalidFormat")?;
     let bytes = decode_base64(&base64).ok_or("exportInvalidData")?;
-    let name: String = file_name.chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()).collect();
+    let mut name: String = file_name.chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()).collect();
+    // The suggested name must not pick the file's type instead of the list above.
+    if !name.to_ascii_lowercase().ends_with(&format!(".{ext}")) {
+        name = format!("{name}.{ext}");
+    }
     let Some(picked) = app
         .dialog()
         .file()
         .set_file_name(name)
-        .add_filter(filter_name, &[ext.as_str()])
+        .add_filter(filter_name, &[ext])
         .blocking_save_file()
     else {
         return Ok(None);
@@ -117,15 +126,8 @@ pub fn export_open_link(url: String) -> Result<(), &'static str> {
         return Err("exportLinkRefused");
     }
     #[cfg(windows)]
-    {
-        use std::ptr::{null, null_mut};
-        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-        let target = wide(&url);
-        // SAFETY: Both strings are terminated wide strings. The remaining pointers are optional.
-        let result = unsafe { ShellExecuteW(null_mut(), windows_sys::w!("open"), target.as_ptr(), null(), null(), SW_SHOWNORMAL) };
-        if result as isize > 32 {
-            return Ok(());
-        }
+    if crate::shell_open(&url) {
+        return Ok(());
     }
     Err("exportLinkFailed")
 }
@@ -196,7 +198,8 @@ mod http {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-        WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+        WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
     };
 
     const ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
@@ -240,6 +243,17 @@ mod http {
             }
             let request = Handle(WinHttpOpenRequest(connection.0, verb.as_ptr(), object.as_ptr(), null(), null(), null(), FLAG_SECURE));
             if request.0.is_null() {
+                return Err("exportHttpFailed");
+            }
+            // The host allowlist covers this URL only: a redirect comes back as its status and is not followed.
+            let redirects = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            if WinHttpSetOption(
+                request.0,
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                (&redirects as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            ) == 0
+            {
                 return Err("exportHttpFailed");
             }
             let sent = WinHttpSendRequest(
@@ -331,9 +345,11 @@ mod secrets {
                 };
             }
             let c = &*credential;
-            let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec();
+            // An empty secret has no blob to point at: it reads as none.
+            let bytes = (c.CredentialBlobSize > 0)
+                .then(|| std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec());
             CredFree(credential.cast());
-            Ok(String::from_utf8(bytes).ok())
+            Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
         }
     }
 
@@ -420,6 +436,10 @@ mod tests {
         assert!(link_allowed("https://www.notion.so/Report-0123456789abcdef0123456789abcdef"));
         assert!(link_allowed("https://docs.google.com/document/d/abc/edit"));
         assert!(link_allowed("https://www.google.com/device"));
+        assert!(!link_allowed("https://www.google.com/url?q=https://evil.test"));
+        assert!(!link_allowed("https://www.google.com/amp/s/evil.test"));
+        assert!(!link_allowed("https://www.google.com/device/../url"));
+        assert!(!link_allowed("https://www.google.com"));
         assert!(!link_allowed("http://www.notion.so/x"));
         assert!(!link_allowed("https://www.notion.so.evil.test/x"));
         assert!(!link_allowed("https://evil.test/?u=https://docs.google.com"));
@@ -436,6 +456,8 @@ mod tests {
         assert_eq!(clean_extension(".DOCX").as_deref(), Some("docx"));
         assert_eq!(clean_extension("hwpx").as_deref(), Some("hwpx"));
         assert!(clean_extension("../x").is_none());
+        assert!(clean_extension("bat").is_none());
+        assert!(clean_extension("exe").is_none());
         assert!(clean_extension("").is_none());
     }
 }

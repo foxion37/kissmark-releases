@@ -60,8 +60,7 @@ extension FolderBrowserWorkspace {
         session?.flushToDisk()
         reportMirrorFailures(mirror(session: session))
         pendingMirrorPreviousURL = nil
-        externalDocumentAccess?.release()
-        externalDocumentAccess = nil
+        releaseExternalAccess()
         session = DocumentSession()
         selectedDocumentURL = nil
         syncTitleDraft()
