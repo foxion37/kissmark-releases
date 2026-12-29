@@ -1,3 +1,25 @@
+# Kissmark 2.3.41 (57)
+
+## 한국어
+
+Windows 설치 파일이 WebView2 설치 도우미를 받아 오던 방식을 고치고, Windows에서 새 문서에 바로 입력한 글자가 사라지던 문제를 줄였습니다. macOS 앱의 동작은 2.3.40과 같습니다.
+
+- **Windows 설치 보안:** WebView2가 없는 PC에서 쓰는 Microsoft 설치 도우미를 이제 설치 파일에 포함하고, 빌드할 때 Microsoft 서명을 확인합니다. 2.3.40까지의 설치 파일은 이 도우미를 암호화되지 않은 연결로 내려받아 서명을 확인하지 않고 실행했습니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. WebView2가 이미 있는 PC는 이 단계를 거치지 않으며, 최신 Windows 11에는 이미 있습니다.
+- **Windows 새 문서에 바로 입력:** `Ctrl+N`을 누르거나 복구할 문서를 연 직후에 입력한 글자가 사라지거나 앞 문서에 저장되던 문제를 고쳤습니다. 앞 문서에 저장하지 않은 변경이 있거나 다른 작업이 진행 중이면, 새 문서가 나타나기 전에 입력한 글자는 아직 사라질 수 있습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release changes how the Windows installer gets the WebView2 setup helper, and reduces text lost when typing right after starting a new document on Windows. The macOS app behaves as in 2.3.40.
+
+- **Windows setup security:** the installer now carries Microsoft's setup helper for PCs without WebView2, and the build checks its Microsoft signature. Installers up to 2.3.40 downloaded this helper over an unencrypted connection and ran it without checking its signature. On a PC without WebView2, use the 2.3.41 installer or later. PCs that already have WebView2 skip this step, and current Windows 11 already has it.
+- **Windows typing into a new document:** text typed right after pressing `Ctrl+N` or opening a recovered document could be lost or saved into the previous document. Fixed. If the previous document has unsaved changes or another action is still running, text typed before the new document appears can still be lost.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.40 (56)
 
 ## 한국어

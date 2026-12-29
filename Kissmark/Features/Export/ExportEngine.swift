@@ -110,36 +110,28 @@ final class ExportEngine: NSObject, WKNavigationDelegate {
 
     /// Calls `KissmarkExport[function](markdown, options)` and returns its JSON result.
     func call(_ function: String, markdown: String, options: [String: Any]) async throws -> [String: Any] {
-        let view = try await library()
-        do {
-            let value = try await view.callAsyncJavaScript(
-                "return KissmarkExport[fn](markdown, options);",
-                arguments: ["fn": function, "markdown": markdown, "options": options],
-                in: nil,
-                contentWorld: .page
-            )
-            guard let result = value as? [String: Any] else { throw ExportError.conversion("empty result") }
-            return result
-        } catch let error as ExportError {
-            throw error
-        } catch {
-            throw ExportError.conversion(Self.scriptMessage(error))
-        }
+        try await run(
+            "return KissmarkExport[fn](markdown, options);",
+            arguments: ["fn": function, "markdown": markdown, "options": options]
+        )
     }
 
     func convert(
         _ format: ExportFileFormat, markdown: String, title: String, remoteImages: Bool = false
     ) async throws -> [String: Any] {
+        try await run(
+            "return KissmarkExport.convert(format, markdown, { title: title, remoteImages: remoteImages });",
+            arguments: [
+                "format": format.rawValue, "markdown": markdown, "title": title, "remoteImages": remoteImages,
+            ]
+        )
+    }
+
+    /// Runs `script` in the library page and returns the JSON object it returns.
+    private func run(_ script: String, arguments: [String: Any]) async throws -> [String: Any] {
         let view = try await library()
         do {
-            let value = try await view.callAsyncJavaScript(
-                "return KissmarkExport.convert(format, markdown, { title: title, remoteImages: remoteImages });",
-                arguments: [
-                    "format": format.rawValue, "markdown": markdown, "title": title, "remoteImages": remoteImages,
-                ],
-                in: nil,
-                contentWorld: .page
-            )
+            let value = try await view.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .page)
             guard let result = value as? [String: Any] else { throw ExportError.conversion("empty result") }
             return result
         } catch let error as ExportError {

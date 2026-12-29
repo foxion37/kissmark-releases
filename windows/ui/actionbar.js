@@ -311,11 +311,18 @@ export function buildActionBar(handlers) {
       for (const slot of SLOTS) buttons[slot.id].hidden = !(l.wide && slot.bar);
     },
     focusTitle() { title.focus(); title.select(); },
+    focusTitleAtEnd() {
+      if (title.disabled || title.readOnly) return;
+      if (document.activeElement === title) return;
+      title.focus();
+      const end = title.value.length;
+      title.setSelectionRange(end, end);
+    },
     titleValue() { return title.value; },
     hasEditedTitle() { return edited && document.activeElement === title; },
     isComposing() { return composing; },
     pendingTitle() {
-      return !title.disabled && !title.readOnly && title.value !== (title.dataset.value ?? "") ? title.value : null;
+      return !title.disabled && edited && title.value !== (title.dataset.value ?? "") ? title.value : null;
     },
     syncTitle(text, expected = null) {
       const doc = title.dataset.doc ?? "";
