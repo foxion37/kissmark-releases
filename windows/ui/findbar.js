@@ -3,6 +3,7 @@
 // matching (`KissmarkEditor.find`); nothing here touches the Markdown text. Node can import this file:
 // `document` is only touched inside functions.
 
+import { mk } from "./dialog.js";
 import { formatNumber, t } from "./i18n.js";
 
 /** Next active index after `step` (wraps both ways); -1 when nothing matches. Same rule as the editor's `stepIndex`. */
@@ -104,7 +105,6 @@ export function findStatus(m) {
  * @returns {{ el: HTMLElement, refresh(): void, focus(): void }}
  */
 export function buildFindBar({ model, send, close }) {
-  const mk = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.append(e); return e; };
   const el = mk("section", "");
   el.id = "findbar";
   el.hidden = true;

@@ -15,7 +15,7 @@
 //! overwritten or removed (the recorded command must be this helper's canonical path). OMP's `mcp.json`
 //! is edited in place, keeping other servers, comments, formatting and file locks. `setup` (H1) is
 //! read-only for the current user: it checks the installed helper and app paths and writes nothing,
-//! registers no agent and starts nothing. The broker, its identity file and any auto start belong to T19H2.
+//! registers no agent and starts nothing.
 //!
 //! Test isolation (debug builds only): `KISSMARK_TEST_USERPROFILE=<dir>` replaces the user profile, drops
 //! the client directory variables, and forbids running any native CLI, so a mutation through Claude Code

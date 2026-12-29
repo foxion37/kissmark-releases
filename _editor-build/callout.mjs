@@ -42,16 +42,6 @@ export function blockquoteCalloutType(node) {
 }
 
 /**
- * Callout type of a Markdown blockquote (`> [!warning] 조심`), or `null`.
- * @param {string} markdown one or more blockquote lines
- */
-export function calloutTypeFromMarkdown(markdown) {
-  const lines = String(markdown ?? "").split(/\r?\n/);
-  if (!/^[ \t]*>/.test(lines[0] ?? "")) return null;
-  return calloutType(lines[0].replace(/^[ \t]*>[ \t]?/, ""));
-}
-
-/**
  * Crepe's Markdown serializer escapes the callout marker as `\[!note]`, which
  * Obsidian does not read as a callout. Every change the surface sends to Swift
  * carries the bare bracket; the document model keeps whatever Crepe holds.

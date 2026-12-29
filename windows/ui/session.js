@@ -3,8 +3,10 @@ import { t } from "./i18n.js";
 // Port of Kissmark/Features/Document/DocumentSession.swift, plus the recovery mirror.
 const AUTOSAVE_MS = 400;
 
+export const titleFromPath = (path) => path.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");
+
 export class DocumentSession {
-  path = null; title; text; bom = false; mode = "read"; viewMode = "render"; version = null; saveError = null;
+  path = null; title; text; bom = false; mode = "read"; version = null; saveError = null;
   id; // names this session's recovery file
   #baseline = ""; // 변경 표시's baseline: the text when 수정 last started (at open until then; a Draft's is empty), or what the shell set
   #orig; #ipc; #em; #dir = null; #timer = null; #chain = Promise.resolve();
@@ -40,7 +42,7 @@ export class DocumentSession {
   setChangeBaseline(text) { this.#baseline = text; }
 
   #adopt(f) {
-    this.path = f.path; this.title = f.path.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");
+    this.path = f.path; this.title = titleFromPath(f.path);
     this.text = this.#orig = f.text; this.bom = f.bom; this.version = f.version; this.saveError = null;
   }
 
@@ -145,8 +147,6 @@ export class DocumentSession {
     if (!ok) { this.mode = "edit"; await this.#em.toEdit(); }
     return ok;
   }
-
-  async requestClose() { return (await this.commit()) ? "close" : "confirmDiscard"; }
 
   // Restores the text at once; a write already in flight may still land, so a queued step puts the restored text back.
   // The recovery file goes with it.

@@ -150,7 +150,10 @@ enum DiscoveryServiceSetup {
     }
     static func readConfiguration(_ paths: DiscoveryPaths) throws -> DiscoveryConfiguration {
         try validatePrivateFile(paths.configuration)
-        return try JSONDecoder().decode(DiscoveryConfiguration.self, from: Data(contentsOf: paths.configuration))
+        var configuration = try JSONDecoder().decode(DiscoveryConfiguration.self, from: Data(contentsOf: paths.configuration))
+        // The file lives in the sandboxed app's container; pass on only the variables setup captures.
+        configuration.roots = configuration.roots.filter { DiscoveryConfiguration.rootKeys.contains($0.key) }
+        return configuration
     }
     private static func ownedPlist(_ path: URL, label: String, helper: String) throws -> Bool {
         var status = stat()

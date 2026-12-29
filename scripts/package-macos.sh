@@ -81,12 +81,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [[ -z "$app_path" ]]; then
-  if ! git -C "$repo_root" diff --quiet || ! git -C "$repo_root" diff --cached --quiet; then
-    echo "Refusing to build from a dirty tracked worktree. Commit or stash tracked changes first." >&2
+# The DMG is named after HEAD and the MCP helper is built from this tree, with or without --app, so a Git checkout
+# must be clean. A source snapshot has no .git and is packaged as it is. .gitignore's "node_modules/" does not match
+# a symlinked node_modules, which packaging never reads.
+if [[ -e "$repo_root/.git" ]]; then
+  changes="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- . ':(exclude)_editor-build/node_modules')"
+  if [[ -n "$changes" ]]; then
+    echo "Refusing to package from a dirty worktree. Commit, stash or remove these first:" >&2
+    echo "$changes" >&2
     exit 1
   fi
+fi
 
+if [[ -z "$app_path" ]]; then
   derived_data="$temp_root/DerivedData"
   xcodebuild \
     -project "$repo_root/Kissmark.xcodeproj" \

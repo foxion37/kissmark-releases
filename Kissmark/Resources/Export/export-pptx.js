@@ -24,7 +24,6 @@
 
   const EMU = 12700;
   const SLIDE_W = 960;
-  const SLIDE_H = 540;
   const MARGIN_X = 48;
   const BODY_W = SLIDE_W - 2 * MARGIN_X;
   const TITLE_Y = 26;

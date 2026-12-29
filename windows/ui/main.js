@@ -3,8 +3,8 @@
 // window close and the recovery offer live here too.
 import "./shell.css";
 import { Surface } from "./surface.js";
-import { SurfaceBridge } from "./surface-bridge.js";
-import { DocumentSession } from "./session.js";
+import { READY_TIMEOUT_SECONDS, SurfaceBridge } from "./surface-bridge.js";
+import { DocumentSession, titleFromPath } from "./session.js";
 import * as realIpc from "./ipc.js";
 import { buildSections, buildSearchField, FolderTree, listErrorText, movePath, renderSections, renderTree, SettingsStore } from "./sidebar.js";
 import { normalizePath, sanitizeSidebarShortcut, textLintEnabled, togglePin, touchRecent } from "./settings.js";
@@ -17,7 +17,7 @@ import { createExporter } from "./export.js";
 import { buildSearchSheet, SearchModel } from "./search.js";
 import { createLeave } from "./leave.js";
 import { mountSettings } from "./settings-window.js";
-import { createMirrorQueue, failureNotice } from "./mirror.js";
+import { createMirrorQueue, failureNotice, targetName } from "./mirror.js";
 import { createNoticeTimer, NOTICE_HIDE_MS, renameErrorText } from "./notices.js";
 import { applyChrome, documentStyle, effectiveScheme, resolveSystemPalette, setEditorStyle, watchSystemAppearance } from "./style.js";
 import { createUpdateChecker, newVersionText, openReleaseFailedText, openReleasePage } from "./update.js";
@@ -27,17 +27,17 @@ import { ChangeView } from "./seen.js";
 import { startDiskWatch, DISK_POLL_MS } from "./disk-watch.js";
 
 // Both Tauri windows use the same bundled entry. Only the main window starts the document shell.
-if (new URLSearchParams(location.search).has("settings")) {
-  mountSettings();
-} else {
-  void mountMain().catch(console.error);
+// An unknown asset path answers with index.html, so the editor frame can end up loading this page: a nested shell
+// must not start, or its settings load would close the open Document's grant.
+if (window === window.top) {
+  if (new URLSearchParams(location.search).has("settings")) mountSettings();
+  else void mountMain().catch(console.error);
 }
 
 async function mountMain() {
 
 const $ = (id) => document.getElementById(id);
 const tokens = readTokens();
-const READY_TIMEOUT_MS = 5000;
 
 let folder = null;              // { root, name, tree }
 let session = null;             // DocumentSession | null
@@ -50,9 +50,16 @@ const sidebarPres = new SidebarPresentation(tokens.autoCollapse);
 sidebarPres.update(window.innerWidth);
 let relative = null;            // the open Document's path inside the Folder, from the read / create / rename result
 let sidebarWidth = tokens.sidebarIdeal;
+const clampWidth = (w) => Math.round(Math.min(Math.max(w, tokens.sidebarMin), tokens.sidebarMax));
 let readyTimer = null;
-const LOG_MAX = 500;
-const log = [];                 // editor messages (newest 500), for the CDP checks
+let draftLoading = false;       // true while a newDocument Draft's editor frame is loading: keeps body clicks from blurring the title
+function setDraftLoading(on) {
+  draftLoading = on;
+  $("doc").classList.toggle("draft-loading", on);
+}
+$("main").addEventListener("mousedown", (e) => {
+  if (draftLoading && e.target === $("main")) e.preventDefault();
+});
 
 // ---- one queue for every action that can leave or replace the open Document ----
 let queue = Promise.resolve();
@@ -126,11 +133,12 @@ const bridge = new SurfaceBridge({
     refresh();
   },
   onError: (message) => {
+    if (message) setDraftLoading(false);
     const el = $("doc-error");
     el.textContent = message ?? "";
     el.hidden = !message;
   },
-  onReady: () => { clearTimeout(readyTimer); resendFind(); },
+  onReady: () => { setDraftLoading(false); clearTimeout(readyTimer); resendFind(); },
   onReview: (message) => {
     if (message.type === "reviewComplete") { changes.completed(); refresh(); } // Rust stores the text as seen with it
     review.receive(message, reviewText);
@@ -143,7 +151,7 @@ const review = new Review({
   push: (payload) => bridge.updateReview(payload),
   enqueue: (job) => serial(job)(),
   onError: (kind) => notice(kind === "open" ? t("검토 기록을 불러오지 못했습니다.") : t("검토 기록을 저장하지 못했습니다.")),
-  formatDate: (ms) => new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: "long", timeStyle: "short" }).format(ms),
+  formatDate: (ms) => dateFormat.format(ms),
 });
 function reviewText() {
   return shellMode === "edit" ? edit()?.getMarkdown() ?? session.text : session.text;
@@ -164,8 +172,6 @@ const runUpdateCheck = createUpdateChecker();
 const current = (text = session.text) => ({ text, mode: shellMode, viewMode });
 
 surface.onMessage = (m) => {
-  log.push({ t: Math.round(performance.now()), type: m.type, mode: m.mode, final: m.final, len: m.markdown?.length });
-  if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
   if (m.type === "infoExpanded") { store.update((s) => ({ ...s, infoExpanded: !!m.expanded })); bridge.updateInfo(info()); return; }
   // A stale id changes nothing. `find` is not a bridge message; it goes to the model,
   // whose newest request `ready` re-sends after every load.
@@ -204,7 +210,10 @@ const ipc = {
   },
 };
 
-function loadSurface() {
+function loadSurface({ holdFocus = false } = {}) {
+  setDraftLoading(holdFocus);
+  $("doc-error").textContent = "";
+  $("doc-error").hidden = true;
   bridge.didStartLoading(viewMode);
   bridge.update(current());
   bridge.updateInfo(info());
@@ -212,7 +221,7 @@ function loadSurface() {
   $("doc").classList.remove("gone");
   surface.load({ text: session.text, mode: shellMode, viewMode });
   clearTimeout(readyTimer);
-  readyTimer = setTimeout(() => bridge.readyTimedOut(), READY_TIMEOUT_MS);
+  readyTimer = setTimeout(() => bridge.readyTimedOut(), READY_TIMEOUT_SECONDS * 1000);
 }
 
 // The baseline lives in the session (the text when 수정 last started, or what the reader last saw); the bridge resends
@@ -242,6 +251,7 @@ function changesSeen() {
 }
 
 async function unload() {
+  setDraftLoading(false);
   if (session?.path != null) await realIpc.closeDocument();
   review.clear();
   session = null; shownDoc++; shellMode = "read"; viewMode = "render"; sourceOnly = false; changes.reset(); relative = null;
@@ -578,6 +588,10 @@ function layout() {
   bar.applyLayout({ ...l, sidebarWidth });
 }
 let resizeTimer = null;
+function endResizingSoon() {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => $("body").classList.remove("km-resizing"), 150);
+}
 window.addEventListener("resize", () => {
   // A window resize never animates.
   $("body").classList.add("km-resizing");
@@ -585,8 +599,7 @@ window.addEventListener("resize", () => {
   sidebarPres.update(window.innerWidth);
   layout();
   if (sidebarPres.isVisible !== was) bar.update(barState());
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => $("body").classList.remove("km-resizing"), 150);
+  endResizingSoon();
 });
 
 // Sidebar resize by the divider's hit zone, clamped to the idiom's limits.
@@ -597,7 +610,7 @@ $("divider").addEventListener("pointerdown", (e) => {
   div.setPointerCapture(e.pointerId);
   div.classList.add("drag");
   $("body").classList.add("km-resizing");
-  const move = (ev) => { sidebarWidth = Math.round(Math.min(Math.max(ev.clientX, tokens.sidebarMin), tokens.sidebarMax)); layout(); };
+  const move = (ev) => { sidebarWidth = clampWidth(ev.clientX); layout(); };
   const up = () => {
     div.classList.remove("drag");
     $("body").classList.remove("km-resizing");
@@ -613,8 +626,7 @@ $("divider").addEventListener("dblclick", () => {
   sidebarWidth = tokens.sidebarIdeal;
   $("body").classList.add("km-resizing");
   layout();
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => $("body").classList.remove("km-resizing"), 150);
+  endResizingSoon();
   store.update((s) => ({ ...s, sidebarWidth }));
 });
 
@@ -653,8 +665,7 @@ const resume = (wasEditing) => { if (wasEditing) startEdit({ resume: true }); };
 
 // Opens `root` as the Folder (Rust already holds it as the root: pick_folder or the launch-time load_settings).
 async function setFolder(root) {
-  const name = root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || root;
-  folder = { root, name, tree: new FolderTree(root, realIpc.listDir) };
+  folder = { root, name: targetName(root), tree: new FolderTree(root, realIpc.listDir) };
   await folder.tree.toggle(root);
   render();
 }
@@ -774,10 +785,11 @@ async function newDocument() {
   session = DocumentSession.draft({ ipc, editorMode, dir: folder.root }); shownDoc++;
   sourceOnly = false; changes.reset();
   shellMode = "edit"; viewMode = "render";
-  await reloadTree(null);
-  loadSurface();
+  folder.tree.select(null);
+  loadSurface({ holdFocus: true });
   render();
   bar.focusTitle();
+  await reloadTree(null);
 }
 
 // A Draft in Edit Mode that keeps the leftover's file as its mirror. Its 저장 creates a new Document in the Folder
@@ -786,16 +798,17 @@ async function openRecovered(r) {
   if (session?.path != null) await realIpc.closeDocument();
   review.clear();
   resetFind();
-  const title = r.originalPath ? r.originalPath.replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "") : undefined;
+  const title = r.originalPath ? titleFromPath(r.originalPath) : undefined;
   session = DocumentSession.draft({ ipc, editorMode, dir: folder.root, title, id: r.id, text: r.text, originalPath: r.originalPath, recovered: true }); shownDoc++;
   sourceOnly = false; changes.reset();
   shellMode = "edit"; viewMode = "render";
-  await reloadTree(null);
+  folder.tree.select(null);
   loadSurface();
   render();
   notice(r.originalPath
     ? t("복구한 내용입니다. 원래 문서: %@ 저장하면 폴더에 새 문서로 만들어집니다.", r.originalPath)
     : t("복구한 내용입니다. 저장하면 폴더에 새 문서로 만들어집니다."));
+  await reloadTree(null);
 }
 
 async function closeDocument() {
@@ -986,10 +999,8 @@ win?.onCloseRequested(flow.requestClose);
 // `if (false) window.__kmShell = ...` (dead code, never runs); `tauri build --debug --config src-tauri/tauri.debug.conf.json`
 // defines it true. Undefined (plain `npm run build:ui`, node tests) also leaves window.__kmShell unset.
 if (typeof __KM_DEBUG__ !== "undefined" && __KM_DEBUG__) window.__kmShell = {
-  log, bridge, surface, session: () => session, folder: () => folder, mode: () => shellMode,
-  /** Reloads the open Document with the editor booted in Edit Mode (the `change` after `ready` check). */
-  bootEdit() { session.edit(); shellMode = "edit"; loadSurface(); render(); },
-  store: () => store.value, sections: () => model, find: findModel, search: searchModel, sheet, dialog: dlg, leftovers: () => flow.leftovers,
+  bridge, surface, session: () => session, folder: () => folder, mode: () => shellMode,
+  store: () => store.value, find: findModel, sheet, dialog: dlg,
   /** For scripts/e2e.mjs: what Settings last sent, the Document zoom, and the sidebar the layout uses. */
   preferences: () => preferences, zoom: () => zoom.level, sidebar: () => ({ shown: sidebarPres.isVisible, width: sidebarWidth }),
   /** Resolves when every queued shell action (open, save, rename, close) has settled. */
@@ -1013,7 +1024,7 @@ async function launch(s) {
     applyAppearance();
     void checkForUpdateAtLaunch();
     const w = Number(s.sidebarWidth);
-    sidebarWidth = Number.isFinite(w) ? Math.round(Math.min(Math.max(w, tokens.sidebarMin), tokens.sidebarMax)) : tokens.sidebarIdeal;
+    sidebarWidth = Number.isFinite(w) ? clampWidth(w) : tokens.sidebarIdeal;
     if (s.folder) await setFolder(s.folder);
     flow.leftovers = await realIpc.listDraftRecovery().catch(() => []);
   } finally {

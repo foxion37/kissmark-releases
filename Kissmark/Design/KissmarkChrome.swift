@@ -26,11 +26,6 @@ extension View {
     }
 }
 
-enum KissmarkChromeIcon: Equatable {
-    /// Lucide asset (shadcn icon set) — preferred for all chrome.
-    case lucide(KissmarkLucide)
-}
-
 /// Plain chrome button that dips to `pressedScale` while pressed. Disabled buttons
 /// and Reduce Motion keep the label still.
 struct KissmarkPressButtonStyle: ButtonStyle {
@@ -94,7 +89,7 @@ struct KissmarkToolbarCluster: View {
     struct Item: Identifiable {
         let id: String
         let title: LocalizedStringKey
-        let icon: KissmarkChromeIcon
+        let icon: KissmarkLucide
         var active: Bool = false
         var disabled: Bool = false
         var opticalScale: CGFloat = 1
@@ -160,9 +155,7 @@ struct KissmarkToolbarCluster: View {
                             Label {
                                 Text(item.title)
                             } icon: {
-                                if case .lucide(let lucide) = item.icon {
-                                    KissmarkLucideImage(icon: lucide, pointSize: 15)
-                                }
+                                KissmarkLucideImage(icon: item.icon, pointSize: 15)
                             }
                             Spacer(minLength: 0)
                             if item.active {
@@ -192,7 +185,7 @@ struct KissmarkToolbarCluster: View {
     private func toolbarButton(_ item: Item) -> some View {
         let button = KissmarkIconButton(
             title: item.title,
-            icon: item.icon,
+            lucide: item.icon,
             disabled: item.disabled,
             active: item.active,
             opticalScale: item.opticalScale,

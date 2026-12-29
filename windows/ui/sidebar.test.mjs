@@ -71,7 +71,7 @@ test("failure leaves collapsed with one error row; retry clears it", async () =>
   assert.deepEqual(rows.map((r) => r.name).slice(0, 3), ["a", "b", "p"]);
 });
 
-test("select: one selected path, unknown ignored", async () => {
+test("select: one selected path, unknown ignored, null clears selection", async () => {
   const k = fake(); const t = new FolderTree("/r", k.listDir);
   await t.toggle("/r");
   t.select("/r/x.md");
@@ -81,6 +81,9 @@ test("select: one selected path, unknown ignored", async () => {
   assert.deepEqual(t.rows().filter((r) => r.selected).map((r) => r.name), ["x"]);
   t.select("/r/a");
   assert.deepEqual(t.rows().filter((r) => r.selected).map((r) => r.name), ["a"]);
+  t.select(null);
+  assert.equal(t.selected, null);
+  assert.deepEqual(t.rows().filter((r) => r.selected), []);
 });
 
 test("concurrent toggles of one path share one listDir call", async () => {

@@ -1,12 +1,10 @@
 import { icon, popMove } from "./actionbar.js";
 import { t } from "./i18n.js";
-import { normalizePath, pinnedRows, recentRows } from "./settings.js";
+import { clampRecentCount, normalizePath, pinnedRows, recentRows, stripExt } from "./settings.js";
 
 /**
  * @typedef {{ path: string, name: string, kind: "folder"|"document"|"error", depth: number, expanded: boolean, selected: boolean }} Row
  */
-const stripExt = (n) => n.replace(/\.(md|markdown)$/i, "");
-
 export class FolderTree {
   #root; #list; #nodes = new Map(); #inflight = new Map(); #selected = null;
 
@@ -36,7 +34,10 @@ export class FolderTree {
     return p;
   }
 
-  select(path) { if (path !== this.#root && this.#nodes.has(path)) this.#selected = path; }
+  select(path) {
+    if (path == null) { this.#selected = null; return; }
+    if (path !== this.#root && this.#nodes.has(path)) this.#selected = path;
+  }
 
   /** @returns {Row[]} */
   rows() {
@@ -273,10 +274,6 @@ export function renderTree(container, tree, actions) {
 }
 
 // ---- settings queue ----
-const DEFAULT_RECENT = 8;
-/** Rust rejects a non-integer `recentCount`: an integer in 0..30, the default for anything else. */
-export const clampRecentCount = (n) => (Number.isFinite(n) ? Math.min(30, Math.max(0, Math.trunc(n))) : DEFAULT_RECENT);
-
 /**
  * The shell's copy of settings.json. Tauri does not order back-to-back invokes, so every save goes through one
  * promise chain. A save sends what the shell holds when it runs; what Rust returns is what it wrote and replaces

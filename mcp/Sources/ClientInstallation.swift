@@ -99,15 +99,34 @@ enum ClientInstallation {
             if !profile.isEmpty && profile != "default" { entryEnv["KISSMARK_CLIENT_PROFILE"] = profile }
         }
         let entry: [String: Any] = ["type": "stdio", "command": helper, "args": [String](), "env": entryEnv]
+        // A link shipped inside a project must not redirect the write outside it. Links in the
+        // user's home are a normal dotfile setup and stay allowed.
+        if let project = request.project {
+            // The Codex and Claude CLIs write their files themselves and follow links, so the file
+            // is checked here too; `changeJSON` already refuses a linked file for the others.
+            let guarded: [String] = switch client {
+            case .claudeCode: [".mcp.json"]
+            case .codex: [".codex", ".codex/config.toml"]
+            case .omp: [".omp"]
+            case .cursor: [".cursor"]
+            case .vscode: [".vscode"]
+            case .claudeDesktop: []
+            }
+            for path in guarded {
+                var status = stat()
+                if lstat(project.appendingPathComponent(path).path, &status) == 0, status.st_mode & S_IFMT == S_IFLNK {
+                    throw ClientSetup.Failure.configUnsafe
+                }
+            }
+        }
         switch client {
         case .claudeCode:
             guard let executable = ClientSetup.findExecutable("claude", environment: env) else { throw ClientSetup.Failure.clientNotFound }
-            let scope = request.scope == "project" ? "project" : "user"
             if request.remove {
                 let config = request.project?.appendingPathComponent(".mcp.json") ?? URL(fileURLWithPath: env["CLAUDE_CONFIG_DIR"].map { $0 + "/.claude.json" } ?? home + "/.claude.json")
                 try verifyOwnership(file: config, section: "mcpServers", helper: helper)
             }
-            var args = ["mcp", request.remove ? "remove" : "add", "--scope", scope]
+            var args = ["mcp", request.remove ? "remove" : "add", "--scope", request.scope]
             if !request.remove { args += ["--transport", "stdio"] }
             args.append("kissmark")
             if !request.remove { args += ["--env", "KISSMARK_CLIENT_ID=claude-code", "KISSMARK_CLIENT_SCOPE=\(request.scope)", "--", helper] }

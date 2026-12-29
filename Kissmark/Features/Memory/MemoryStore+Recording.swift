@@ -7,7 +7,7 @@ extension MemoryStore {
     /// text (a Document whose load failed, e.g. a not-yet-downloaded iCloud copy), so
     /// the open still lands in the recents list and earlier indexed text survives.
     func recordOpen(url: URL, text: String?, at: Date = .now) {
-        guard let db else { return }
+        guard db != nil else { return }
         do {
             let path = normalize(url)
             let title = url.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
@@ -35,7 +35,7 @@ extension MemoryStore {
                 try? FileManager.default.removeItem(at: file)
             }
         } catch {
-            logger.error("memory: recordOpen failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: recordOpen failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -55,7 +55,7 @@ extension MemoryStore {
                 try refreshRulePoints(path: path, text: text, at: at)
             }
         } catch {
-            logger.error("memory: recordDiskChange failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: recordDiskChange failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 

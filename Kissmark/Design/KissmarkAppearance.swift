@@ -163,29 +163,19 @@ struct KissmarkSettingsSectionHeader: View {
     }
 }
 
-#if os(macOS)
 extension View {
-    @ViewBuilder
     func kissmarkSettingsNavigationTitle(_ title: LocalizedStringKey) -> some View {
-        self
-    }
-
-    func kissmarkSettingsRowInsets() -> some View {
-        listRowInsets(KissmarkMetrics.settingsRowInsets)
-    }
-}
-#else
-extension View {
-    @ViewBuilder
-    func kissmarkSettingsNavigationTitle(_ title: LocalizedStringKey) -> some View {
+        #if os(iOS)
         navigationTitle(title)
+        #else
+        self
+        #endif
     }
 
     func kissmarkSettingsRowInsets() -> some View {
         listRowInsets(KissmarkMetrics.settingsRowInsets)
     }
 }
-#endif
 
 #if DEBUG && os(macOS)
 /// UI tests only (DEBUG build and the `KISSMARK_UI_TEST` gate): ⌃⌥⌘1 … ⌃⌥⌘6 select the
@@ -250,7 +240,6 @@ nonisolated enum SettingsSection: Int, CaseIterable, Identifiable {
 /// all of it from the presenter.
 struct KissmarkSettingsView: View {
     @State private var selection = SettingsSection.general
-    @Namespace private var headerSelection
     #if os(macOS)
     @Environment(\.dismiss) private var dismiss
     @AppStorage(KissmarkAppearance.storageKey) private var appearanceID = KissmarkAppearance.system.rawValue
@@ -275,8 +264,7 @@ struct KissmarkSettingsView: View {
     /// Same resolution as `AppRootView`: the theme accent or the user's override;
     /// `nil` keeps the system accent.
     private var themeAccent: Color? {
-        DocumentThemeResolver.chromeAccentHex(theme: theme, scheme: scheme, override: accentHex)
-            .flatMap { Color(kissmarkHex: $0) }
+        DocumentThemeResolver.chromeAccent(themeID: themeID, accentJSON: accentJSON, scheme: scheme)
     }
 
     private var scheme: ColorScheme {
@@ -327,11 +315,7 @@ struct KissmarkSettingsView: View {
         #endif
         .kissmarkTitleBarBackground(palette)
         .onAppear {
-            if !AppLaunchRoute.isUITestGate(),
-               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
-               NSClassFromString("XCTestCase") == nil {
-                ThemeAccentOverrides.migrateLegacy(in: KissmarkDefaults.app, theme: theme, scheme: scheme)
-            }
+            ThemeAccentOverrides.migrateLegacyOnNormalLaunch(theme: theme, scheme: scheme)
         }
         .animation(KissmarkMotion.theme(reduceMotion: reduceMotion), value: themeID)
         .animation(KissmarkMotion.theme(reduceMotion: reduceMotion), value: accentHex)

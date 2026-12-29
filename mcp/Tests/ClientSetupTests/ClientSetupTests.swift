@@ -66,6 +66,47 @@ final class ClientSetupTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".omp").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("agent").path))
     }
+    func testProjectScopeRefusesLinkedConfigurationFolderButUserScopeFollowsIt() throws {
+        let project = root.appendingPathComponent("project")
+        let outside = root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        for (client, folder) in [("omp", ".omp"), ("cursor", ".cursor"), ("vscode", ".vscode"), ("codex", ".codex")] {
+            try FileManager.default.createSymbolicLink(at: project.appendingPathComponent(folder), withDestinationURL: outside)
+            let request = try ClientInstallation.parse(["install", "--client", client, "--scope", "project", "--project", project.path])
+            XCTAssertThrowsError(try ClientInstallation.apply(request, helper: "/H/kissmark", environment: ["HOME": root.path])) {
+                XCTAssertEqual($0 as? ClientSetup.Failure, .configUnsafe)
+            }
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(".omp"), withDestinationURL: outside)
+        let request = try ClientInstallation.parse(["install", "--client", "omp", "--scope", "user"])
+        XCTAssertFalse(try ClientInstallation.apply(request, helper: "/H/kissmark", environment: ["HOME": root.path]))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outside.appendingPathComponent("agent/mcp.json").path))
+    }
+    func testProjectScopeRefusesLinkedFilesThatTheClientCLIWouldFollow() throws {
+        let outside = root.appendingPathComponent("outside")
+        try Data("keep".utf8).write(to: outside)
+        for (client, file) in [("codex", ".codex/config.toml"), ("claude-code", ".mcp.json")] {
+            let project = root.appendingPathComponent(client)
+            let link = project.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+            for action in ["install", "uninstall"] {
+                let request = try ClientInstallation.parse([action, "--client", client, "--scope", "project", "--project", project.path])
+                XCTAssertThrowsError(try ClientInstallation.apply(request, helper: "/H/kissmark", environment: ["HOME": root.path])) {
+                    XCTAssertEqual($0 as? ClientSetup.Failure, .configUnsafe)
+                }
+            }
+        }
+        XCTAssertEqual(try String(contentsOf: outside), "keep")
+    }
+    func testBrokerConfigurationKeepsOnlyCapturedEnvironmentKeys() throws {
+        let paths = DiscoveryPaths(environment: ["KISSMARK_DISCOVERY_DATA": root.path])
+        let stored = DiscoveryConfiguration(executables: [:], roots: ["HOME": "/Users/u", "DYLD_INSERT_LIBRARIES": "/tmp/x"])
+        try ClientSetup.atomicWrite(try JSONEncoder().encode(stored), to: paths.configuration, mode: nil)
+        XCTAssertEqual(try DiscoveryServiceSetup.readConfiguration(paths).roots, ["HOME": "/Users/u"])
+    }
     func testScopeAndOwnershipMustBeExplicit() throws {
         for args in [
             ["install", "--client", "omp"],

@@ -1,3 +1,4 @@
+import { mk } from "./dialog.js";
 import { t } from "./i18n.js";
 
 // 내보내기: PDF, Word, PowerPoint, 한글 files, and Google 드라이브 / Notion. The conversion is the shared export library
@@ -125,7 +126,6 @@ export function printHtml(html) {
  * `host` (the shell's #app) is inert while the dialog is up.
  */
 export function createExporter({ host, notice, invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args) }) {
-  const mk = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.append(e); return e; };
   const el = mk("div", "");
   el.id = "export-dialog";
   el.hidden = true;

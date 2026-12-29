@@ -162,10 +162,6 @@ final class FolderSelectionModel {
         pendingGrant = .parent(parent: document.deletingLastPathComponent(), document: document, id: UUID())
     }
 
-    func cancelPendingGrant() {
-        pendingGrant = nil
-    }
-
     func dismissError() {
         error = nil
     }
@@ -235,7 +231,7 @@ final class FolderSelectionModel {
     /// its parent Folder is requested once.
     private func openPickedDocument(_ document: URL, requestsParentGrant: Bool = true) {
         let parent = document.deletingLastPathComponent()
-        if let holder = heldFolder(containing: parent) {
+        if let holder = bookmarks.holder(containing: parent) {
             selectedFolder = SelectedFolder(
                 url: holder.url,
                 bookmarkData: holder.bookmarkData,
@@ -256,14 +252,5 @@ final class FolderSelectionModel {
         } catch {
             self.error = .documentFailure
         }
-    }
-
-    /// First held bookmark whose scope covers `url`: current Folder, Inbox, then Archive.
-    private func heldFolder(containing url: URL) -> SelectedFolder? {
-        for kind in [FolderBookmarkKind.main, .inbox, .archive] {
-            guard let folder = try? bookmarks.load(kind), folder.contains(url) else { continue }
-            return folder
-        }
-        return nil
     }
 }

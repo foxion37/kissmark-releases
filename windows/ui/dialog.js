@@ -1,7 +1,8 @@
 // In-app modal dialog, the pattern of the 문서 검색 sheet: #app is inert while it is up, the focus stays on
 // its buttons, Escape picks `escape`. Real DOM only (no Node test); CDP checks on Windows drive it.
+export const mk = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.append(e); return e; };
+
 export function buildDialog(app) {
-  const mk = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.append(e); return e; };
   const el = mk("div", "");
   el.id = "dialog";
   el.hidden = true;

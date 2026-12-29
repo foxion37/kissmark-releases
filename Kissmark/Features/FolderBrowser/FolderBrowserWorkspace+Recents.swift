@@ -28,7 +28,7 @@ extension FolderBrowserWorkspace {
     func togglePin(url: URL) {
         guard let memory else { return }
         if isDocumentPinned(url) {
-            unpin(matching: Self.normalizedPath(of: url), memory: memory)
+            unpin(matching: MemoryStore.normalizedPath(url), memory: memory)
         } else {
             memory.setPinned(true, url: url)
         }
@@ -40,7 +40,7 @@ extension FolderBrowserWorkspace {
         guard let memory else { return }
         let url = URL(fileURLWithPath: recent.path)
         if isDocumentPinned(url) {
-            unpin(matching: Self.normalizedPath(of: url), memory: memory)
+            unpin(matching: MemoryStore.normalizedPath(url), memory: memory)
         } else {
             memory.setPinned(true, path: recent.path, bookmark: recent.bookmark ?? bookmarkForReadablePath(recent.path))
         }
@@ -49,7 +49,7 @@ extension FolderBrowserWorkspace {
 
     /// Clears every pinned record that normalizes to `path`, under its stored spelling.
     private func unpin(matching path: String, memory: MemoryStore) {
-        for record in pinnedDocuments where Self.normalizedPath(of: URL(fileURLWithPath: record.path)) == path {
+        for record in pinnedDocuments where MemoryStore.normalizedPath(URL(fileURLWithPath: record.path)) == path {
             memory.setPinned(false, path: record.path)
         }
     }
@@ -57,16 +57,8 @@ extension FolderBrowserWorkspace {
     /// Opens a pinned Document directly in the detail pane regardless of the currently
     /// browsed Folder path, preserving the Folder tree.
     func openPinned(_ pinned: RecentDocument, undoManager: UndoManager? = nil) {
+        if openIfInsideRoot(path: pinned.path, undoManager: undoManager) { return }
         let url = URL(fileURLWithPath: pinned.path)
-        let root = Self.normalizedPath(of: folder.rootURL)
-        if pinned.path.hasPrefix(root.hasSuffix("/") ? root : root + "/") {
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                errorMessage = String.kissmarkLocalized("파일을 찾을 수 없습니다.")
-                return
-            }
-            selectDocument(url, undoManager: undoManager)
-            return
-        }
 
         if let data = pinned.bookmark {
             var isStale = false
@@ -87,7 +79,7 @@ extension FolderBrowserWorkspace {
             }
         }
 
-        if let holder = heldFolder(containing: url) {
+        if let holder = bookmarks.holder(containing: url) {
             let holderAccess = holder.acquire()
             if FileManager.default.fileExists(atPath: url.path) {
                 if let refreshed = try? SelectedFolder.make(fromPicked: url).bookmarkData {
@@ -111,24 +103,10 @@ extension FolderBrowserWorkspace {
     /// The contract tap rule: inside the browsed root opens in place; anywhere else
     /// resolves the stored bookmark and hands the file to the app model.
     func openRecent(_ recent: RecentDocument, undoManager: UndoManager? = nil) {
-        let url = URL(fileURLWithPath: recent.path)
-        let root = Self.normalizedPath(of: folder.rootURL)
-        if recent.path.hasPrefix(root.hasSuffix("/") ? root : root + "/") {
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                errorMessage = String.kissmarkLocalized("파일을 찾을 수 없습니다.")
-                return
-            }
-            selectDocument(url, undoManager: undoManager)
-            return
-        }
+        if openIfInsideRoot(path: recent.path, undoManager: undoManager) { return }
         var isStale = false
-        #if os(macOS)
-        let options: URL.BookmarkResolutionOptions = .withSecurityScope
-        #else
-        let options: URL.BookmarkResolutionOptions = []
-        #endif
         guard let data = recent.bookmark,
-              let resolved = try? URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale)
+              let resolved = try? URL(resolvingBookmarkData: data, options: SelectedFolder.resolutionOptions, relativeTo: nil, bookmarkDataIsStale: &isStale)
         else {
             errorMessage = String.kissmarkLocalized("파일을 찾을 수 없습니다.")
             return
@@ -143,30 +121,32 @@ extension FolderBrowserWorkspace {
         openOutside(resolved)
     }
 
+    /// A `path` inside the browsed root opens in place (or reports the missing file).
+    /// `false` when it is outside and the caller still has to reach it.
+    private func openIfInsideRoot(path: String, undoManager: UndoManager?) -> Bool {
+        let root = MemoryStore.normalizedPath(folder.rootURL)
+        guard path.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { return false }
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            errorMessage = String.kissmarkLocalized("파일을 찾을 수 없습니다.")
+            return true
+        }
+        selectDocument(url, undoManager: undoManager)
+        return true
+    }
+
     func refreshRecents() {
         shownRecentCount = KissmarkRecentCount.value(in: defaults)
         // A row whose bookmark is missing or fails stays listed while a held Folder still reaches its file.
-        let held = { [FolderBookmarkKind.main, .inbox, .archive].compactMap { try? self.bookmarks.load($0) } }
+        let held = { FolderBookmarkKind.held.compactMap { try? self.bookmarks.load($0) } }
         pinnedDocuments = memory?.pinnedDocuments(existingOnly: true, heldFolders: held) ?? []
-        pinnedPaths = Set(pinnedDocuments.map { Self.normalizedPath(of: URL(fileURLWithPath: $0.path)) })
+        pinnedPaths = Set(pinnedDocuments.map { MemoryStore.normalizedPath(URL(fileURLWithPath: $0.path)) })
         recentDocuments = memory?.recentDocuments(limit: shownRecentCount, excludingPinned: true, existingOnly: true, heldFolders: held) ?? []
-    }
-
-    private func heldFolder(containing url: URL) -> SelectedFolder? {
-        for kind in [FolderBookmarkKind.main, .inbox, .archive] {
-            guard let folder = try? bookmarks.load(kind), folder.contains(url) else { continue }
-            return folder
-        }
-        return nil
     }
 
     private func bookmarkForReadablePath(_ path: String) -> Data? {
         let url = URL(fileURLWithPath: path)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try? SelectedFolder.make(fromPicked: url).bookmarkData
-    }
-
-    static func normalizedPath(of url: URL) -> String {
-        url.standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
     }
 }

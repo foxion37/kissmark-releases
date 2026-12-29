@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SettingsStore, buildSections, clampRecentCount, movePath } from "./sidebar.js";
+import { SettingsStore, buildSections, movePath } from "./sidebar.js";
+import { clampRecentCount } from "./settings.js";
 import { describeSlots, isSourceOnly, popMove, popRole, syncTitleField, SOURCE_ONLY_BYTES, sourceOnlyHint } from "./actionbar.js";
 
 const base = () => ({

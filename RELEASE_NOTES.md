@@ -1,3 +1,35 @@
+# Kissmark 2.3.38 (54)
+
+## 한국어
+
+보안을 강화하고 Windows의 새 문서 입력 문제를 고쳤습니다. 화면과 기능은 2.3.37과 같습니다.
+
+- **macOS 문서 화면:** 문서 화면은 앱에 들어 있는 편집기 페이지만 엽니다. 문서 위에 다른 파일을 끌어다 놓거나 문서 속 상대 링크를 눌러도 화면이 그 파일로 바뀌지 않습니다.
+- **Windows 창:** 앱 창은 앱 화면 밖의 주소로 이동하지 않습니다. 파일로 내보내기는 `docx`, `pptx`, `hwpx`로만 저장합니다.
+- **Windows 제거:** 제거할 때 앱 데이터 삭제를 고르면 Windows 자격 증명 관리자에 저장된 Notion, Google 내보내기 토큰도 지웁니다.
+- **Windows 새 문서:** 문서가 많은 폴더에서 `Ctrl+N` 직후에 입력한 글자가 사라질 수 있던 문제를 고쳤습니다.
+- **업데이트 확인:** 새 버전 알림은 공개 저장소의 릴리스 페이지만 엽니다.
+- **MCP 설치 명령:** 프로젝트 범위로 설치할 때 설정 폴더나 설정 파일이 프로젝트 밖을 가리키는 심볼릭 링크이면 설치하지 않습니다.
+- **설치 안내:** 스마트 앱 컨트롤을 끄라는 안내를 뺐습니다. 스마트 앱 컨트롤이 켜진 PC는 지원하지 않습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 내려받습니다. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release hardens security and fixes typing into a new document on Windows. Screens and features are the same as 2.3.37.
+
+- **macOS document view:** the document view opens only the editor page inside the app. Dropping another file on a document or clicking a relative link in it no longer replaces the view with that file.
+- **Windows window:** the app window does not navigate to addresses outside the app. Export to a file saves only `docx`, `pptx` and `hwpx`.
+- **Windows uninstall:** choosing to delete app data during uninstall also deletes the Notion and Google export tokens stored in Windows Credential Manager.
+- **Windows new document:** text typed right after `Ctrl+N` in a folder with many documents could be lost. Fixed.
+- **Update check:** the new-version notice opens only a release page of the public repository.
+- **MCP install command:** a project-scope install refuses a settings folder or file that is a symbolic link pointing outside the project.
+- **Installation guide:** it no longer says to turn Smart App Control off. A PC with Smart App Control on is not supported.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. Setup downloads WebView2 if it is missing. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.37 (53)
 
 ## 한국어

@@ -45,7 +45,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.folder.new",
                 title: "새 문서",
-                icon: .lucide(.plus),
+                icon: .plus,
                 opticalScale: KissmarkMetrics.toolbarPlusOpticalScale,
                 accessibilityIdentifier: "new-document-button",
                 primary: true
@@ -56,7 +56,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.source",
                 title: isSourceOnly ? "큰 문서는 코드 보기로만 열 수 있습니다" : isSourceView ? "렌더 보기" : "코드 보기",
-                icon: .lucide(.code),
+                icon: .code,
                 active: isSourceView,
                 disabled: !hasDocument || isSourceOnly,
                 accessibilityIdentifier: "document-source-button",
@@ -67,7 +67,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.changes",
                 title: "변경 표시",
-                icon: .lucide(.diff),
+                icon: .diff,
                 active: showsChanges,
                 disabled: !hasDocument,
                 accessibilityIdentifier: "document-changes-button",
@@ -78,7 +78,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.find",
                 title: "문서 내 검색",
-                icon: .lucide(.search),
+                icon: .search,
                 active: isFinding,
                 disabled: !hasDocument,
                 accessibilityIdentifier: "document-find-button",
@@ -90,7 +90,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.mode",
                 title: isEditing ? "저장" : "수정",
-                icon: .lucide(isEditing ? .save : .pencil),
+                icon: isEditing ? .save : .pencil,
                 active: isEditing,
                 disabled: !hasDocument,
                 opticalScale: KissmarkMetrics.toolbarModeOpticalScale,
@@ -103,7 +103,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.pin",
                 title: isPinned ? "고정 해제" : "문서 고정",
-                icon: .lucide(.pin),
+                icon: .pin,
                 active: isPinned,
                 disabled: !hasFile,
                 opticalScale: KissmarkMetrics.toolbarPinOpticalScale,
@@ -116,7 +116,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.archive",
                 title: "보관",
-                icon: .lucide(.archive),
+                icon: .archive,
                 disabled: !hasDocument,
                 opticalScale: KissmarkMetrics.toolbarArchiveOpticalScale,
                 accessibilityIdentifier: "document-archive-button"
@@ -126,7 +126,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.copyPath",
                 title: "경로 복사",
-                icon: .lucide(.copy),
+                icon: .copy,
                 disabled: !hasFile,
                 opticalScale: KissmarkMetrics.toolbarCopyOpticalScale,
                 accessibilityIdentifier: "document-copy-path-button",
@@ -137,7 +137,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.close",
                 title: "닫기",
-                icon: .lucide(.x),
+                icon: .x,
                 disabled: !hasDocument,
                 opticalScale: KissmarkMetrics.toolbarCloseOpticalScale,
                 accessibilityIdentifier: "document-close-button"
@@ -152,7 +152,7 @@ enum KissmarkDocumentToolbarItems {
             .init(
                 id: "kissmark.document.openInFinder",
                 title: "Finder에서 열기",
-                icon: .lucide(.folderOpen),
+                icon: .folderOpen,
                 disabled: !hasFile,
                 opticalScale: KissmarkMetrics.toolbarFolderOpticalScale,
                 accessibilityIdentifier: "document-open-in-finder-button",
@@ -171,7 +171,7 @@ enum KissmarkDocumentToolbarItems {
                 .init(
                     id: "kissmark.settings",
                     title: "설정",
-                    icon: .lucide(.settings),
+                    icon: .settings,
                     opticalScale: KissmarkMetrics.toolbarSettingsOpticalScale,
                     accessibilityIdentifier: "settings-button",
                     action: settings

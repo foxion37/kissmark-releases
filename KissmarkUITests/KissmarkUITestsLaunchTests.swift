@@ -2,8 +2,6 @@
 //  KissmarkUITestsLaunchTests.swift
 //  KissmarkUITests
 //
-//  Created by 김성규 on 7/14/26.
-//
 
 import XCTest
 

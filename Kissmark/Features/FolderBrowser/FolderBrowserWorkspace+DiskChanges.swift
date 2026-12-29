@@ -62,8 +62,7 @@ extension FolderBrowserWorkspace {
               let snapshot = try? DocumentFileStore().load(from: url) else { return }
         let textChanged = snapshot.text != session.text
         // A rendered Document that grew past the source-only limit reopens in 코드 보기 (see `sourceOnlyByteLimit`).
-        let bom = snapshot.text.unicodeScalars.first == "\u{FEFF}" ? 3 : 0
-        if !session.isSourceOnly, snapshot.text.utf8.count - bom > DocumentSession.sourceOnlyByteLimit {
+        if !session.isSourceOnly, DocumentSession.exceedsSourceOnlyLimit(snapshot.text) {
             let reopened = DocumentSession(snapshot: snapshot)
             installLockedWriteMirror(on: reopened)
             self.session = reopened

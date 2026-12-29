@@ -24,6 +24,9 @@ nonisolated struct FolderTreeNode: Identifiable, Hashable {
 nonisolated enum FolderBrowserError: Error, Equatable { case outsideSelectedFolder, invalidDocumentName }
 
 nonisolated struct FolderBrowserStore {
+    /// Lowercased path extensions that make a file a Markdown Document.
+    static let documentExtensions: Set<String> = ["md", "markdown"]
+
     private let fileManager: FileManager
     init(fileManager: FileManager = .default) { self.fileManager = fileManager }
 
@@ -46,7 +49,7 @@ nonisolated struct FolderBrowserStore {
             }
             let documentURL = isPlaceholder ? url.deletingPathExtension() : url
             guard values.isRegularFile == true || isPlaceholder else { return nil }
-            guard ["md", "markdown"].contains(documentURL.pathExtension.lowercased()) else { return nil }
+            guard Self.documentExtensions.contains(documentURL.pathExtension.lowercased()) else { return nil }
             return FolderBrowserItem(url: documentURL, kind: .document)
         }.sorted { lhs, rhs in
             if lhs.kind != rhs.kind { return lhs.kind == .folder }

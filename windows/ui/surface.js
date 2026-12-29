@@ -2,8 +2,6 @@
 // URL (no srcdoc), so every load() gives a fresh Window. See bridge-shim.js.
 const EDITOR_URL = "editor/editor.html";
 
-import { isReviewMessage } from "./review.js";
-
 export class Surface {
   /** Called with editor messages including ready, change, and review events. */
   onMessage = () => {};
@@ -20,14 +18,12 @@ export class Surface {
     window.__kissmarkReceive = (m) => {
       // The shim calls through synchronously. Message literals carry their creating iframe's realm.
       // WindowProxy survives navigation, so check the realm and reject the outgoing Document during load.
-      if (m?.type === "ready" || m?.type === "changesSeen" || isReviewMessage(m)) {
-        const realmObject = iframe.contentWindow?.Object;
-        if (!realmObject || !(m instanceof realmObject) || iframe.contentDocument === this.#retiringDocument) return;
-        if (m.type === "ready") {
-          this.#retiringDocument = null;
-          // The editor can accept input before the iframe's load event.
-          captureKeys();
-        }
+      const realmObject = iframe.contentWindow?.Object;
+      if (!realmObject || !(m instanceof realmObject) || iframe.contentDocument === this.#retiringDocument) return;
+      if (m?.type === "ready") {
+        this.#retiringDocument = null;
+        // The editor can accept input before the iframe's load event.
+        captureKeys();
       }
       // Shown on ready or error, as DocumentSurfaceView does, so a dark theme never flashes white.
       if (m?.type === "ready" || m?.type === "error") iframe.style.opacity = "1";

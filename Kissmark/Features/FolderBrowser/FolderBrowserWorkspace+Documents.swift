@@ -76,19 +76,13 @@ extension FolderBrowserWorkspace {
             memory?.recordOpen(url: url, text: openedSession.text)
             compareWithSeen(openedSession)
             refreshRecents()
-        } catch UbiquitousFileAccessError.downloadInProgress {
-            externalDocumentAccess?.release()
-            externalDocumentAccess = nil
-            session = nil
-            selectedDocumentURL = nil
-            errorMessage = String.kissmarkLocalized("iCloud에서 문서를 내려받는 중입니다.")
-            recordFailedOpen(url)
         } catch {
-            externalDocumentAccess?.release()
-            externalDocumentAccess = nil
+            releaseExternalAccess()
             session = nil
             selectedDocumentURL = nil
-            errorMessage = String.kissmarkLocalized("이 문서를 열 수 없습니다.")
+            errorMessage = error as? UbiquitousFileAccessError == .downloadInProgress
+                ? String.kissmarkLocalized("iCloud에서 문서를 내려받는 중입니다.")
+                : String.kissmarkLocalized("이 문서를 열 수 없습니다.")
             recordFailedOpen(url)
         }
         syncTitleDraft()
@@ -168,13 +162,7 @@ extension FolderBrowserWorkspace {
     func confirmDiscard() {
         pendingConfirmation = nil
         session?.discardChanges()
-        externalDocumentAccess?.release()
-        externalDocumentAccess = nil
-        session = nil
-        selectedDocumentURL = nil
-        pendingMirrorPreviousURL = nil
-        syncTitleDraft()
-        refreshReview()
+        clearDocument()
     }
 
     func cancelConfirmation() {
@@ -185,8 +173,17 @@ extension FolderBrowserWorkspace {
     func closeDocument() {
         session?.flushToDisk()
         reportMirrorFailures(mirror(session: session))
+        clearDocument()
+    }
+
+    /// Drops the grant held for a Document outside the current Folder.
+    func releaseExternalAccess() {
         externalDocumentAccess?.release()
         externalDocumentAccess = nil
+    }
+
+    private func clearDocument() {
+        releaseExternalAccess()
         session = nil
         selectedDocumentURL = nil
         pendingMirrorPreviousURL = nil

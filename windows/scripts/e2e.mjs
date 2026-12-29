@@ -518,6 +518,18 @@ function makeContext(o, main, strings) {
     });
     await main.waitFor("the focus inside the editor", () => document.activeElement === document.getElementById("doc"));
   };
+  /** Starts a Draft with `start()` (the 새 문서 button, Ctrl+N) and waits until its own editor is ready. The shell swaps in
+   *  the Draft's session before it reloads the editor frame, so for a moment the session is a Draft while `bridge.isReady`
+   *  still belongs to the previous Document's frame: a click then lands on the old editor and the reload and the title
+   *  focus that follow take the focus away. The frame's document being a new one is what tells the two apart. */
+  X.newDraft = async (start) => {
+    await main.eval(() => { window.__e2eFrameDoc = document.getElementById("doc").contentDocument; return true; });
+    await start();
+    await main.waitUntil("the Draft", 15000, () => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2eFrameDoc;
+    });
+  };
   /** Types into the open Document's editor and waits until the session holds the text. The editor can still be
    *  mounting right after 새 문서 (text typed then is dropped), so a miss is retried twice and reported with what had
    *  the focus. */
@@ -1436,8 +1448,7 @@ test("first", "new.button", "새 문서 starts a Draft in Edit Mode with the tit
   const { main, tr, d } = X;
   await X.ensureDoc("alpha");
   await main.eval(() => window.__kmShell.idle().then(() => true)); // nothing queued may land on the Draft
-  await main.click('#bar [data-slot="new"]');
-  await main.waitUntil("the Draft", 15000, () => { const k = window.__kmShell; return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady; });
+  await X.newDraft(() => main.click('#bar [data-slot="new"]'));
   const ui = await main.eval(() => ({ title: document.querySelector("#bar .km-title").value, focus: document.activeElement === document.querySelector("#bar .km-title"), readOnly: document.querySelector("#bar .km-title").readOnly }));
   assert.deepEqual(ui, { title: tr("제목 없음"), focus: true, readOnly: false });
   for (const [id, off] of [["copyPath", true], ["reveal", true], ["pin", true], ["archive", false], ["close", false], ["mode", false]]) {
@@ -1457,20 +1468,395 @@ test("first", "new.button", "새 문서 starts a Draft in Edit Mode with the tit
 test("first", "new.shortcut-empty-draft", "Ctrl+N starts a Draft; an empty Draft is left without a question", ["key.newDocument", "bar.close"], async (X) => {
   const { main } = X;
   await X.ensureDoc("alpha");
-  await main.press("Ctrl+KeyN");
-  await main.waitUntil("the Draft", 15000, () => window.__kmShell.session()?.path === null && window.__kmShell.bridge.isReady);
+  await X.newDraft(() => main.press("Ctrl+KeyN"));
   await X.act("close");
   await main.waitFor("no Document", () => !window.__kmShell.session());
   assert.equal((await X.dialog()).open, false);
   assert.equal(await main.eval(() => document.getElementById("empty").dataset.action), "new");
 });
 
+test("first", "new.typing-immediately", "typing right after Ctrl+N in a large Folder keeps the text in the new Draft title", ["key.newDocument", "bar.title"], async (X) => {
+  const { main } = X;
+  const bigDir = path.join(X.d.root, "fixtures", "big-new-draft");
+  const sourceFile = path.join(bigDir, "source.md");
+  fs.mkdirSync(bigDir, { recursive: true });
+  fs.writeFileSync(sourceFile, "# Source\n\noriginal source body\n");
+  for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(bigDir, `item-${String(i).padStart(4, "0")}.md`), `# ${i}\n`);
+  try {
+    await X.ensureFolder(bigDir);
+    await X.openDoc("source");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const bytesBefore = fs.readFileSync(sourceFile);
+    await main.eval(() => { window.__e2ePrevDoc = document.getElementById("doc").contentDocument; return true; });
+    await main.press("Ctrl+KeyN");
+    const atDraft = await main.eval(() => new Promise((resolve, reject) => {
+      const start = performance.now(), ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        if (window.__kmShell.session()?.path === null) {
+          resolve({ selected: document.querySelectorAll('#tree .km-row[aria-selected="true"]').length });
+        } else if (performance.now() - start > 5000) {
+          reject(new Error("timed out waiting for Draft session"));
+        } else {
+          ch.port2.postMessage(0);
+        }
+      };
+      ch.port2.postMessage(0);
+    }));
+    await main.type("hello-draft");
+    await main.waitUntil("the Draft editor", 15000, () => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+    });
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const after = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      const k = window.__kmShell;
+      return {
+        title: title.value,
+        focused: document.activeElement === title,
+        readOnly: title.readOnly,
+        text: k.session()?.text ?? "",
+        editor: k.surface.editor?.getMarkdown() ?? "",
+        selected: document.querySelectorAll('#tree .km-row[aria-selected="true"]').length,
+      };
+    });
+    assert.equal(after.title, "hello-draft", "text typed right after Ctrl+N stays in the title field");
+    assert.equal(after.focused, true, "the title field keeps focus after the tree finishes reloading");
+    assert.equal(after.readOnly, false);
+    assert.equal(atDraft.selected, 0, "the previous tree row is deselected immediately");
+    assert.equal(after.selected, 0);
+    assert.equal(Buffer.compare(bytesBefore, fs.readFileSync(sourceFile)), 0, "the previous Document file is unchanged byte for byte");
+    assert.ok(!after.text.includes("original source body") && !after.editor.includes("original source body"), "previous Document text did not leak into the Draft");
+  } finally {
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(bigDir, { recursive: true, force: true });
+  }
+});
+
+test("first", "new.typing-list-fail", "Ctrl+N keeps the new Draft and typed text when reloading the Folder list fails", ["key.newDocument", "bar.title"], async (X) => {
+  const { main, tr } = X;
+  const dir = path.join(X.d.root, "fixtures", "list-fail-src");
+  const moved = path.join(X.d.root, "fixtures", "list-fail-moved");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(moved, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "doc.md"), "# Doc\n\nbody\n");
+  try {
+    await X.ensureFolder(dir);
+    await X.openDoc("doc");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    fs.renameSync(dir, moved);
+    await main.eval(() => { window.__e2ePrevDoc = document.getElementById("doc").contentDocument; return true; });
+    await main.press("Ctrl+KeyN");
+    await main.eval(() => new Promise((resolve, reject) => {
+      const start = performance.now(), ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        if (window.__kmShell.session()?.path === null) resolve(true);
+        else if (performance.now() - start > 5000) reject(new Error("timed out waiting for Draft"));
+        else ch.port2.postMessage(0);
+      };
+      ch.port2.postMessage(0);
+    }));
+    await main.type("survived-list-fail");
+    await main.waitUntil("Draft editor after list failure", 15000, () => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+    });
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const after = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      const errRow = document.querySelector("#tree .km-row.error .km-name");
+      return {
+        isDraft: window.__kmShell.session()?.path === null,
+        title: title.value,
+        focused: document.activeElement === title,
+        errText: errRow?.textContent ?? null,
+        emptyHidden: document.getElementById("empty").hidden,
+        blocked: document.getElementById("doc").classList.contains("draft-loading"),
+      };
+    });
+    assert.equal(after.isDraft, true, "new Draft stays open when listDir fails");
+    assert.equal(after.title, "survived-list-fail", "typed text survives listDir failure");
+    assert.equal(after.focused, true, "title field keeps focus after listDir failure");
+    assert.equal(after.errText, tr("열 수 없는 위치입니다"), "sidebar shows the list error row");
+    assert.equal(after.emptyHidden, true, "empty state stays hidden while Draft is open");
+    assert.equal(after.blocked, false, "body click guard clears after editor is ready even when listDir fails");
+  } finally {
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(moved, { recursive: true, force: true });
+  }
+});
+
+/** Wraps window.__kissmarkReceive in the shell to hold only the new frame's ready (and any signals from that new
+ *  frame that follow it) until release() is called. Outgoing-frame signals and injected stale signals pass straight
+ *  through to the real handler so the product's retiring-frame filter is still exercised. */
+async function holdNewFrameReady(main) {
+  await main.eval(() => {
+    const f = document.getElementById("doc");
+    const prevDoc = f.contentDocument;
+    const orig = window.__kissmarkReceive;
+    const held = [];
+    let holding = false;
+    window.__e2ePrevDoc = prevDoc;
+    const wrapped = (m) => {
+      const realmObject = f.contentWindow?.Object;
+      const fromNewFrame = !!realmObject && (m instanceof realmObject) && f.contentDocument !== prevDoc;
+      if (fromNewFrame && (holding || m?.type === "ready")) {
+        holding = true;
+        held.push(m);
+        return;
+      }
+      return orig(m);
+    };
+    window.__e2eReleaseReady = () => {
+      if (window.__kissmarkReceive === wrapped) window.__kissmarkReceive = orig;
+      const queued = held.splice(0);
+      for (const m of queued) orig(m);
+      return queued.length;
+    };
+    window.__kissmarkReceive = wrapped;
+    return true;
+  });
+  return () => main.eval(() => window.__e2eReleaseReady?.() ?? 0);
+}
+
+test("first", "new.typing-click-body", "clicking the body right after Ctrl+N keeps typing in the title until the editor is ready, then body clicks edit the body", ["key.newDocument", "bar.title"], async (X) => {
+  const { main } = X;
+  const bigDir = path.join(X.d.root, "fixtures", "big-new-draft-click");
+  const sourceFile = path.join(bigDir, "source.md");
+  fs.mkdirSync(bigDir, { recursive: true });
+  fs.writeFileSync(sourceFile, "# Source\n\noriginal source body\n");
+  for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(bigDir, `item-${String(i).padStart(4, "0")}.md`), `# ${i}\n`);
+  let release = async () => {};
+  try {
+    await X.ensureFolder(bigDir);
+    await X.openDoc("source");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    release = await holdNewFrameReady(main);
+    await main.press("Ctrl+KeyN");
+    await main.eval(() => new Promise((resolve, reject) => {
+      const start = performance.now(), ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        if (window.__kmShell.session()?.path === null) resolve(true);
+        else if (performance.now() - start > 5000) reject(new Error("timed out waiting for Draft session"));
+        else ch.port2.postMessage(0);
+      };
+      ch.port2.postMessage(0);
+    }));
+    await main.click("#doc");
+    await main.type("title-kept");
+    const beforeRelease = await main.eval(() => ({
+      draftLoading: document.getElementById("doc").classList.contains("draft-loading"),
+      ready: window.__kmShell.bridge.isReady,
+      errorHidden: document.getElementById("doc-error").hidden,
+    }));
+    await release();
+    await main.waitUntil("the Draft editor", 15000, () => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+    });
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const afterTitle = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      return { title: title.value, focused: document.activeElement === title, blocked: document.getElementById("doc").classList.contains("draft-loading") };
+    });
+    assert.equal(beforeRelease.errorHidden, true, "ready timeout did not fire while holding ready");
+    assert.equal(beforeRelease.ready, false, "the editor was still not ready right after click and typing");
+    assert.equal(afterTitle.title, "title-kept", "clicking the body before the editor is ready keeps typed text in the title field");
+    assert.equal(beforeRelease.draftLoading, true, "draft-loading remained active right after click and typing");
+    assert.equal(afterTitle.focused, true, "the title field keeps focus after clicking the loading body");
+    assert.equal(afterTitle.blocked, false, "the body click guard clears once the editor is ready");
+    await X.focusEditor();
+    await main.type("body-works");
+    await main.waitUntil("the Draft body text", 5000, () => window.__kmShell.session()?.text.includes("body-works"));
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    await main.press("Ctrl+KeyS");
+    await X.waitDoc("title-kept.md", "read");
+    const savedFile = path.join(bigDir, "title-kept.md");
+    assert.equal(fs.existsSync(savedFile), true, "saving the Draft creates the file with the typed title");
+    assert.ok(fs.readFileSync(savedFile, "utf8").includes("body-works"), "saved file holds the body text");
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(bigDir, { recursive: true, force: true });
+  }
+});
+
+test("first", "new.typing-after-error", "Ctrl+N hides a previous error or timeout overlay so clicking the loading body keeps title focus (injected error/timeout)", ["key.newDocument", "bar.title"], async (X) => {
+  const { main } = X;
+  const bigDir = path.join(X.d.root, "fixtures", "big-new-draft-err");
+  fs.mkdirSync(bigDir, { recursive: true });
+  fs.writeFileSync(path.join(bigDir, "source.md"), "# Source\n\noriginal source body\n");
+  for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(bigDir, `item-${String(i).padStart(4, "0")}.md`), `# ${i}\n`);
+  let release = async () => {};
+  try {
+    await X.ensureFolder(bigDir);
+    for (const [kind, typed] of [["error", "after-err"], ["timeout", "after-timeout"]]) {
+      await X.settleDocument();
+      if (!endsWithPath((await X.snap()).path, "\\source.md")) await X.openDoc("source");
+      await main.eval(() => window.__kmShell.idle().then(() => true));
+      if (kind === "error") {
+        // Injected editor error created in the current iframe's realm without eval (CSP script-src 'self').
+        await main.eval(() => {
+          const msg = document.getElementById("doc").contentWindow.JSON.parse('{"type":"error","message":"injected-prev-error"}');
+          window.__kissmarkReceive(msg);
+          return true;
+        });
+      } else {
+        // Injected ready timeout on the previous Document.
+        await main.eval(() => {
+          window.__kmShell.bridge.didStartLoading();
+          window.__kmShell.bridge.readyTimedOut();
+          return true;
+        });
+      }
+      await main.waitFor(`${kind} overlay shown`, () => !document.getElementById("doc-error").hidden);
+      release = await holdNewFrameReady(main);
+      await main.press("Ctrl+KeyN");
+      await main.eval(() => new Promise((resolve, reject) => {
+        const start = performance.now(), ch = new MessageChannel();
+        ch.port1.onmessage = () => {
+          if (window.__kmShell.session()?.path === null) resolve(true);
+          else if (performance.now() - start > 5000) reject(new Error("timed out waiting for Draft session"));
+          else ch.port2.postMessage(0);
+        };
+        ch.port2.postMessage(0);
+      }));
+      await main.click(() => {
+        const r = document.getElementById("doc").getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      });
+      await main.type(typed);
+      const beforeRelease = await main.eval(() => ({
+        errorHidden: document.getElementById("doc-error").hidden,
+        draftLoading: document.getElementById("doc").classList.contains("draft-loading"),
+        ready: window.__kmShell.bridge.isReady,
+      }));
+      await release();
+      await main.waitUntil(`${kind}: Draft editor ready`, 15000, () => {
+        const k = window.__kmShell;
+        return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+      });
+      await main.eval(() => window.__kmShell.idle().then(() => true));
+      const after = await main.eval(() => {
+        const title = document.querySelector("#bar .km-title");
+        return {
+          title: title.value,
+          focused: document.activeElement === title,
+          errorHidden: document.getElementById("doc-error").hidden,
+          blocked: document.getElementById("doc").classList.contains("draft-loading"),
+        };
+      });
+      assert.equal(beforeRelease.ready, false, `${kind}: editor was still not ready right after click and typing`);
+      assert.equal(beforeRelease.draftLoading, true, `${kind}: draft-loading remained active right after click and typing`);
+      assert.equal(beforeRelease.errorHidden, true, `${kind}: error overlay was hidden and did not time out while holding ready`);
+      assert.equal(after.title, typed, `${kind}: text typed after clicking loading body stays in the title field`);
+      assert.equal(after.focused, true, `${kind}: title field keeps focus`);
+      assert.equal(after.errorHidden, true, `${kind}: error overlay remains hidden`);
+      assert.equal(after.blocked, false, `${kind}: draft-loading clears after ready`);
+    }
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(bigDir, { recursive: true, force: true });
+  }
+});
+
+test("first", "new.typing-stale-signals", "late error and change from the outgoing iframe do not unblock or corrupt the new Draft (injected signals)", ["key.newDocument", "bar.title"], async (X) => {
+  const { main } = X;
+  const bigDir = path.join(X.d.root, "fixtures", "big-new-draft-stale");
+  fs.mkdirSync(bigDir, { recursive: true });
+  fs.writeFileSync(path.join(bigDir, "source.md"), "# Source\n\noriginal source body\n");
+  for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(bigDir, `item-${String(i).padStart(4, "0")}.md`), `# ${i}\n`);
+  let release = async () => {};
+  try {
+    await X.ensureFolder(bigDir);
+    await X.openDoc("source");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    // Construct stale error and change objects in the outgoing iframe's realm without eval (CSP script-src 'self').
+    await main.eval(() => {
+      const f = document.getElementById("doc");
+      window.__e2eStaleErr = f.contentWindow.JSON.parse('{"type":"error","message":"injected-stale-error"}');
+      window.__e2eStaleChange = f.contentWindow.JSON.parse('{"type":"change","markdown":"STALE-OLD-BODY","final":false}');
+      return true;
+    });
+    release = await holdNewFrameReady(main);
+    await main.press("Ctrl+KeyN");
+    const duringLoad = await main.eval(() => new Promise((resolve, reject) => {
+      const start = performance.now(), ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        if (window.__kmShell.session()?.path === null) {
+          window.__kissmarkReceive(window.__e2eStaleErr);
+          window.__kissmarkReceive(window.__e2eStaleChange);
+          resolve({
+            draftLoading: document.getElementById("doc").classList.contains("draft-loading"),
+            errorHidden: document.getElementById("doc-error").hidden,
+            text: window.__kmShell.session()?.text ?? "",
+            ready: window.__kmShell.bridge.isReady,
+          });
+        } else if (performance.now() - start > 5000) reject(new Error("timed out waiting for Draft session"));
+        else ch.port2.postMessage(0);
+      };
+      ch.port2.postMessage(0);
+    }));
+    await main.click(() => {
+      const r = document.getElementById("doc").getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    });
+    await main.type("stale-ignored");
+    const beforeRelease = await main.eval(() => ({
+      draftLoading: document.getElementById("doc").classList.contains("draft-loading"),
+      ready: window.__kmShell.bridge.isReady,
+      errorHidden: document.getElementById("doc-error").hidden,
+    }));
+    await release();
+    await main.waitUntil("Draft editor ready", 15000, () => {
+      const k = window.__kmShell;
+      return k.session()?.path === null && k.mode() === "edit" && k.bridge.isReady && document.getElementById("doc").contentDocument !== window.__e2ePrevDoc;
+    });
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const after = await main.eval(() => {
+      const title = document.querySelector("#bar .km-title");
+      const k = window.__kmShell;
+      return {
+        title: title.value,
+        focused: document.activeElement === title,
+        text: k.session()?.text ?? "",
+        editor: k.surface.editor?.getMarkdown() ?? "",
+        errorHidden: document.getElementById("doc-error").hidden,
+        blocked: document.getElementById("doc").classList.contains("draft-loading"),
+      };
+    });
+    assert.equal(duringLoad.draftLoading, true, "stale error from outgoing frame does not clear draft-loading");
+    assert.equal(duringLoad.errorHidden, true, "stale error from outgoing frame does not show #doc-error");
+    assert.equal(duringLoad.text, "", "stale change from outgoing frame does not enter the new Draft body");
+    assert.equal(duringLoad.ready, false);
+    assert.equal(beforeRelease.ready, false, "editor was still not ready right after click and typing");
+    assert.equal(beforeRelease.draftLoading, true, "draft-loading remained active right after click and typing");
+    assert.equal(beforeRelease.errorHidden, true, "ready timeout did not fire while holding ready");
+    assert.equal(after.title, "stale-ignored", "title keeps typed text after stale signals and body click");
+    assert.equal(after.focused, true);
+    assert.equal(after.errorHidden, true);
+    assert.equal(after.blocked, false);
+    assert.ok(!after.text.includes("STALE-OLD-BODY") && !after.editor.includes("STALE-OLD-BODY"), "stale body text never entered the Draft");
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(bigDir, { recursive: true, force: true });
+  }
+});
+
 test("first", "draft.decision-dialog", "leaving a Draft with text asks 저장 / 저장 안 함 / 취소; Tab cycles, Escape cancels", ["dialog.draft", "dialog.keys", "key.escape"], async (X) => {
   const { main, tr, d } = X;
   await X.ensureDoc("alpha");
   const draft = async (text) => {
-    await main.press("Ctrl+KeyN");
-    await main.waitUntil("the Draft", 15000, () => window.__kmShell.session()?.path === null && window.__kmShell.bridge.isReady);
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
     await X.typeDraft(text);
   };
   await draft("keep-or-drop");
@@ -1577,8 +1963,7 @@ test("first", "close.button", "닫기 closes the Document and shows the Folder p
   assert.deepEqual(ui, { hidden: false, action: "new", title: tr("문서를 선택하세요"), bar: "" });
   assert.equal((await X.slot("close")).disabled, true);
   await X.noHangul(main, "#empty");
-  await main.click("#empty-action");
-  await main.waitUntil("the Draft", 15000, () => window.__kmShell.session()?.path === null && window.__kmShell.bridge.isReady);
+  await X.newDraft(() => main.click("#empty-action"));
   await X.settleDocument();
 });
 
@@ -2078,8 +2463,7 @@ test("first", "persist.prepare", "leave a pin, a sidebar width, a zoom level, th
     await sleep(300);
   }
 
-  await main.press("Ctrl+KeyN");
-  await main.waitUntil("the Draft", 15000, () => window.__kmShell.session()?.path === null && window.__kmShell.bridge.isReady);
+  await X.newDraft(() => main.press("Ctrl+KeyN"));
   await X.typeDraft("recovery-e2e-text");
   await until("the Draft's recovery file", () => markdownFiles(d.drafts).some((f) => fs.readFileSync(path.join(d.drafts, f), "utf8").includes("recovery-e2e-text")), 5000);
   // WebView2 commits localStorage (the zoom level) seconds behind, and e2e.ps1 kills the app next: wait for it on disk.
@@ -2189,8 +2573,7 @@ test("relaunch", "close.native", "the main window's X asks about a Draft with te
   const { main, tr, o } = X;
   if (process.platform !== "win32" || !o.appPid) skip("the native close button needs Windows and --app-pid");
   await X.ensureFolder(X.d.a);
-  await main.press("Ctrl+KeyN");
-  await main.waitUntil("the Draft", 15000, () => window.__kmShell.session()?.path === null && window.__kmShell.bridge.isReady);
+  await X.newDraft(() => main.press("Ctrl+KeyN"));
   await X.typeDraft("close-me");
   nativeClose(o.appPid, "Kissmark");
   await X.waitDialog(tr("새 문서를 저장할까요?"));

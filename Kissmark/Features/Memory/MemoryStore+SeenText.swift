@@ -21,7 +21,7 @@ extension MemoryStore {
             let path = normalize(url)
             try run { try upsertSeen(path: path, text: text, at: at) }
         } catch {
-            logger.error("memory: recordSeen failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: recordSeen failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -40,7 +40,7 @@ extension MemoryStore {
                 try step(statement)
             }
         } catch {
-            logger.error("memory: migrateSeen failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("memory: migrateSeen failed: \(error.localizedDescription, privacy: .private)")
         }
     }
 

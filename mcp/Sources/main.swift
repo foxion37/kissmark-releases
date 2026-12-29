@@ -633,10 +633,8 @@ func startReviewWait(id: Any, params: [String: Any]) {
             ) else { return }  // Cancelled: the client expects no reply.
             let json = try JSONSerialization.data(withJSONObject: status, options: [.withoutEscapingSlashes, .sortedKeys])
             reply(String(data: json, encoding: .utf8) ?? "{}", isError: false)
-        } catch ToolError.message(let message) {
-            reply(message, isError: true)
         } catch {
-            reply("\(error)", isError: true)
+            reply(errorText(error), isError: true)
         }
     }
 }
@@ -664,89 +662,65 @@ func handle(method: String, params: [String: Any]) -> (result: Any?, error: [Str
             guard let path = arguments["path"] as? String, !path.isEmpty else {
                 return (toolResult("Missing required argument: path", isError: true), nil)
             }
-            do {
+            return (toolCall {
                 let points = try pointsArgument(arguments)
-                return (toolResult(try openDocument(path,
-                                                    project: optionalArgument(arguments, "project"),
-                                                    agent: optionalArgument(arguments, "agent"),
-                                                    session: optionalArgument(arguments, "session"),
-                                                    points: points),
-                                    isError: false), nil)
-            } catch ToolError.message(let message) {
-                return (toolResult(message, isError: true), nil)
-            } catch {
-                return (toolResult("\(error)", isError: true), nil)
-            }
+                return toolResult(try openDocument(path,
+                                                   project: optionalArgument(arguments, "project"),
+                                                   agent: optionalArgument(arguments, "agent"),
+                                                   session: optionalArgument(arguments, "session"),
+                                                   points: points),
+                                  isError: false)
+            }, nil)
         case "add_review_points":
             guard let path = arguments["path"] as? String, !path.isEmpty else {
                 return (toolResult("Missing required argument: path", isError: true), nil)
             }
-            do {
+            return (toolCall {
                 guard let points = try pointsArgument(arguments) else {
-                    return (toolResult("Missing required argument: points", isError: true), nil)
+                    return toolResult("Missing required argument: points", isError: true)
                 }
-                return (toolResult(try addReviewPoints(path,
-                                                       points: points,
-                                                       agent: optionalArgument(arguments, "agent"),
-                                                       session: optionalArgument(arguments, "session")),
-                                    isError: false), nil)
-            } catch ToolError.message(let message) {
-                return (toolResult(message, isError: true), nil)
-            } catch {
-                return (toolResult("\(error)", isError: true), nil)
-            }
+                return toolResult(try addReviewPoints(path,
+                                                      points: points,
+                                                      agent: optionalArgument(arguments, "agent"),
+                                                      session: optionalArgument(arguments, "session")),
+                                  isError: false)
+            }, nil)
         case "review_status":
             guard let path = arguments["path"] as? String, !path.isEmpty else {
                 return (toolResult("Missing required argument: path", isError: true), nil)
             }
-            do {
+            return (toolCall {
                 let json = try JSONSerialization.data(withJSONObject: try fetchReviewStatus(path),
                                                       options: [.withoutEscapingSlashes, .sortedKeys])
-                return (toolResult(String(data: json, encoding: .utf8) ?? "{}", isError: false), nil)
-            } catch ToolError.message(let message) {
-                return (toolResult(message, isError: true), nil)
-            } catch {
-                return (toolResult("\(error)", isError: true), nil)
-            }
+                return toolResult(String(data: json, encoding: .utf8) ?? "{}", isError: false)
+            }, nil)
         case "reply_to_comment":
             guard let path = arguments["path"] as? String, !path.isEmpty else {
                 return (toolResult("Missing required argument: path", isError: true), nil)
             }
-            do {
+            return (toolCall {
                 let reply = try replyArguments(arguments)
-                return (toolResult(try replyToComment(path, point: reply.point, body: reply.body,
-                                                      agent: reply.agent, resolved: reply.resolved),
-                                    isError: false), nil)
-            } catch ToolError.message(let message) {
-                return (toolResult(message, isError: true), nil)
-            } catch {
-                return (toolResult("\(error)", isError: true), nil)
-            }
+                return toolResult(try replyToComment(path, point: reply.point, body: reply.body,
+                                                     agent: reply.agent, resolved: reply.resolved),
+                                  isError: false)
+            }, nil)
         case "recent_documents":
-            do {
-                return (documentsResult(try fetchDocuments(searchQuery: nil,
-                                                           project: optionalArgument(arguments, "project"),
-                                                           agent: optionalArgument(arguments, "agent"),
-                                                           limit: limitArgument(arguments))), nil)
-            } catch ToolError.message(let message) {
-                return (toolResult(message, isError: true), nil)
-            } catch {
-                return (toolResult("\(error)", isError: true), nil)
-            }
+            return (toolCall {
+                documentsResult(try fetchDocuments(searchQuery: nil,
+                                                   project: optionalArgument(arguments, "project"),
+                                                   agent: optionalArgument(arguments, "agent"),
+                                                   limit: limitArgument(arguments)))
+            }, nil)
         case "search_documents":
             guard let query = arguments["query"] as? String, !query.isEmpty else {
                 return (toolResult("Missing required argument: query", isError: true), nil)
             }
-            do {
-                return (documentsResult(try fetchDocuments(searchQuery: query,
-                                                           project: optionalArgument(arguments, "project"),
-                                                           agent: optionalArgument(arguments, "agent"),
-                                                           limit: limitArgument(arguments))), nil)
-            } catch ToolError.message(let message) {
-                return (toolResult(message, isError: true), nil)
-            } catch {
-                return (toolResult("\(error)", isError: true), nil)
-            }
+            return (toolCall {
+                documentsResult(try fetchDocuments(searchQuery: query,
+                                                   project: optionalArgument(arguments, "project"),
+                                                   agent: optionalArgument(arguments, "agent"),
+                                                   limit: limitArgument(arguments)))
+            }, nil)
         default:
             return (nil, ["code": -32602, "message": "Unknown tool: \(params["name"] ?? "")"])
         }

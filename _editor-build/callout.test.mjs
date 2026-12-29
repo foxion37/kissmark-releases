@@ -5,7 +5,6 @@ import {
   blockquoteCalloutType,
   calloutMarker,
   calloutType,
-  calloutTypeFromMarkdown,
   unescapeCalloutMarkers,
 } from "./callout.mjs";
 
@@ -49,14 +48,6 @@ test("the marker is detected in ProseMirror blockquote JSON", () => {
     }),
     null,
   );
-});
-
-test("the marker is detected in Obsidian markdown", () => {
-  assert.equal(calloutTypeFromMarkdown("> [!note] 제목\n> 본문"), "note");
-  assert.equal(calloutTypeFromMarkdown(">[!summary] 요약"), "summary");
-  assert.equal(calloutTypeFromMarkdown("> 인용문\n> [!note] 두 번째 줄"), null);
-  assert.equal(calloutTypeFromMarkdown("[!note] 인용이 아님"), null);
-  assert.equal(calloutTypeFromMarkdown(""), null);
 });
 
 test("the new-callout marker spells Obsidian's syntax", () => {

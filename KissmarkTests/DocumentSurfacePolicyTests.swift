@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WebKit
 @testable import Kissmark
 
 @MainActor
@@ -21,14 +22,24 @@ struct DocumentSurfacePolicyTests {
         #expect(Bundle.main.url(forResource: "reader", withExtension: "css") != nil)
     }
 
-    @Test("Editor navigation allows only local file URLs")
-    func editorBlocksRemoteNavigation() {
-        #expect(EditorNavigationPolicy.allows(URL(fileURLWithPath: "/tmp/editor.html")))
-        #expect(!EditorNavigationPolicy.allows(URL(string: "https://example.com")))
-        #expect(!EditorNavigationPolicy.allows(URL(string: "http://localhost:3000")))
-        #expect(!EditorNavigationPolicy.allows(URL(string: "javascript:alert(1)")))
-        #expect(!EditorNavigationPolicy.allows(URL(string: "about:blank")))
-        #expect(!EditorNavigationPolicy.allows(nil))
+    @Test("Editor navigation stays on the bundled editor page")
+    func editorNavigationStaysOnItsPage() throws {
+        let page = try #require(EditorNavigationPolicy.page)
+        let anchor = try #require(URL(string: page.absoluteString + "#title"))
+        #expect(EditorNavigationPolicy.allows(page, type: .other))
+        #expect(EditorNavigationPolicy.allows(page, type: .reload))
+        #expect(EditorNavigationPolicy.allows(anchor, type: .linkActivated))
+        #expect(!EditorNavigationPolicy.allows(page, type: .linkActivated))
+        #expect(!EditorNavigationPolicy.allows(URL(string: page.absoluteString + "?q#title"), type: .linkActivated))
+
+        let sibling = page.deletingLastPathComponent().appendingPathComponent("other.md")
+        #expect(!EditorNavigationPolicy.allows(sibling, type: .linkActivated))
+        #expect(!EditorNavigationPolicy.allows(URL(fileURLWithPath: "/tmp/editor.html"), type: .other))
+
+        for remote in ["https://example.com", "http://localhost:3000", "javascript:alert(1)", "about:blank"] {
+            #expect(!EditorNavigationPolicy.allows(URL(string: remote), type: .other))
+        }
+        #expect(!EditorNavigationPolicy.allows(nil, type: .other))
     }
 
     @Test("Editor HTML CSP forbids network and remote script loads")

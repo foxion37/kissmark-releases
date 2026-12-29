@@ -69,6 +69,21 @@ func toolResult(_ text: String, isError: Bool) -> [String: Any] {
     ["content": [["type": "text", "text": text]], "isError": isError]
 }
 
+/// The text a thrown tool error is reported with.
+func errorText(_ error: Error) -> String {
+    if case ToolError.message(let message) = error { return message }
+    return "\(error)"
+}
+
+/// Runs one tool body; a thrown error becomes an `isError` tool result.
+func toolCall(_ body: () throws -> [String: Any]) -> [String: Any] {
+    do {
+        return try body()
+    } catch {
+        return toolResult(errorText(error), isError: true)
+    }
+}
+
 func documentsResult(_ documents: [[String: Any]]) -> [String: Any] {
     let json = ["documents": documents]
     let text = (try? JSONSerialization.data(withJSONObject: json, options: [.withoutEscapingSlashes, .sortedKeys]))

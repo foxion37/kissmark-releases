@@ -100,7 +100,7 @@ final class FolderBrowserWorkspace {
     /// Pinned Documents kept at the top of the sidebar regardless of the current Folder path.
     /// Records whose file is gone are not listed (the memory record stays).
     var pinnedDocuments: [RecentDocument] = []
-    /// `pinnedDocuments` under one normalization (`normalizedPath`), so a URL is matched however it is spelled.
+    /// `pinnedDocuments` under one normalization (`MemoryStore.normalizedPath`), so a URL is matched however it is spelled.
     var pinnedPaths: Set<String> = []
 
     /// Up to `KissmarkRecentCount` existing, most recently opened, unpinned Documents, newest first;
@@ -113,7 +113,7 @@ final class FolderBrowserWorkspace {
     }
 
     func isDocumentPinned(_ url: URL) -> Bool {
-        pinnedPaths.contains(Self.normalizedPath(of: url))
+        pinnedPaths.contains(MemoryStore.normalizedPath(url))
     }
 
     /// Root Folders; an expanded Folder carries its listed children, a collapsed one `[]`.
@@ -218,8 +218,7 @@ final class FolderBrowserWorkspace {
         persistForExit()
         // This workspace is going away; the next one's `start()` shows what failed here.
         mirror?.deferFailures(mirror(session: session))
-        externalDocumentAccess?.release()
-        externalDocumentAccess = nil
+        releaseExternalAccess()
         access?.release()
         access = nil
     }

@@ -320,6 +320,14 @@ nonisolated enum DocumentThemeResolver {
         validHex(override) ?? theme.palette(for: scheme)?.accent
     }
 
+    /// `chromeAccentHex` for the stored theme and accent settings; `nil` keeps the system accent.
+    @MainActor
+    static func chromeAccent(themeID: String, accentJSON: String, scheme: ColorScheme) -> Color? {
+        let theme = DocumentTheme(rawValue: themeID) ?? .system
+        let override = ThemeAccentOverrides.decode(accentJSON).accent(for: theme, scheme: scheme)
+        return Color(kissmarkHex: chromeAccentHex(theme: theme, scheme: scheme, override: override))
+    }
+
     static func cssVariables(
         theme: DocumentTheme,
         accentHex: String?,
@@ -380,40 +388,28 @@ nonisolated enum DocumentThemeResolver {
     /// separator reads as a pure-white border.
     static func systemPalette(for scheme: ColorScheme) -> ThemePalette {
         #if os(macOS)
-        let background = hex(.windowBackgroundColor, scheme: scheme, over: "#000000")
-        let elevated = hex(.controlBackgroundColor, scheme: scheme, over: background)
-        let text = scheme == .dark ? "#FFFFFF" : hex(.labelColor, scheme: scheme, over: background)
-        return ThemePalette(
-            bg: background,
-            bgElevated: elevated,
-            codeBg: elevated,
-            codeFg: text,
-            text: text,
-            muted: hex(.secondaryLabelColor, scheme: scheme, over: background),
-            border: hex(.separatorColor, scheme: scheme, over: background),
-            accent: hex(.controlAccentColor, scheme: scheme, over: background),
-            danger: scheme == .dark ? "#D14D41" : "#AF3029",
-            success: scheme == .dark ? "#879A39" : "#66800B",
-            warn: scheme == .dark ? "#D0A215" : "#AD8301"
-        )
+        let system: (window: NSColor, control: NSColor, label: NSColor, secondary: NSColor, separator: NSColor, tint: NSColor) =
+            (.windowBackgroundColor, .controlBackgroundColor, .labelColor, .secondaryLabelColor, .separatorColor, .controlAccentColor)
         #else
-        let background = hex(.systemBackground, scheme: scheme, over: "#000000")
-        let elevated = hex(.secondarySystemBackground, scheme: scheme, over: background)
-        let text = scheme == .dark ? "#FFFFFF" : hex(.label, scheme: scheme, over: background)
+        let system: (window: UIColor, control: UIColor, label: UIColor, secondary: UIColor, separator: UIColor, tint: UIColor) =
+            (.systemBackground, .secondarySystemBackground, .label, .secondaryLabel, .separator, .tintColor)
+        #endif
+        let background = hex(system.window, scheme: scheme, over: "#000000")
+        let elevated = hex(system.control, scheme: scheme, over: background)
+        let text = scheme == .dark ? "#FFFFFF" : hex(system.label, scheme: scheme, over: background)
         return ThemePalette(
             bg: background,
             bgElevated: elevated,
             codeBg: elevated,
             codeFg: text,
             text: text,
-            muted: hex(.secondaryLabel, scheme: scheme, over: background),
-            border: hex(.separator, scheme: scheme, over: background),
-            accent: hex(.tintColor, scheme: scheme, over: background),
+            muted: hex(system.secondary, scheme: scheme, over: background),
+            border: hex(system.separator, scheme: scheme, over: background),
+            accent: hex(system.tint, scheme: scheme, over: background),
             danger: scheme == .dark ? "#D14D41" : "#AF3029",
             success: scheme == .dark ? "#879A39" : "#66800B",
             warn: scheme == .dark ? "#D0A215" : "#AD8301"
         )
-        #endif
     }
 
     #if os(macOS)

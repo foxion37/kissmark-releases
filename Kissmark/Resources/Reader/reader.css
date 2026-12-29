@@ -154,7 +154,6 @@
   --km-body-margin-start: max(var(--km-body-shift),
     calc((100% - var(--km-line-width) - 2 * var(--km-pad-x)) / 2 + var(--km-body-shift)));
   --km-pad-bottom: 3rem;
-  --km-pad: var(--km-pad-top) var(--km-pad-x) var(--km-pad-bottom);
 
   /* Motion tokens: one family with the Swift chrome (KissmarkMotion).
      --km-spring   = SwiftUI .smooth(duration: 0.38): critically damped, sampled

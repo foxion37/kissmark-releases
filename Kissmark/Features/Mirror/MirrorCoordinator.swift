@@ -123,7 +123,7 @@ final class MirrorCoordinator {
                     enumerator?.skipDescendants()
                     continue
                 }
-                guard ["md", "markdown"].contains(url.pathExtension.lowercased()),
+                guard FolderBrowserStore.documentExtensions.contains(url.pathExtension.lowercased()),
                       (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
                       let path = Self.relativePath(of: url, in: root) else { continue }
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else {
@@ -208,21 +208,12 @@ final class MirrorCoordinator {
     /// (`/private/var` ↔ `/var`, `/private/tmp` ↔ `/tmp`), and `standardizedFileURL` cannot
     /// help — it strips the prefix only for paths that still exist. No filesystem access.
     static func relativePath(of url: URL, in folder: URL) -> String? {
-        let root = normalizedComponents(of: folder)
-        let parts = normalizedComponents(of: url)
+        let root = SelectedFolder.droppingPrivatePrefix(folder.pathComponents)
+        let parts = SelectedFolder.droppingPrivatePrefix(url.pathComponents)
         guard parts.count > root.count, Array(parts.prefix(root.count)) == root else { return nil }
         let relative = parts.dropFirst(root.count)
         guard !relative.contains(".."), !relative.contains(".") else { return nil }
         return relative.joined(separator: "/")
-    }
-
-    /// `pathComponents` with a leading `/private` dropped when it wraps a symlinked
-    /// system root (`var`, `tmp`, `etc`); e.g. `/private/var/tmp/X` → `/var/tmp/X`.
-    /// Pure string rule, so `/private/Users/...` is left alone.
-    private static func normalizedComponents(of url: URL) -> [String] {
-        let parts = url.pathComponents
-        guard parts.count > 2, parts[1] == "private", ["var", "tmp", "etc"].contains(parts[2]) else { return parts }
-        return [parts[0]] + parts.dropFirst(2)
     }
 
     private func persist() {

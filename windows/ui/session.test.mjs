@@ -102,11 +102,10 @@ test("setText final in Read Mode flushes at once", async () => {
   assert.equal(ipc.writes.length, 1); assert.equal(ipc.writes[0].text, "z");
 });
 
-for (const via of ["save", "commit (switch)", "requestClose", "window close"]) {
+for (const via of ["save", "commit (switch)", "window close"]) {
   test(`pending final text arriving inside toRead() is written by ${via}`, async () => {
     const { s, ipc, log } = setup({ pendingFinal: "last" }); s.edit(); s.setText("mid", {});
     if (via === "save") assert.equal(await s.save(), true);
-    else if (via === "requestClose") assert.equal(await s.requestClose(), "close");
     else assert.equal(await s.commit(), true);
     assert.equal(log[0], "toRead");
     assert.equal(ipc.writes.at(-1).text, "last"); assert.equal(s.isDirty, false); assert.equal(s.mode, "read");
@@ -122,11 +121,6 @@ test("last write failing returns to Edit Mode with text intact", async () => {
 test("discard restores the loaded text; after a save, the saved text", async () => {
   const { s } = setup(); s.edit(); s.setText("b", {}); s.discard(); assert.equal(s.text, "a");
   s.setText("c", {}); await s.save(); s.edit(); s.setText("d", {}); s.discard(); assert.equal(s.text, "c");
-});
-
-test("requestClose returns confirmDiscard when a write failed", async () => {
-  const { s, ipc } = setup(); s.edit(); s.setText("b", {}); ipc.failWith = "writeFailed";
-  assert.equal(await s.requestClose(), "confirmDiscard");
 });
 
 test("a Draft title Windows rejects reports invalidName", async () => {

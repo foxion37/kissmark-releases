@@ -64,7 +64,7 @@ final class MemoryStore {
         var dbPointer: OpaquePointer?
         let databasePath = directory.appendingPathComponent("memory.sqlite").path
         guard sqlite3_open_v2(databasePath, &dbPointer, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
-            logger.error("memory: cannot open \(databasePath, privacy: .public)")
+            logger.error("memory: cannot open \(databasePath, privacy: .private)")
             db = nil
             return
         }

@@ -63,7 +63,6 @@ enum KissmarkMetrics {
     static let settingsSliderLegendHeight: CGFloat = 24
     static let settingsSliderLegendLift = KissmarkSpacing.space4
     static let settingsSliderLegendLabelWidth: CGFloat = 64
-    static let frontmatterInset: CGFloat = 12
 
     static let toolbarButtonSize: CGFloat = 28
 
@@ -78,8 +77,6 @@ enum KissmarkMetrics {
 
     /// Filename min width when the action cluster is already a single `>`.
     static let toolbarTitleCompactMinWidth: CGFloat = 120
-
-    static let toolbarActionsReserveWidth: CGFloat = 148
 
     static let toolbarOverflowPopoverMinWidth: CGFloat = 180
 
@@ -245,33 +242,11 @@ enum KissmarkMetrics {
 
     static let sidebarAutoCollapseWidth: CGFloat = 580
 
-    private static var currentIdiom: KissmarkIdiom { KissmarkIdiom.current }
-
-    /// Readable document column (points). Fluid with window — not a cramped 40rem.
-    static func documentMaxWidth(horizontalSizeClass: UserInterfaceSizeClass?, idiom: KissmarkIdiom) -> CGFloat {
-        switch idiom {
-        case .phone:
-            return .infinity
-        case .pad:
-            return horizontalSizeClass == .compact ? .infinity : 950
-        case .mac:
-            return 1230
-        }
-    }
-
     static func documentPadding(idiom: KissmarkIdiom) -> CGFloat {
         switch idiom {
         case .phone: return KissmarkSpacing.space16
         case .pad: return KissmarkSpacing.space24
         case .mac: return KissmarkSpacing.space32
-        }
-    }
-
-    static func chromePadding(idiom: KissmarkIdiom) -> CGFloat {
-        switch idiom {
-        case .phone: return KissmarkSpacing.space16
-        case .pad: return KissmarkSpacing.space20
-        case .mac: return KissmarkSpacing.space20
         }
     }
 
@@ -283,14 +258,6 @@ enum KissmarkMetrics {
             return (240, 280, 360)
         case .mac:
             return (220, 260, 360)
-        }
-    }
-
-    static func sectionSpacing(idiom: KissmarkIdiom) -> CGFloat {
-        switch idiom {
-        case .phone: return KissmarkSpacing.space12
-        case .pad: return KissmarkSpacing.space16
-        case .mac: return KissmarkSpacing.space12
         }
     }
 
@@ -395,12 +362,6 @@ enum KissmarkIdiom {
         #else
         return UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone
         #endif
-    }
-}
-
-extension EnvironmentValues {
-    var kissmarkIdiom: KissmarkIdiom {
-        KissmarkIdiom.current
     }
 }
 
