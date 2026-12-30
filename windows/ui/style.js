@@ -106,7 +106,9 @@ function accentInk(accent) {
 
 let systemAccent = null;
 
-export function watchSystemAppearance(onAccentChange) {
+/** `nativeWindow` is for a window with the editor frame: with focus inside the frame the shell never gets "focus" on
+ *  reactivation, and only the native event tells. Settings has no frame, and no permission to listen for that event. */
+export function watchSystemAppearance(onAccentChange, nativeWindow) {
   const refresh = async () => {
     const info = await window.__TAURI__.core.invoke("system_appearance").catch(() => null);
     const accent = hexColor(info?.accent);
@@ -117,8 +119,7 @@ export function watchSystemAppearance(onAccentChange) {
     return info?.version ?? null;
   };
   window.addEventListener("focus", refresh);
-  // With focus inside the editor frame the shell window never gets "focus" on reactivation; the native event does.
-  window.__TAURI__.window?.getCurrentWindow?.().onFocusChanged(({ payload }) => { if (payload) refresh(); }).catch(() => {});
+  nativeWindow?.onFocusChanged(({ payload }) => { if (payload) refresh(); }).catch(() => {});
   return refresh();
 }
 

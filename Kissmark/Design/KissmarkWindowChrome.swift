@@ -101,29 +101,6 @@ enum KissmarkWindowChrome {
         )
         .size
     }
-
-    /// The SwiftUI `Settings` scene ignores `windowResizability` and comes up as a
-    /// size-to-fit window without `.resizable`, so the user cannot resize Settings
-    /// and a tab switch re-fits the window. Add the missing flag and a content
-    /// minimum once, leaving the current size and position untouched.
-    static func makeSettingsWindowResizable(_ window: NSWindow) {
-        window.styleMask.insert(.resizable)
-        window.contentMinSize = KissmarkMetrics.settingsMinimumSize
-        // A finite content maximum is what pinned the window at its ideal size.
-        let unbounded = NSSize(width: 100_000, height: 100_000)
-        window.contentMaxSize = unbounded
-        window.maxSize = unbounded
-        // Grouped Form은 무한 제안에서 전체 콘텐츠 높이를 최소 크기로 보고하므로,
-        // 화면 전체로 열린 설정 창을 첫 표현 시 1회 기본 크기로 되돌린다. 사용자가
-        // 이후 키운 창은 이 경로를 이미 지났기 때문에 그대로 둔다.
-        if let screen = window.screen ?? NSScreen.main {
-            let visible = screen.visibleFrame
-            if window.frame.width >= visible.width - 1 || window.frame.height >= visible.height - 1 {
-                window.setContentSize(KissmarkMetrics.settingsDefaultSize)
-                window.center()
-            }
-        }
-    }
     #endif
 }
 
@@ -219,43 +196,5 @@ struct KissmarkTitleBarDoubleClickArea: NSViewRepresentable {
 
     func makeNSView(context: Context) -> AreaView { AreaView() }
     func updateNSView(_ nsView: AreaView, context: Context) {}
-}
-
-/// Attaches the Settings-window fix to its hosting `NSWindow` exactly once per
-/// window, as soon as the view is in the hierarchy.
-struct KissmarkSettingsWindowConfigurator: NSViewRepresentable {
-    final class Coordinator {
-        weak var appliedWindow: NSWindow?
-    }
-
-    private final class ProbeView: NSView {
-        var onWindow: (@MainActor (NSWindow) -> Void)?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let window { onWindow?(window) }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSView {
-        let view = ProbeView(frame: .zero)
-        view.onWindow = Self.applier(context.coordinator)
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let window = nsView.window else { return }
-        Self.applier(context.coordinator)(window)
-    }
-
-    private static func applier(_ coordinator: Coordinator) -> @MainActor (NSWindow) -> Void {
-        { window in
-            guard coordinator.appliedWindow !== window else { return }
-            coordinator.appliedWindow = window
-            KissmarkWindowChrome.makeSettingsWindowResizable(window)
-        }
-    }
 }
 #endif

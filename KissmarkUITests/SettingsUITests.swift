@@ -67,6 +67,33 @@ final class SettingsUITests: XCTestCase {
         XCTAssertTrue(settingsElement("app-root", app).exists, "Closing Settings keeps the main window")
     }
 
+    /// A new window opens at the default size in every tab, and a size the user chose comes
+    /// back as it was, even one as tall as the screen.
+    func testSettingsWindowOpensAtTheDefaultSizeAndKeepsTheUsersSize() throws {
+        // The launch argument stands in for the frame AppKit saved; an empty one means none.
+        let savedFrame = "-NSWindow Frame kissmark-settings"
+        var app = settingsLaunch(arguments: [savedFrame, ""])
+        settingsOpen(app)
+        let fresh = settingsWindow(app).frame.size
+        XCTAssertEqual(fresh.width, 680, accuracy: 1)
+        XCTAssertEqual(fresh.height, 630, accuracy: 30, "600 pt of content and the title bar")
+        for section in Self.settingsSectionOrder {
+            settingsSelectSection(section, app)
+            XCTAssertEqual(settingsWindow(app).frame.size, fresh, "The \(section) tab must not resize the window")
+        }
+        app.terminate()
+
+        let screen = try XCTUnwrap(NSScreen.main)
+        let visible = screen.visibleFrame
+        let frame = [visible.minX + 20, visible.minY, 720, visible.height, screen.frame.minX, screen.frame.minY, screen.frame.width, screen.frame.height]
+        app = settingsLaunch(arguments: [savedFrame, frame.map { "\(Int($0))" }.joined(separator: " ") + " "])
+        defer { app.terminate() }
+        settingsOpen(app)
+        let kept = settingsWindow(app).frame.size
+        XCTAssertEqual(kept.width, 720, accuracy: 1, "A window as tall as the screen must not go back to the default size")
+        XCTAssertGreaterThan(kept.height, fresh.height)
+    }
+
     func testSectionTabsSwitchPanes() {
         let app = settingsLaunch()
         defer { app.terminate() }
@@ -1330,10 +1357,11 @@ final class SettingsUITests: XCTestCase {
     /// Launches into the empty main window with a clean (optionally seeded) defaults suite.
     private func settingsLaunch(
         seed: [String: Any] = [:],
-        language: String = "en"
+        language: String = "en",
+        arguments extra: [String] = []
     ) -> XCUIApplication {
         let merged = Self.settingsBaseSeed.merging(seed) { _, new in new }
-        var arguments = settingsArguments(language: language)
+        var arguments = settingsArguments(language: language) + extra
         arguments += ["-ui-test-reset-defaults", "1"]
         if let data = try? JSONSerialization.data(withJSONObject: merged),
            let json = String(data: data, encoding: .utf8) {
