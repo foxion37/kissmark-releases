@@ -75,7 +75,7 @@ $project = 'C:\Projects\MyProject'
 & $helper install --client omp --scope project --project $project
 ```
 
-Windows 11 x64 한 대를 기준으로 검증합니다. Windows 10, WebView2가 없는 Windows 10·11 PC, 다른 표준 사용자, 그래픽 설치·제거 화면, 로그인한 데스크톱에서 시험 설치본 실행, 기존 설치 위 업그레이드, SmartScreen 경고와 스마트 앱 컨트롤 차단, 150% 배율, 물리 키보드와 한글 IME, SMB·FAT·exFAT, OneDrive 등 실제 클라우드 저장소, 실제 Claude Code·Codex·OMP 설정 등록, 두 번째 사용자와의 MCP 연결은 이번 릴리스의 검증 범위 밖입니다. 실행 환경과 결과는 `validation.json`에 기록합니다. 게시된 2.3.41 설치 파일은 WebView2가 없는 Windows Server 2022 가상 머신에서 조용한 설치, 실행, 제거를 3회 확인했습니다.
+Windows Server 2025(GitHub 러너)와 Windows Server 2022 가상 머신에서 검증합니다. Windows 11 PC에서는 이번 릴리스를 확인하지 않았습니다. Windows 10, WebView2가 없는 Windows 10·11 PC, 다른 표준 사용자, 그래픽 설치·제거 화면, 로그인한 데스크톱에서 시험 설치본 실행, 기존 설치 위 업그레이드, SmartScreen 경고와 스마트 앱 컨트롤 차단, 150% 배율, 물리 키보드와 한글 IME, SMB·FAT·exFAT, OneDrive 등 실제 클라우드 저장소, 실제 Claude Code·Codex·OMP 설정 등록, 두 번째 사용자와의 MCP 연결은 이번 릴리스의 검증 범위 밖입니다. 실행 환경과 결과는 `validation.json`에 기록합니다. 게시된 2.3.41 설치 파일은 WebView2가 없는 Windows Server 2022 가상 머신에서 조용한 설치, 실행, 제거를 3회 확인했습니다.
 
 ### 지원 범위와 고지
 
@@ -159,7 +159,7 @@ $project = 'C:\Projects\MyProject'
 & $helper install --client omp --scope project --project $project
 ```
 
-Validation targets one Windows 11 x64 PC. Windows 10, a Windows 10 or 11 PC without WebView2, a second standard user, graphical install and uninstall screens, launching the test copy on the signed-in desktop, upgrading an existing installation, SmartScreen and Smart App Control prompts or blocks, 150% scaling, physical keyboard input and Hangul IME, SMB/FAT/exFAT, real cloud storage such as OneDrive, real Claude Code/Codex/OMP configuration registration, and cross-user MCP connections are outside this release's verification scope. See `validation.json` for the runtime and results. The published 2.3.41 installer was installed silently, launched and uninstalled three times on a Windows Server 2022 virtual machine without WebView2.
+Validation runs on Windows Server 2025 (GitHub-hosted) and a Windows Server 2022 virtual machine. This release was not checked on a Windows 11 PC. Windows 10, a Windows 10 or 11 PC without WebView2, a second standard user, graphical install and uninstall screens, launching the test copy on the signed-in desktop, upgrading an existing installation, SmartScreen and Smart App Control prompts or blocks, 150% scaling, physical keyboard input and Hangul IME, SMB/FAT/exFAT, real cloud storage such as OneDrive, real Claude Code/Codex/OMP configuration registration, and cross-user MCP connections are outside this release's verification scope. See `validation.json` for the runtime and results. The published 2.3.41 installer was installed silently, launched and uninstalled three times on a Windows Server 2022 virtual machine without WebView2.
 
 ### Support and notices
 
