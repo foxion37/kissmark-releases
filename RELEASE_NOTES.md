@@ -1,3 +1,25 @@
+# Kissmark 2.3.45 (61)
+
+## 한국어
+
+Windows의 문서 검색이 PC에 내려받지 않은 파일을 더 확실하게 건너뜁니다. macOS 앱의 동작은 2.3.44와 같습니다.
+
+- **Windows 문서 검색:** OneDrive 같은 클라우드 폴더에는 이름만 보이고 내용은 아직 내려받지 않은 파일이 있습니다. 문서 검색은 이런 파일을 건너뛰고 몇 개인지 알려 주는데, 일부 종류는 알아보지 못해 검색하다가 내려받을 수 있었습니다. 이제 미러 기능과 같은 기준으로 확인합니다. Windows가 "오프라인"으로 표시한 파일도 검색에서 빠집니다.
+- **정리:** 쓰지 않는 번역 문구 4개를 지웠습니다. 화면에 보이는 문구는 그대로입니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+Document search on Windows is now stricter about skipping files that are not downloaded to the PC. The macOS app behaves as in 2.3.44.
+
+- **Document search on Windows:** a cloud folder such as OneDrive can list files whose content has not been downloaded yet. Search skips these files and tells you how many there were, but it did not recognize some kinds and could download them while searching. It now uses the same check as the mirror feature. Files that Windows marks as offline are left out of the search too.
+- **Cleanup:** four unused translation entries were removed. The text on screen is unchanged.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.44 (60)
 
 ## 한국어

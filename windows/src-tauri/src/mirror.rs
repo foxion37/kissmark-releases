@@ -1,4 +1,4 @@
-use crate::{files::{self, FileError, State}, settings};
+use crate::{files::{self, online_only, FileError, State}, settings};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -347,11 +347,6 @@ fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
 fn under_folded(path: &Path, root: &Path) -> bool {
     let mut parts = path.components();
     root.components().all(|r| parts.next().is_some_and(|p| same_component(p, r)))
-}
-
-fn online_only(attrs: u32) -> bool {
-    // RECALL_ON_DATA_ACCESS, RECALL_ON_OPEN, OFFLINE. Check before any content handle is opened.
-    attrs & (0x0040_0000 | 0x0004_0000 | 0x1000) != 0
 }
 
 fn checked_attributes(file: &File) -> Result<u32, MirrorError> {
