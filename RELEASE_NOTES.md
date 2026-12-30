@@ -1,3 +1,25 @@
+# Kissmark 2.3.48 (64)
+
+## 한국어
+
+다른 앱에서 코드 블록으로 끌어다 놓은 글이 저장되지 않던 문제를 고쳤습니다.
+
+- **코드 블록에 끌어 놓기:** 편집 모드에서 다른 앱의 글을 코드 블록에 끌어다 놓으면, 화면에는 보이지만 파일에는 저장되지 않을 수 있었습니다. 그 뒤에 코드 블록에서 이어 친 글자는 다음 문단에 들어갈 수 있었습니다. 이제 놓은 글이 바로 문서에 들어가고, 이어 친 글자도 코드 블록에 남습니다. Mac에서 확인한 문제이며, 같은 편집기를 쓰는 Windows 앱에도 같은 수정이 들어 있습니다.
+- **확인해 보세요:** 이전 버전에서 다른 앱의 글을 코드 블록에 끌어다 놓은 적이 있다면, 그 문서를 다시 열어 내용이 맞는지 확인하세요. 복사해서 붙여 넣은 글은 이 문제와 관계없습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes text dragged from another app into a code block not being saved.
+
+- **Dropping text into a code block:** in Edit Mode, text dragged from another app into a code block could show on screen without being saved to the file. Anything typed in the code block after that could end up in the next paragraph. Dropped text now goes into the document right away, and later typing stays in the code block. We confirmed the problem on a Mac. The Windows app uses the same editor and includes the same fix.
+- **Worth checking:** if you dragged text from another app into a code block in an earlier version, reopen that document and check its contents. Copied and pasted text is not affected.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.47 (63)
 
 ## 한국어

@@ -1,5 +1,6 @@
-// Dependency code that is quadratic or wasted on large Documents, patched while
-// bundling (build.mjs; checked against the originals in patches.test.mjs).
+// Dependency code that is quadratic or wasted on large Documents, or loses an
+// edit, patched while bundling (build.mjs; the rewrites are checked against the
+// originals in patches.test.mjs).
 // Each patch must match its file exactly once, or the build fails: a dependency
 // update has to be re-read, never silently shipped unpatched.
 import { readFile } from "node:fs/promises";
@@ -105,6 +106,16 @@ export const patches = [
     file: /[\\/]@milkdown[\\/]plugin-listener[\\/]lib[\\/]index\.js$/,
     from: "prevMarkdown = serializer(instance.doc);",
     to: "prevMarkdown = null;",
+  },
+  {
+    // @milkdown/components 7.22.2: a code block handed its CodeMirror's edits to
+    // the Document only while it had focus, and it has none while another app is
+    // in front. Text dropped in from that app showed in the block but was never
+    // saved, and later typing landed in the next paragraph. Only a move of the
+    // selection needs focus. Checked by scripts/check-code-block-edit.swift.
+    file: /[\\/]@milkdown[\\/]components[\\/]lib[\\/]code-block[\\/]index\.js$/,
+    from: "if (this.updating || !this.cm.hasFocus) return;",
+    to: "if (this.updating || !update.docChanged && !this.cm.hasFocus) return;",
   },
 ];
 
