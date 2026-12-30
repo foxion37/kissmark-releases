@@ -10,6 +10,7 @@ export class Review {
   #ipc; #storage; #push; #enqueue; #onError; #formatDate;
   #current = null;
   #refreshing = false; // a refresh is queued or running
+  #asking = Promise.resolve(); // settles once the last refresh's answer is applied; never rejects
 
   constructor({ ipc, storage, push, enqueue, onError, formatDate }) {
     this.#ipc = ipc;
@@ -57,6 +58,7 @@ export class Review {
       await commit(null, "");
       return;
     }
+    if (this.#refreshing) await this.#asking;
     try {
       const status = await commit(current.id, snapshot());
       if (this.#current === current && status) this.#publish(current, status);
@@ -82,18 +84,22 @@ export class Review {
   }
 
   // Shows the replies an agent wrote since the last status. Polled, so it joins the queue only when none waits there,
-  // and a failure is silent: the next call tries again.
+  // and a failure is silent: the next call tries again. The queue decides when it asks but does not wait for the answer:
+  // a Ctrl+N meanwhile would get its Draft late and lose what is typed right after it (#130). The card's actions wait
+  // for the answer instead, so an older status never replaces theirs.
   refresh() {
     const current = this.#current;
     if (!current || this.#refreshing) return;
     this.#refreshing = true;
-    this.#enqueue(async () => {
-      try {
-        if (this.#current !== current || current.id === null) return; // an attach under way brings its own status
-        const status = await this.#ipc.refreshReview(current.id);
-        if (status && this.#current === current) this.#publish(current, status);
-      } catch { /* see above */ } finally { this.#refreshing = false; }
-    });
+    this.#enqueue(async () => { this.#asking = this.#ask(current); });
+  }
+
+  async #ask(current) {
+    try {
+      if (this.#current !== current || current.id === null) return; // an attach under way brings its own status
+      const status = await this.#ipc.refreshReview(current.id);
+      if (status && this.#current === current) this.#publish(current, status);
+    } catch { /* see above */ } finally { this.#refreshing = false; }
   }
 
   // The reader's own save of `path`: stores `text` as seen at once, without the queue. A save made while leaving the
@@ -118,6 +124,7 @@ export class Review {
     this.#enqueue(async () => {
       if (this.#current !== current) return;
       if (current.id === null) await current.ready;
+      if (this.#refreshing) await this.#asking;
       if (this.#current !== current) return;
       if (action.type === "expanded") {
         this.#storage.setItem(EXPANSION_KEY, String(action.expanded));

@@ -1,3 +1,25 @@
+# Kissmark 2.3.46 (62)
+
+## 한국어
+
+Windows에서 `Ctrl+N`을 누르고 바로 입력한 글자가 드물게 사라지던 문제를 고쳤습니다. macOS 앱의 동작은 2.3.45와 같습니다.
+
+- **Windows 새 문서:** 문서가 열려 있으면 Kissmark는 에이전트의 답글이 있는지 1초마다 확인합니다. 바로 그 순간에 `Ctrl+N`을 누르면 새 문서가 늦게 나타나, 먼저 입력한 글자가 사라질 수 있었습니다. PC가 바쁘거나 느릴수록 잘 생겼습니다. 이제 답글을 확인하는 동안에도 새 문서가 바로 열립니다. 답글 표시와 확인 간격은 그대로입니다.
+- **남은 한계:** 앞 문서에 저장할 변경이 있거나 문서 닫기 같은 다른 작업이 진행 중이면, 새 문서가 나타나기 전에 입력한 글자는 여전히 사라질 수 있습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes text typed right after `Ctrl+N` occasionally disappearing on Windows. The macOS app behaves as in 2.3.45.
+
+- **New documents on Windows:** while a document is open, Kissmark checks once a second whether an agent has replied. If you pressed `Ctrl+N` at exactly that moment, the new document appeared late and the first characters could be lost. A busy or slow PC made this more likely. The new document now opens at once even during that check. Replies still appear as before, and the check runs as often as before.
+- **Remaining limit:** if the previous document has unsaved changes, or another action such as closing a document is still running, text typed before the new document appears can still be lost.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.45 (61)
 
 ## 한국어
