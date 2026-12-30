@@ -1250,7 +1250,7 @@ function imeCancel(el, fallback = "") {
 }
 
 /** Shared deterministic fuzz runner for random user/IPC orderings against the real title modules. */
-async function runTitleFuzz({ mode, runs, fromSeed = 0, prefix = [] }) {
+async function runTitleFuzz({ mode, runs, fromSeed = 0, prefix = [], failFirst = null }) {
   const tick = () => new Promise((r) => setImmediate(r));
   const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   const conflict = mode === "conflict";
@@ -1453,8 +1453,9 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0, prefix = [] }) {
     const len = 2 + Math.floor(r() * 9);
     const steps = [...prefix, ...Array.from({ length: len }, () => [STEPS[Math.floor(r() * STEPS.length)], VALUES[Math.floor(r() * VALUES.length)]])];
     const leaveChoices = ["save", "discard", "cancel"];
+    const randomFail = !decisions && r() < 0.3;
     const opt = {
-      failFirst: !decisions && r() < 0.3,
+      failFirst: failFirst ?? randomFail,
       leaveChoice: decisions ? leaveChoices[Math.floor(r() * leaveChoices.length)] : "save",
     };
     let res = await runOnce(steps, opt);
@@ -2190,6 +2191,154 @@ test("regression ime-queued-leave (#122): a cancelled second composition keeps t
   }
 });
 
+test("regression failed-save-ime: title committed during a failed Draft save survives re-composition across all follow-up actions", async () => {
+  for (const firstTrigger of ["archive", "save"]) {
+    for (const trigger of ["save", "ctrln", "openOther", "closeWindow", "archive"]) {
+      for (const [label, committed, composed, commitKind, commitVal, expectedFile] of [
+        ["same-text", "한나", "한나", "commit", "한나", "한나"],
+        ["different-text", "한나", "한그", "commit", "한글", "한글"],
+        ["cancel-empty", "한나", "한그", "cancel", "", "제목 없음"],
+        ["cancel-keep", "한나", "한나ㅈ", "cancel", "한나", "한나"],
+        ["blank-commit", "한나", "한나", "commit", "", "제목 없음"],
+        ["whitespace-commit", "한나", "한나", "commit", "   ", "제목 없음"],
+        ["same-as-initial", "한", "한", "commit", "한", "한"],
+        ["blank-committed-then-recompose", "", "한나", "commit", "한나", "한나"],
+      ]) {
+        const at = `${firstTrigger} -> ${trigger} | ${label}`;
+        const h = titleHarness();
+        const { b, title, titleFlow, flow, gate } = h;
+        h.disk.set("C:\\d\\other.md", "other-exact");
+        h.openDraft();
+        h.session.setText(`body-${at}`);
+        type(title, "한");
+
+        // 1) First Draft save starts and will fail.
+        h.createGate = gate();
+        h.createFail = "writeFailed";
+        const pFail = firstTrigger === "archive"
+          ? b.el.querySelector('[data-slot="archive"]').click()
+          : h.serial(() => titleFlow.doSave())();
+        await Promise.resolve();
+
+        // 2) While save is in flight, commit `committed` (blur).
+        type(title, committed);
+        title.blur();
+
+        // 3) Refocus and start composing `composed` before the failed save finishes.
+        title.focus();
+        assert.equal(imeStart(title, composed), true, `${at}: start composing before failure finishes`);
+        h.createGate.go();
+        await pFail;
+        await h.queue;
+
+        // Failure must persist the committed title into the session and must not overwrite the composing text.
+        assert.equal(h.session.path, null, `${at}: Draft stays unsaved after failed save`);
+        assert.equal(b.isComposing(), true, `${at}: composition stays active`);
+        assert.equal(title.value, composed, `${at}: composing text is not overwritten by failure`);
+        assert.equal(h.session.title, committed.trim() || t("제목 없음"), `${at}: committed title moved to session`);
+        assert.equal(title.dataset.value, h.session.title, `${at}: field baseline synced to session title`);
+
+        // 4) Finish composition and run the follow-up action.
+        if (commitKind === "cancel") assert.equal(imeCancel(title, commitVal), true, at);
+        else assert.equal(imeCommit(title, commitVal), true, at);
+
+        h.createGate = null;
+        h.createFail = null;
+        h.dialogScript = ["save"];
+        const pNext = trigger === "save" ? h.serial(() => titleFlow.doSave())()
+          : trigger === "ctrln" ? h.requestNewDocument()
+          : trigger === "openOther" ? h.openOther("other")
+          : trigger === "closeWindow" ? h.serial(() => flow.closeWindow())()
+          : b.el.querySelector('[data-slot="archive"]').click();
+        await pNext;
+        await h.queue;
+
+        assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact", `${at}: other.md untouched`);
+        const draftFiles = [...h.disk.keys()].filter((k) => k !== "C:\\d\\other.md");
+        assert.deepEqual(draftFiles, [`C:\\d\\${expectedFile}.md`], `${at}: saved under expected filename`);
+        assert.equal(h.disk.get(`C:\\d\\${expectedFile}.md`), `body-${at}`, `${at}: body intact`);
+        if (trigger === "save") {
+          assert.equal(h.session.path, `C:\\d\\${expectedFile}.md`, at);
+          assert.equal(title.value, expectedFile, `${at}: field matches saved filename`);
+        } else if (trigger === "ctrln") {
+          assert.equal(h.session.path, null, at);
+        } else if (trigger === "openOther") {
+          assert.equal(h.session.path, "C:\\d\\other.md", at);
+        } else if (trigger === "closeWindow") {
+          assert.equal(h.destroyed, 1, at);
+        } else if (trigger === "archive") {
+          assert.deepEqual(h.archived, [`C:\\d\\${expectedFile}.md`], at);
+          assert.equal(title.value, expectedFile, `${at}: field matches archived filename`);
+        }
+      }
+    }
+  }
+});
+
+test("regression failed-save-ime: leave-triggered failed save retry and Escape keep committed title", async () => {
+  // 1) openOther -> save fails while re-composing committed "한나" -> retry saves 한나.md.
+  for (const trigger of ["openOther", "closeWindow", "ctrln"]) {
+    const h = titleHarness();
+    const { b, title, flow, gate } = h;
+    h.disk.set("C:\\d\\other.md", "other-exact");
+    h.openDraft();
+    h.session.setText(`retry-body-${trigger}`);
+    type(title, "한");
+    h.dialogScript = ["save", "retry"];
+    let createCalls = 0;
+    const origCreate = h.ipc.createDocument;
+    h.ipc.createDocument = async (dir, tName, text) => {
+      createCalls++;
+      if (createCalls === 1) {
+        if (h.createGate) await h.createGate.p;
+        throw { code: "writeFailed" };
+      }
+      return origCreate(dir, tName, text);
+    };
+    h.createGate = gate();
+    const p = trigger === "openOther" ? h.openOther("other")
+      : trigger === "closeWindow" ? h.serial(() => flow.closeWindow())()
+      : h.requestNewDocument();
+    await new Promise((r) => setImmediate(r));
+    b.focusTitle();
+    type(title, "한나");
+    title.blur();
+    title.focus();
+    assert.equal(imeStart(title, "한나"), true, `${trigger}: re-compose during failed save`);
+    h.createGate.go();
+    await p;
+    await h.queue;
+    assert.equal(h.disk.get("C:\\d\\한나.md"), `retry-body-${trigger}`, `${trigger}: retry saved 한나.md`);
+    assert.equal(h.disk.has("C:\\d\\한.md"), false, `${trigger}: stale 한.md not created`);
+    assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact", `${trigger}: other.md untouched`);
+  }
+
+  // 2) Pressing Escape after save fails while re-composing reverts to committed "한나", not initial "한".
+  {
+    const h = titleHarness();
+    const { title, titleFlow, gate } = h;
+    h.openDraft();
+    type(title, "한");
+    h.createGate = gate();
+    h.createFail = "writeFailed";
+    const pFail = h.serial(() => titleFlow.doSave())();
+    await Promise.resolve();
+    type(title, "한나");
+    title.blur();
+    title.focus();
+    assert.equal(imeStart(title, "한글"), true);
+    h.createGate.go();
+    await pFail;
+    assert.equal(title.value, "한글", "composing text kept on failure");
+    key(title, "Escape");
+    assert.equal(title.value, "한나", "Escape reverts to committed 한나, not initial 한");
+    h.createGate = null;
+    h.createFail = null;
+    await h.serial(() => titleFlow.doSave())();
+    assert.equal(h.session.path, "C:\\d\\한나.md");
+  }
+});
+
 test("fuzz title orderings (basic, conflict, decisions) with fixed seeds", async () => {
   await runTitleFuzz({ mode: "basic", runs: 1500 });
   await runTitleFuzz({ mode: "conflict", runs: 1500 });
@@ -2198,6 +2347,10 @@ test("fuzz title orderings (basic, conflict, decisions) with fixed seeds", async
   const prefix = [["imeStart", "한"], ["save"], ["release"], ["release"], ["busy"]];
   await runTitleFuzz({ mode: "basic", runs: 500, prefix });
   await runTitleFuzz({ mode: "conflict", runs: 500, prefix });
+  // First Draft save fails while re-composing a title committed during that save.
+  const failPrefix = [["archive"], ["type", "한나"], ["blur"], ["focus"], ["imeStart", "한나"], ["release"], ["release"]];
+  await runTitleFuzz({ mode: "basic", runs: 500, prefix: failPrefix, failFirst: true });
+  await runTitleFuzz({ mode: "conflict", runs: 500, prefix: failPrefix, failFirst: true });
 });
 
 test("regression refocus-readonly: clicking (and Tabbing) read-only title during in-flight rename never reverts 한글.md back to 한.md across all 4 paths", async () => {

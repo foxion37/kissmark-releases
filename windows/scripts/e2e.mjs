@@ -3017,6 +3017,59 @@ test("first", "draft.title-ime-queued-leave", "a title committed while Ctrl+N or
   }
 });
 
+test("first", "draft.title-failed-save-ime", "a title committed during a failed Draft save survives re-composition of the same text", ["bar.title", "bar.archive", "key.save"], async (X) => {
+  const { main } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-failed-save-ime");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  let release = async () => {};
+  const titleState = () => main.eval(() => {
+    const t = document.querySelector("#bar .km-title");
+    return { value: t.value, dataset: t.dataset.value, readOnly: t.readOnly, focused: document.activeElement === t };
+  });
+  try {
+    await X.ensureFolder(dir);
+    // Simulated WebView2 composition via CDP (not real Microsoft IME): first save fails while re-composing the committed title.
+    await X.newDraft(() => main.press("Ctrl+KeyN"));
+    await main.type("한");
+    release = await gateCreateDocument(main, { failCode: "writeFailed" });
+    await X.act("archive");
+    await main.waitFor("create_document in flight (failed-save-ime)", () => window.__e2eCreateStarted === true);
+    await main.click("#bar .km-title");
+    await main.press("Ctrl+KeyA");
+    await main.type("한나");
+    await main.press("Enter");
+    const afterCommit = await titleState();
+    assert.equal(afterCommit.value, "한나", `committed title during in-flight save: ${JSON.stringify(afterCommit)}`);
+    await main.click("#bar .km-title");
+    await main.press("Ctrl+KeyA");
+    await main.cdp.send("Input.imeSetComposition", { text: "한나", selectionStart: 2, selectionEnd: 2 });
+    const beforeFail = await titleState();
+    assert.equal(beforeFail.value, "한나", `re-composing before failure finishes: ${JSON.stringify(beforeFail)}`);
+    await release();
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    const afterFail = await titleState();
+    assert.equal(fs.existsSync(path.join(dir, "한.md")), false, "failed save created no file");
+    assert.equal(afterFail.value, "한나", `composing text stayed in the title field: ${JSON.stringify(afterFail)}`);
+    if (!afterFail.focused) {
+      await main.click("#bar .km-title");
+      await main.press("Ctrl+KeyA");
+    }
+    await main.cdp.send("Input.insertText", { text: "한나" });
+    await main.press("Ctrl+KeyS");
+    await X.waitDoc("한나.md", "read");
+    await main.eval(() => window.__kmShell.idle().then(() => true));
+    assert.equal(fs.existsSync(path.join(dir, "한나.md")), true, "saved under committed title 한나.md");
+    assert.equal(fs.existsSync(path.join(dir, "한.md")), false, "previous title 한.md was not created");
+    assert.equal(await main.eval(() => document.querySelector("#bar .km-title").value), "한나", "title field shows 한나");
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("first", "reload.keys", "F5 and Ctrl+R reload the open Document from disk", ["key.reloadDocument"], async (X) => {
   const { main, d } = X;
   await X.ensureDoc("beta");

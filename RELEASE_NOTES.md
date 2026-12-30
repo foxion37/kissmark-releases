@@ -1,3 +1,23 @@
+# Kissmark 2.3.44 (60)
+
+## 한국어
+
+Windows에서 새 문서를 저장하지 못했을 때 고친 제목이 이전 제목으로 되돌아가던 문제를 고쳤습니다. macOS 앱의 동작은 2.3.43과 같습니다.
+
+- **Windows 새 문서 제목:** 새 문서를 저장하거나 보관하는 동안 제목을 고치고 이어서 한글을 입력하는데 그 저장이 실패하면, 제목이 고치기 전으로 되돌아갈 수 있었습니다. 그대로 다시 저장하면 파일 이름도 이전 제목이 됐습니다. 이제 저장이 실패해도 고친 제목과 입력하던 글자가 남고, 다시 저장하면 그 제목이 파일 이름이 됩니다. 일본어와 중국어처럼 글자를 조합해 입력하는 언어에도 적용됩니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes an edited title going back to the previous one when a new document could not be saved on Windows. The macOS app behaves as in 2.3.43.
+
+- **New document titles on Windows:** if you changed the title of a new document while it was being saved or archived, went on typing through an IME, and that save failed, the title could go back to the one before your change. Saving again then used the old title as the file name. The changed title and the text you were typing now stay after a failed save, and saving again uses that title as the file name. This applies to other composed input such as Japanese and Chinese.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.43 (59)
 
 ## 한국어

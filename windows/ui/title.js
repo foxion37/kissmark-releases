@@ -162,11 +162,20 @@ export function createTitleFlow(d) {
 
     if (!ok) {
       const session = d.session();
-      if (session === save.session && session.path === null && !bar.isComposing()) {
-        const finalVal = readCommittedValue(save);
-        if (finalVal !== save.startValue) {
-          session.setDraftTitle(finalVal);
-          bar.syncTitle(session.title, bar.hasEditedTitle() ? finalVal : null);
+      if (session === save.session && session.path === null) {
+        if (bar.isComposing()) {
+          if (save.hasCommitted && save.committedValue !== save.startValue) {
+            session.setDraftTitle(save.committedValue);
+          }
+          bar.syncTitle(session.title);
+        } else {
+          const finalVal = readCommittedValue(save);
+          if (finalVal !== save.startValue) {
+            session.setDraftTitle(finalVal);
+            bar.syncTitle(session.title, bar.hasEditedTitle() ? finalVal : null);
+          } else if (save.hasCommitted) {
+            bar.syncTitle(session.title, bar.hasEditedTitle() ? finalVal : null);
+          }
         }
       }
       clear();
