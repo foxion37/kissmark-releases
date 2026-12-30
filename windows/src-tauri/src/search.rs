@@ -1,7 +1,7 @@
 // Folder search: literal, case-insensitive, canonically equivalent
 // match of title or body over every Document under the Rust-held root, off the main thread, cancellable by id.
 // `run` is a plain function so `cargo test` needs no Tauri runtime; the commands at the bottom are thin wrappers.
-use crate::files::{Kind, State};
+use crate::files::{DirEntry, Kind, State};
 use serde::Serialize;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -129,16 +129,16 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`: reading the file would make OneDrive download it. `metadata` only
-/// reads the directory entry, so asking never triggers the recall.
+/// Reading the file would make OneDrive download it. The listing says so without opening the file; the second look
+/// (`RECALL_ON_DATA_ACCESS`, no recall by asking) catches a file freed up since the listing.
 #[cfg(windows)]
-fn online_only(p: &Path) -> bool {
+fn online_only(e: &DirEntry) -> bool {
     use std::os::windows::fs::MetadataExt;
-    fs::metadata(p).is_ok_and(|m| m.file_attributes() & 0x0040_0000 != 0)
+    e.online || fs::metadata(&e.path).is_ok_and(|m| m.file_attributes() & 0x0040_0000 != 0)
 }
 #[cfg(not(windows))]
-fn online_only(_: &Path) -> bool {
-    false
+fn online_only(e: &DirEntry) -> bool {
+    e.online
 }
 
 /// Searches the root of `state`. `cancelled` is asked before each directory and each file; `skip` says a file
@@ -147,14 +147,14 @@ pub fn run(
     state: &State,
     query: &str,
     cancelled: &dyn Fn() -> bool,
-    skip: &dyn Fn(&Path) -> bool,
+    skip: &dyn Fn(&DirEntry) -> bool,
     emit: &mut dyn FnMut(Vec<SearchResult>),
 ) -> Done {
     let mut done = Done::default();
     let (needle, _) = fold(&nfc(query.trim()));
     let Some(root) = state.root.as_deref().filter(|_| !needle.is_empty()) else { return done };
 
-    let mut docs: Vec<String> = Vec::new();
+    let mut docs: Vec<DirEntry> = Vec::new();
     let mut pending = vec![root.to_string_lossy().into_owned()];
     while let Some(dir) = pending.pop() {
         if cancelled() {
@@ -165,25 +165,26 @@ pub fn run(
                 for e in entries {
                     match e.kind {
                         Kind::Folder => pending.push(e.path),
-                        Kind::Document => docs.push(e.path),
+                        Kind::Document => docs.push(e),
                     }
                 }
             }
             Err(_) => done.failures.push(dir),
         }
     }
-    docs.sort_by(|a, b| natural_cmp(a, b));
+    docs.sort_by(|a, b| natural_cmp(&a.path, &b.path));
 
     let mut batch: Vec<SearchResult> = Vec::new();
     let mut last = Instant::now();
-    for path in docs {
+    for doc in docs {
         if cancelled() {
             break;
         }
-        if skip(Path::new(&path)) {
+        if skip(&doc) {
             done.skipped_online += 1;
             continue;
         }
+        let path = doc.path;
         let stem = Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BODY_BYTES) {
             let title = nfc(&stem);
@@ -311,7 +312,7 @@ mod tests {
         search_with(s, q, &|| false, &|_| false)
     }
 
-    fn search_with(s: &State, q: &str, cancelled: &dyn Fn() -> bool, skip: &dyn Fn(&Path) -> bool) -> (Vec<SearchResult>, Done) {
+    fn search_with(s: &State, q: &str, cancelled: &dyn Fn() -> bool, skip: &dyn Fn(&DirEntry) -> bool) -> (Vec<SearchResult>, Done) {
         let mut out = Vec::new();
         let done = run(s, q, cancelled, skip, &mut |b| out.extend(b));
         (out, done)
@@ -443,10 +444,10 @@ mod tests {
         let online = put(t.path(), "b online.md", &[0xff, 0xfe]);
         put(t.path(), "c.md", b"needle");
         let reads = RefCell::new(Vec::new());
-        let (r, done) = search_with(&state(t.path()), "needle", &|| false, &|p| {
-            let online_file = p == Path::new(&online);
+        let (r, done) = search_with(&state(t.path()), "needle", &|| false, &|e| {
+            let online_file = e.path == online;
             if !online_file {
-                reads.borrow_mut().push(p.to_path_buf());
+                reads.borrow_mut().push(e.path.clone());
             }
             online_file
         });
@@ -454,6 +455,20 @@ mod tests {
         assert_eq!(done.skipped_online, 1);
         assert!(done.failures.is_empty());
         assert_eq!(reads.borrow().len(), 2);
+    }
+
+    // `attrib` can set OFFLINE, one of the three attributes; only a cloud provider can set the other two.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_listed_as_offline_is_skipped() {
+        let t = tmp();
+        put(t.path(), "a.md", b"needle");
+        let offline = put(t.path(), "b.md", b"needle");
+        assert!(std::process::Command::new("attrib").args(["+O", &offline]).status().unwrap().success());
+        let (r, done) = search_with(&state(t.path()), "needle", &|| false, &online_only);
+        assert_eq!(titles(&r), ["a"]);
+        assert_eq!(done.skipped_online, 1);
+        assert!(done.failures.is_empty());
     }
 
     #[test]

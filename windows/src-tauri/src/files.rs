@@ -58,6 +58,9 @@ pub struct DirEntry {
     pub name: String,
     pub path: String,
     pub kind: Kind,
+    /// Reading it would download it (a OneDrive placeholder). For Rust's search only.
+    #[serde(skip)]
+    pub online: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -413,6 +416,23 @@ fn hidden(_: &fs::DirEntry) -> bool {
     false
 }
 
+/// `RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN`, `OFFLINE`. Check before opening the content. Windows documents
+/// `RECALL_ON_OPEN` for folder listings only.
+#[cfg(windows)]
+pub(crate) fn online_only(attrs: u32) -> bool {
+    attrs & (0x0040_0000 | 0x0004_0000 | 0x1000) != 0
+}
+
+#[cfg(windows)]
+fn listed_online(e: &fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    e.metadata().is_ok_and(|m| online_only(m.file_attributes()))
+}
+#[cfg(not(windows))]
+fn listed_online(_: &fs::DirEntry) -> bool {
+    false
+}
+
 /// Temp file in the target's directory, then `std::fs::rename` over the target (std handles `\\?\` long
 /// paths and targets held open with delete sharing). A failed replace (sharing violation from OneDrive,
 /// antivirus, another editor) is retried 3 times, 100 ms apart. The temp file is created with plain
@@ -612,7 +632,7 @@ impl State {
             } else {
                 continue;
             };
-            out.push(DirEntry { name: name.to_string(), path: dir.join(&os).to_string_lossy().into_owned(), kind });
+            out.push(DirEntry { name: name.to_string(), path: dir.join(&os).to_string_lossy().into_owned(), kind, online: listed_online(&e) });
         }
         out.sort_by(|a, b| (a.kind != Kind::Folder).cmp(&(b.kind != Kind::Folder)).then_with(|| natural_cmp(&a.name, &b.name)));
         Ok(out)
