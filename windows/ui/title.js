@@ -61,10 +61,12 @@ export function createActionQueue({ onSettled = () => {}, onError = (e) => conso
 export function createTitleFlow(d) {
   let shownDoc = 0;   // bumped when a different Document (or Draft) replaces the open one; not on rename or a Draft save
   let activeSave = null; // { session, doc, startValue, hasCommitted, committedValue } while a Draft save is in progress
+  let pendingComp = null; // { doc, startValue } when a Draft save succeeded while IME composition was still open
 
   function nextDoc() {
     shownDoc++;
     if (activeSave && activeSave.doc !== shownDoc) activeSave = null;
+    if (pendingComp && pendingComp.doc !== shownDoc) pendingComp = null;
     return shownDoc;
   }
 
@@ -108,13 +110,17 @@ export function createTitleFlow(d) {
       activeSave.hasCommitted = true;
       activeSave.committedValue = value;
       d.bar().syncTitle(value);
-      return;
+      return false;
+    }
+    if (pendingComp && String(doc) === String(pendingComp.doc) && shownDoc === pendingComp.doc) {
+      return onCompositionEnd(value, doc);
     }
     const session = d.session();
     if (session?.path === null && String(doc) === String(shownDoc)) {
       session.setDraftTitle(value);
       d.bar().syncTitle(session.title);
     }
+    return false;
   }
 
   // The title the field shows: while a Draft save runs, the last confirmed title rather than the initial save name.
@@ -170,6 +176,7 @@ export function createTitleFlow(d) {
       if (!session || shownDoc !== save.doc) { clear(); return true; }
       if (bar.isComposing()) {
         bar.syncTitle(session.title, save.startValue);
+        pendingComp = { doc: save.doc, startValue: save.startValue };
         clear();
         return true;
       }
@@ -204,10 +211,80 @@ export function createTitleFlow(d) {
     }
   }
 
+  async function applyPostSaveComposition(comp, initialValue) {
+    const bar = d.bar();
+    let value = initialValue;
+    for (;;) {
+      const session = d.session();
+      if (!session || session.path === null || shownDoc !== comp.doc) return true;
+      if (value === comp.startValue) {
+        bar.syncTitle(session.title, value);
+        return true;
+      }
+      const proposed = value.trim();
+      if (!proposed || proposed === session.title) {
+        bar.syncTitle(session.title, value);
+        return true;
+      }
+      const wasEditing = session.mode === "edit";
+      if (wasEditing && !(await d.leave())) return false;
+      comp.startValue = value;
+      const beforeRename = bar.titleValue();
+      const renamed = await renameSavedFile(proposed);
+      if (!renamed) {
+        d.onTitleFailure?.();
+        if (wasEditing && shownDoc === comp.doc && d.session()) d.resumeEdit();
+        if (shownDoc === comp.doc && d.session()) {
+          bar.syncTitle(d.session().title, bar.hasEditedTitle() ? beforeRename : null);
+        }
+        return false;
+      }
+      if (wasEditing) d.resumeEdit();
+      if (shownDoc !== comp.doc || !d.session()) return true;
+      const nextValue = bar.titleValue();
+      if ((bar.hasEditedTitle() || bar.isComposing()) && nextValue !== beforeRename) {
+        value = nextValue;
+        continue;
+      }
+      bar.syncTitle(d.session().title, bar.hasEditedTitle() ? beforeRename : null);
+      return true;
+    }
+  }
+
+  const queuedPostSaveComposition = d.serial(async (comp, value) => {
+    await applyPostSaveComposition(comp, value);
+    d.render();
+  });
+
+  function onCompositionEnd(value, doc) {
+    if (!pendingComp || String(doc) !== String(pendingComp.doc) || shownDoc !== pendingComp.doc) return false;
+    const comp = pendingComp;
+    pendingComp = null;
+    const session = d.session();
+    if (!session || session.path === null) return false;
+    const proposed = value.trim();
+    if (value === comp.startValue || !proposed || proposed === session.title) {
+      d.bar().syncTitle(session.title, value);
+      return true;
+    }
+    queuedPostSaveComposition(comp, value);
+    return true;
+  }
+
+  function flushPendingComposition() {
+    if (!pendingComp || shownDoc !== pendingComp.doc) { pendingComp = null; return null; }
+    const comp = pendingComp;
+    pendingComp = null;
+    const bar = d.bar();
+    if (bar.isComposing()) bar.endComposition?.();
+    return applyPostSaveComposition(comp, bar.titleValue());
+  }
+
   // Saves the open Document (flushing & finalizing Draft title). Returns true when save and any post-save rename succeeded.
   async function saveActive() {
     const session = d.session();
     if (!session) return false;
+    if (pendingComp && !d.bar().isComposing() && !(await flushPendingComposition())) return false;
     flushDraftTitle();
     const save = beginDraftSave();
     const ok = await session.save();
@@ -254,6 +331,9 @@ export function createTitleFlow(d) {
     syncDraftTitle,
     beginDraftSave,
     onTitleBlur,
+    onCompositionEnd,
+    hasPendingComposition: () => pendingComp !== null && pendingComp.doc === shownDoc,
+    flushPendingComposition,
     finishDraftSave,
     saveActive,
     doSave,

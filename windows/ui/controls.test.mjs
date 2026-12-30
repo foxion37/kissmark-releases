@@ -109,10 +109,18 @@ class Element extends Target {
   focus() {
     if (document.activeElement === this) return;
     const previous = document.activeElement;
+    if (previous && previous !== document.body && previous._composing) {
+      fire(previous, "compositionend", { data: previous.value }, false);
+    }
     document.activeElement = this;
     if (previous && previous !== document.body) fire(previous, "blur", {}, false);
   }
-  blur() { if (document.activeElement !== this) return; document.activeElement = document.body; fire(this, "blur", {}, false); }
+  blur() {
+    if (document.activeElement !== this) return;
+    if (this._composing) fire(this, "compositionend", { data: this.value }, false);
+    document.activeElement = document.body;
+    fire(this, "blur", {}, false);
+  }
   click() { if (!this.disabled) fire(this, "click"); }
 }
 class Fragment extends Element { constructor() { super("#fragment"); } }
@@ -153,6 +161,8 @@ Object.assign(globalThis, {
 
 /** Dispatches like the browser: capture from the window down, then bubbling up (`bubbles: false` stays on the target). */
 function fire(target, type, init = {}, bubbles = true) {
+  if (type === "compositionstart") target._composing = true;
+  else if (type === "compositionend") target._composing = false;
   const event = new Event(type, init);
   event.target = target;
   const path = [];
@@ -582,13 +592,17 @@ function titleHarness() {
     pin() {},
     archive: serial(async () => {
       if (!session) return;
-      if (!(await titleFlow.saveActive())) return;
+      if (session.mode === "edit" || session.path === null) {
+        if (!(await titleFlow.saveActive())) return;
+      }
+      if (titleFlow.hasPendingComposition?.() && !(await titleFlow.flushPendingComposition())) { syncBar(); return; }
       h.archived.push(session.path);
       syncBar();
     }),
     export() {}, copyPath() {}, reveal() {}, settings() {}, close() {},
     rename: (val, doc) => titleFlow.onBlurRename(val, doc),
     onTitleBlur: (val, doc) => titleFlow.onTitleBlur(val, doc),
+    onCompositionEnd: (val, doc) => titleFlow.onCompositionEnd(val, doc),
   });
   mount(b.el);
   const title = b.el.querySelector(".km-title");
@@ -618,6 +632,7 @@ function titleHarness() {
     session: () => session, folder: () => ({}),
     dialog: { async ask() { return h.dialogScript.shift(); }, cancel() {} },
     ipc, notice: (s) => h.notices.push(s), refresh: syncBar, updateEditor() {},
+    flushPendingComposition: titleFlow.flushPendingComposition,
     flushTitle: titleFlow.flushDraftTitle,
     captureTitle: titleFlow.captureDraftTitle,
     syncTitle: titleFlow.syncDraftTitle,
@@ -1202,6 +1217,38 @@ test("regression busy-queue 3: Draft blur + refresh + refocus while queue is bus
   assert.equal(h.disk.has("C:\\d\\제목 없음.md"), false);
 });
 
+// Chromium-like IME helpers: unlike the fake DOM's plain value assignment, a readOnly or disabled field
+// ignores IME composition edits and late insertText commits.
+function imeStart(el, text) {
+  if (el.readOnly || el.disabled) return false;
+  fire(el, "compositionstart");
+  el.value = text;
+  fire(el, "compositionupdate");
+  fire(el, "input");
+  return true;
+}
+function imeUpdate(el, text) {
+  if (el.readOnly || el.disabled) return false;
+  el.value = text;
+  fire(el, "compositionupdate");
+  fire(el, "input");
+  return true;
+}
+function imeCommit(el, text) {
+  if (el.readOnly || el.disabled) return false;
+  el.value = text;
+  fire(el, "input");
+  fire(el, "compositionend");
+  return true;
+}
+function imeCancel(el, fallback = "") {
+  if (el.readOnly || el.disabled) return false;
+  el.value = fallback;
+  fire(el, "input");
+  fire(el, "compositionend");
+  return true;
+}
+
 /** Shared deterministic fuzz runner for random user/IPC orderings against the real title modules. */
 async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
   const tick = () => new Promise((r) => setImmediate(r));
@@ -1211,9 +1258,10 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
   const VALUES = conflict ? ["한", "한글", "충돌", "충돌"]
     : decisions ? ["한", "한글", "", "   "]
     : ["한", "한글", "한나"];
-  const STEPS = decisions
-    ? ["type", "type", "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "ctrln", "lateClear", "close", "release", "busy"]
-    : ["type", "type", "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "ctrln", "lateClear", "close", "release", "busy"];
+  const STEPS = [
+    "type", "type", "imeStart", "imeUpdate", "imeCommit", "imeCancel",
+    "blur", "enter", "escape", "focus", "refresh", "save", "archive", "leave", "ctrln", "lateClear", "close", "release", "busy",
+  ];
 
   async function runOnce(steps, { failFirst, leaveChoice }) {
     const h = titleHarness();
@@ -1231,6 +1279,10 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
       if (h.disk.has(`C:\\d\\${a[1]}.md`)) a[1] = `${a[1]} 2`;
       const res = await orig.createDocument(...a);
       if (!fromOrig) ignoredFiles.add(res.path);
+      else {
+        confirmed = a[1];
+        if (!last.trim()) last = a[1];
+      }
       return res;
     };
     if (conflict) h.disk.set("C:\\d\\충돌.md", "conflict-exact");
@@ -1254,6 +1306,8 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
     h.disk.set("C:\\d\\other.md", "other-exact");
     h.openDraft({ recovered: true });
     const doc = titleFlow.shownDoc;
+    const origDiscard = h.session.discard.bind(h.session);
+    h.session.discard = () => origDiscard().then((r) => { confirmed = "제목 없음"; return r; });
     type(title, "한");
     let last = "한";
     const trace = ["type:한"];
@@ -1263,14 +1317,44 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
 
     for (const [s, v] of steps) {
       if (s === "type") {
-        if (!mine() || document.activeElement !== title) continue;
+        if (!mine() || document.activeElement !== title || b.isComposing()) continue;
         type(title, v); last = v; since.push(v); trace.push(`type:${JSON.stringify(v)}`);
+      } else if (s === "imeStart") {
+        if (!mine() || document.activeElement !== title || b.isComposing()) continue;
+        imeStart(title, v); last = v; since.push(v); trace.push(`imeStart:${JSON.stringify(v)}`);
+      } else if (s === "imeUpdate") {
+        if (titleFlow.shownDoc !== doc || document.activeElement !== title || !b.isComposing()) continue;
+        if (!imeUpdate(title, v)) { last = v; trace.push(`imeUpdate(IGNORED readOnly):${JSON.stringify(v)}`); continue; }
+        last = v; since.push(v); trace.push(`imeUpdate:${JSON.stringify(v)}`);
+      } else if (s === "imeCommit") {
+        if (titleFlow.shownDoc !== doc || document.activeElement !== title || !b.isComposing()) continue;
+        if (!imeCommit(title, v)) { last = v; trace.push(`imeCommit(IGNORED readOnly):${JSON.stringify(v)}`); continue; }
+        // Blank/whitespace commit on an already-saved doc keeps the saved filename (no rename).
+        if (h.session?.path != null && !v.trim()) last = h.session.title;
+        else last = v;
+        since.push(last);
+        trace.push(`imeCommit:${JSON.stringify(v)}`);
+      } else if (s === "imeCancel") {
+        if (titleFlow.shownDoc !== doc || document.activeElement !== title || !b.isComposing()) continue;
+        if (!imeCancel(title, "")) { trace.push("imeCancel(IGNORED readOnly)"); continue; }
+        if (h.session?.path != null) last = h.session.title;
+        else last = "";
+        since.push(last);
+        trace.push("imeCancel");
       } else if (s === "blur") {
         if (document.activeElement !== title) continue;
-        title.blur(); trace.push("blur"); since = []; confirmed = last;
+        const wasComp = b.isComposing();
+        const val = title.value;
+        title.blur(); trace.push("blur"); since = [];
+        if (wasComp && titleFlow.shownDoc === doc && h.session?.path != null && !val.trim()) last = h.session.title;
+        if (titleFlow.shownDoc === doc) confirmed = val;
       } else if (s === "enter") {
         if (!mine() || document.activeElement !== title) continue;
-        key(title, "Enter"); trace.push("Enter"); since = []; confirmed = last;
+        const wasComp = b.isComposing();
+        const val = title.value;
+        key(title, "Enter"); trace.push("Enter"); since = [];
+        if (wasComp && h.session?.path != null && !val.trim()) last = h.session.title;
+        if (titleFlow.shownDoc === doc) confirmed = val;
       } else if (s === "escape") {
         if (!mine() || document.activeElement !== title) continue;
         const reverted = title.dataset.value ?? "";
@@ -1288,7 +1372,9 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
         if (titleFlow.shownDoc !== doc || title.disabled || document.activeElement === title) continue;
         title.focus(); trace.push(`focus(field=${title.value}${title.readOnly ? " readOnly" : ""})`);
       } else if (s === "refresh") {
-        h.syncBar(); trace.push("refresh");
+        h.syncBar();
+        if (titleFlow.shownDoc === doc && discardedByDialog && title.dataset.value === "제목 없음") confirmed = "제목 없음";
+        trace.push("refresh");
       } else if (s === "save") {
         if (titleFlow.shownDoc !== doc) continue;
         explicitSave = true; h.serial(() => titleFlow.doSave())(); trace.push("Ctrl+S");
@@ -1320,6 +1406,16 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
       for (let quiet = 0; quiet < 4;) { const g = held.shift(); if (g) { g.r(); quiet = 0; } else quiet++; await tick(); }
     };
     await drain();
+    // If an IME composition remained open on the saved doc after all steps, commit it now (post-save commit).
+    if (titleFlow.shownDoc === doc && b.isComposing()) {
+      if (imeCommit(title, last)) {
+        if (h.session?.path != null && !last.trim()) last = h.session.title;
+        trace.push(`drain:imeCommit:${JSON.stringify(last)}`);
+      } else {
+        trace.push(`drain:imeCommit(IGNORED readOnly):${JSON.stringify(last)}`);
+      }
+      await drain();
+    }
     if (!decisions || leaveChoice === "save") {
       if (titleFlow.shownDoc === doc && h.session?.path === null) { h.serial(() => titleFlow.doSave())(); await drain(); }
       if (titleFlow.shownDoc === doc && h.session?.path === null) { h.serial(() => titleFlow.doSave())(); await drain(); }
@@ -1551,6 +1647,7 @@ test("regression ctrln-title-loss: empty Draft still leaves without asking; save
     const h = titleHarness();
     h.openSaved("alpha", "body");
     h.session.edit();
+    await h.editorMode.toEdit();
     h.syncBar();
     h.b.focusTitle();
     type(h.title, "alpha-edited");
@@ -1558,6 +1655,410 @@ test("regression ctrln-title-loss: empty Draft still leaves without asking; save
     assert.equal(h.session.path, null, "switched to new Draft");
     assert.equal(h.title.value, t("제목 없음"), "new Draft title is untouched");
     assert.equal(h.disk.has("C:\\d\\alpha.md"), true);
+  }
+});
+
+test("regression ime-post-save: composing across Draft Ctrl+S commits after save, locks synchronously before next syllable, and never blocks the queue", async () => {
+  const h = titleHarness();
+  const { b, title, titleFlow, gate } = h;
+  h.disk.set("C:\\d\\other.md", "other-exact");
+  h.openDraft();
+  h.session.setText("draft body kept");
+  assert.equal(imeStart(title, "한그"), true);
+  h.createGate = gate();
+  const pSave = h.serial(() => titleFlow.doSave())();
+  await Promise.resolve();
+  h.createGate.go();
+  await pSave;
+  await h.queue;
+
+  // Save finished while composition is still open: file is 한그.md, field stays unlocked for this composition, queue is free.
+  assert.equal(h.session.path, "C:\\d\\한그.md");
+  assert.equal(title.readOnly, false, "readOnly is deferred while the open composition finishes");
+  assert.equal(b.isComposing(), true);
+  let queueRan = false;
+  await h.serial(async () => { queueRan = true; })();
+  assert.equal(queueRan, true, "action queue is not blocked waiting for compositionend");
+
+  // Commit the syllable after save finished: field locks synchronously before the next syllable can start.
+  assert.equal(imeCommit(title, "한글"), true, "post-save insertText is accepted while composition is still open");
+  assert.equal(title.readOnly, true, "title locks synchronously on compositionend");
+  assert.equal(imeStart(title, "한글자"), false, "a new composition immediately after compositionend is ignored in Read Mode");
+  await h.queue;
+  assert.equal(h.session.path, "C:\\d\\한글.md");
+  assert.equal(h.disk.get("C:\\d\\한글.md"), "draft body kept");
+  assert.equal(h.disk.has("C:\\d\\한그.md"), false);
+  assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact");
+  assert.equal(title.value, "한글");
+  assert.equal(h.renameCalls.length, 1);
+
+  // Subsequent blur triggers no duplicate rename.
+  title.blur();
+  await h.queue;
+  assert.equal(h.renameCalls.length, 1);
+});
+
+test("regression ime-post-save: leaving or archiving without commit (queued during save or after save) applies visible text and never mutates another doc", async () => {
+  for (const timing of ["queuedDuringSave", "afterSave"]) {
+    for (const trigger of ["ctrln", "openOther", "closeWindow", "archive"]) {
+      const h = titleHarness();
+      const { b, title, titleFlow, flow, gate } = h;
+      h.disk.set("C:\\d\\other.md", "other-exact");
+      h.openDraft();
+      h.session.setText(`body-${timing}-${trigger}`);
+      assert.equal(imeStart(title, "메"), true);
+      h.createGate = gate();
+      const pSave = h.serial(() => titleFlow.doSave())();
+      await Promise.resolve();
+
+      const fireTrigger = () => trigger === "ctrln" ? h.requestNewDocument()
+        : trigger === "openOther" ? h.openOther("other")
+        : trigger === "closeWindow" ? h.serial(() => flow.closeWindow())()
+        : b.el.querySelector('[data-slot="archive"]').click();
+
+      let pAction;
+      if (timing === "queuedDuringSave") {
+        assert.equal(imeUpdate(title, "메모"), true);
+        pAction = fireTrigger();
+        h.createGate.go();
+        await Promise.all([pSave, pAction]);
+      } else {
+        h.createGate.go();
+        await pSave;
+        assert.equal(imeUpdate(title, "메모"), true);
+        pAction = fireTrigger();
+        await pAction;
+      }
+      await h.queue;
+
+      assert.equal(h.disk.get("C:\\d\\메모.md"), `body-${timing}-${trigger}`, `${timing}/${trigger}: 메모.md saved with body`);
+      assert.equal(h.disk.has("C:\\d\\메.md"), false, `${timing}/${trigger}: intermediate 메.md renamed away`);
+      assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact", `${timing}/${trigger}: other.md untouched`);
+      if (trigger === "archive") assert.deepEqual(h.archived, ["C:\\d\\메모.md"]);
+
+      // A late compositionend / blur after leaving must never rename the new Draft or other.md.
+      if (trigger === "ctrln" || trigger === "openOther") {
+        fire(title, "compositionend");
+        title.blur();
+        await h.queue;
+        assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact");
+        if (trigger === "openOther") assert.equal(h.session.path, "C:\\d\\other.md");
+        if (trigger === "ctrln") assert.equal(h.session.title, t("제목 없음"));
+      }
+    }
+  }
+});
+
+test("regression ime-post-save: conflict blocks queued leave once, cancel/unchanged skips rename, dedup obeys deferredSync, failed save retries, saved doc unchanged", async () => {
+  // 1) Rename conflict blocks already-queued leave with one notice and allows a fresh leave afterward.
+  {
+    const h = titleHarness();
+    const { title, titleFlow, gate } = h;
+    h.disk.set("C:\\d\\충돌.md", "keep-conflict");
+    h.disk.set("C:\\d\\other.md", "keep-other");
+    h.openDraft();
+    imeStart(title, "한");
+    h.createGate = gate();
+    const pSave = h.serial(() => titleFlow.doSave())();
+    await Promise.resolve();
+    imeUpdate(title, "충돌");
+    const pLeave = h.openOther("other"); // queued before rename fails
+    h.createGate.go();
+    await Promise.all([pSave, pLeave]);
+    await h.queue;
+    assert.equal(h.session.path, "C:\\d\\한.md", "queued openOther blocked after post-save IME rename conflict");
+    assert.equal(h.notices.length, 1, "rename conflict raises exactly one notice");
+    assert.equal(h.disk.get("C:\\d\\충돌.md"), "keep-conflict");
+    // Ending composition and blurring after failure reverts to 한 and raises no second notice.
+    fire(title, "compositionend");
+    title.blur();
+    await h.queue;
+    assert.equal(title.value, "한");
+    assert.equal(title.readOnly, true);
+    assert.equal(h.notices.length, 1, "no second failure notice on compositionend/blur");
+    // Fresh leave succeeds.
+    await h.openOther("other");
+    assert.equal(h.session.path, "C:\\d\\other.md");
+  }
+
+  // 2) Cancel ("") or unchanged commit sends no rename request and locks field.
+  for (const mode of ["cancel", "unchanged"]) {
+    const h = titleHarness();
+    const { title, titleFlow, gate } = h;
+    h.openDraft();
+    imeStart(title, "한그");
+    h.createGate = gate();
+    const pSave = h.serial(() => titleFlow.doSave())();
+    await Promise.resolve();
+    h.createGate.go();
+    await pSave;
+    if (mode === "cancel") assert.equal(imeCancel(title, ""), true);
+    else assert.equal(imeCommit(title, "한그"), true);
+    await h.queue;
+    assert.equal(h.renameCalls.length, 0, `${mode}: no rename request`);
+    assert.equal(title.value, "한그");
+    assert.equal(title.readOnly, true);
+    title.blur();
+    await h.queue;
+    assert.equal(h.renameCalls.length, 0);
+  }
+
+  // 3) Deduplicated filename ("한그 2.md"): unchanged shows "한그 2" with no rename; changed renames to "한글.md".
+  for (const commitText of ["한그", "한글"]) {
+    const h = titleHarness();
+    const { title, titleFlow, gate } = h;
+    h.disk.set("C:\\d\\한그.md", "existing");
+    h.createResultName = "한그 2";
+    h.openDraft();
+    imeStart(title, "한그");
+    h.createGate = gate();
+    const pSave = h.serial(() => titleFlow.doSave())();
+    await Promise.resolve();
+    h.createGate.go();
+    await pSave;
+    assert.equal(imeCommit(title, commitText), true);
+    await h.queue;
+    if (commitText === "한그") {
+      assert.equal(h.renameCalls.length, 0);
+      assert.equal(title.value, "한그 2");
+      assert.equal(h.disk.has("C:\\d\\한그 2.md"), true);
+    } else {
+      assert.equal(h.renameCalls.length, 1);
+      assert.equal(title.value, "한글");
+      assert.equal(h.disk.has("C:\\d\\한글.md"), true);
+      assert.equal(h.disk.has("C:\\d\\한그 2.md"), false);
+    }
+    assert.equal(title.readOnly, true);
+  }
+
+  // 4) Failed Draft save keeps Draft open and composing text intact; retry saves under the committed title.
+  {
+    const h = titleHarness();
+    const { title, titleFlow, gate } = h;
+    h.openDraft();
+    imeStart(title, "한그");
+    h.createGate = gate();
+    h.createFail = "writeFailed";
+    const pFail = h.serial(() => titleFlow.doSave())();
+    await Promise.resolve();
+    h.createGate.go();
+    await pFail;
+    assert.equal(h.session.path, null, "failed save keeps Draft");
+    assert.equal(title.readOnly, false, "title stays editable after failed save");
+    assert.equal(imeCommit(title, "한글"), true);
+    assert.equal(title.readOnly, false, "title stays editable in Edit Mode after compositionend");
+    h.createGate = null;
+    h.createFail = null;
+    await h.serial(() => titleFlow.doSave())();
+    assert.equal(h.session.path, "C:\\d\\한글.md");
+  }
+
+  // 5) Saved Document composing in Edit Mode + Ctrl+S: does not rename on Ctrl+S, unlocks until compositionend, then locks.
+  {
+    const h = titleHarness();
+    const { title, titleFlow } = h;
+    h.openSaved("alpha", "body");
+    h.session.edit();
+    await h.editorMode.toEdit();
+    h.syncBar();
+    h.b.focusTitle();
+    assert.equal(imeStart(title, "베"), true);
+    await h.serial(() => titleFlow.doSave())();
+    assert.equal(h.renameCalls.length, 0, "Ctrl+S on saved Document does not rename");
+    assert.equal(title.readOnly, false, "open composition on saved Document stays unlocked until compositionend");
+    assert.equal(imeCommit(title, "베타"), true);
+    assert.equal(title.readOnly, true, "locks synchronously on compositionend");
+    assert.equal(h.renameCalls.length, 0, "compositionend alone on saved Document does not rename");
+  }
+
+  // 6) Seed 17115 regression: composing during openOther save finalizes via blur before rename,
+  //    locking the field so late imeUpdate/imeCancel cannot mutate the finalized 한글.md during in-flight rename.
+  {
+    const h = titleHarness();
+    const { b, title, gate } = h;
+    h.disk.set("C:\\d\\other.md", "other-exact");
+    h.openDraft();
+    type(title, "한");
+    h.createGate = gate();
+    h.renameGate = gate();
+    h.dialogScript = ["save"];
+    const pLeave = h.openOther("other");
+    await new Promise((r) => setImmediate(r));
+    assert.equal(imeStart(title, "한글"), true);
+    h.createGate.go();
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(b.isComposing(), false, "composition ended synchronously before rename started");
+    assert.equal(title.readOnly, true, "title field locked before rename started");
+    assert.equal(imeUpdate(title, "한나"), false, "late imeUpdate is ignored while rename is in flight");
+    assert.equal(imeCancel(title, ""), false, "late imeCancel is ignored while rename is in flight");
+    h.syncBar(); // external refresh during in-flight rename must not revert 한글.md back to 한.md (seed 9237340)
+    h.renameGate.go();
+    await pLeave;
+    await h.queue;
+    assert.equal(h.session.path, "C:\\d\\other.md", "switched to other.md");
+    assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact", "other.md untouched");
+    const draftFiles = [...h.disk.keys()].filter((k) => k !== "C:\\d\\other.md");
+    assert.deepEqual(draftFiles, ["C:\\d\\한글.md"], "final file stays 한글.md");
+  }
+});
+
+test("regression ime-post-save-review: leaving while composing ends composition first across all paths (with and without conflict)", async () => {
+  for (const withConflict of [false, true]) {
+    for (const trigger of ["ctrln", "openOther", "closeWindow", "archive"]) {
+      const h = titleHarness();
+      const { b, title, titleFlow, flow, gate } = h;
+      h.disk.set("C:\\d\\other.md", "other-exact");
+      if (withConflict) h.disk.set("C:\\d\\충돌.md", "conflict-exact");
+      h.openDraft();
+      type(title, "한");
+      h.createGate = gate();
+      h.dialogScript = ["save"];
+      const pAction = trigger === "ctrln" ? h.requestNewDocument()
+        : trigger === "openOther" ? h.openOther("other")
+        : trigger === "closeWindow" ? h.serial(() => flow.closeWindow())()
+        : b.el.querySelector('[data-slot="archive"]').click();
+      await new Promise((r) => setImmediate(r));
+      const nextName = withConflict ? "충돌" : "한나";
+      assert.equal(imeStart(title, nextName), true, `${withConflict}/${trigger}: start composition during in-flight save`);
+      h.createGate.go();
+      await pAction;
+      await h.queue;
+
+      // Composition was finalized via blur before renaming; a subsequent imeCancel is impossible (field is readOnly/not composing).
+      assert.equal(b.isComposing(), false, `${withConflict}/${trigger}: composition ended on leave/archive`);
+      if (withConflict) {
+        assert.equal(h.notices.length, 1, `${trigger}: exactly one conflict notice`);
+        assert.equal(h.session.path, "C:\\d\\한.md", `${trigger}: stayed on 한.md after conflict`);
+        assert.equal(title.value, "한", `${trigger}: title field immediately shows actual filename 한`);
+        assert.equal(title.readOnly, true, `${trigger}: title field locked in Read Mode`);
+        assert.equal(imeCancel(title, ""), false, `${trigger}: late imeCancel ignored on locked field`);
+        h.syncBar();
+        assert.equal(title.value, "한", `${trigger}: title field remains 한 after refresh`);
+        assert.equal(h.disk.get("C:\\d\\충돌.md"), "conflict-exact");
+      } else {
+        assert.equal(h.notices.length, 0, `${trigger}: no error notice`);
+        assert.equal(h.disk.has("C:\\d\\한나.md"), true, `${trigger}: finalized composition saved as 한나.md`);
+        assert.equal(h.disk.has("C:\\d\\한.md"), false, `${trigger}: 한.md renamed away`);
+        if (trigger === "archive") assert.deepEqual(h.archived, ["C:\\d\\한나.md"]);
+      }
+      assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact");
+    }
+  }
+});
+
+test("regression ime-post-save-review: repeated Ctrl+S (2x and 3x) while composing keeps pendingComp alive until commit", async () => {
+  for (const saves of [2, 3]) {
+    const h = titleHarness();
+    const { b, title, titleFlow } = h;
+    h.openDraft();
+    h.session.setText(`body-saves-${saves}`);
+    assert.equal(imeStart(title, "한그"), true);
+    for (let i = 0; i < saves; i++) {
+      await h.serial(() => titleFlow.doSave())();
+      assert.equal(b.isComposing(), true, `saves=${saves} #${i + 1}: composition stays open`);
+      assert.equal(title.readOnly, false, `saves=${saves} #${i + 1}: title stays unlocked while composing`);
+    }
+    assert.equal(imeCommit(title, "한글"), true);
+    assert.equal(title.readOnly, true);
+    await h.requestNewDocument();
+    await h.queue;
+    assert.equal(h.disk.get("C:\\d\\한글.md"), `body-saves-${saves}`, `saves=${saves}: 한글.md saved with body`);
+    assert.equal(h.disk.has("C:\\d\\한그.md"), false, `saves=${saves}: intermediate 한그.md renamed away`);
+    assert.equal(h.renameCalls.length, 1, `saves=${saves}: single rename on commit`);
+  }
+});
+
+test("regression ime-post-save-review: applyPostSaveComposition resumes Edit Mode on rename failure and handles leave() reentrancy", async () => {
+  for (const failRename of [false, true]) {
+    const h = titleHarness();
+    const { title, titleFlow } = h;
+    if (failRename) h.disk.set("C:\\d\\충돌.md", "conflict-exact");
+    h.openDraft();
+    assert.equal(imeStart(title, "한그"), true);
+    await h.serial(() => titleFlow.doSave())();
+    assert.equal(h.session.path, "C:\\d\\한그.md");
+
+    // Re-enter Edit Mode while composition is still open so applyPostSaveComposition hits wasEditing=true -> d.leave() -> flushPendingComposition().
+    h.session.edit();
+    await h.editorMode.toEdit();
+    h.syncBar();
+    assert.equal(h.session.mode, "edit");
+
+    const target = failRename ? "충돌" : "한글";
+    assert.equal(imeCommit(title, target), true);
+    await h.queue;
+
+    assert.equal(h.renameCalls.length, 1, `failRename=${failRename}: no duplicate rename on reentrant leave()`);
+    assert.equal(h.session.mode, "edit", `failRename=${failRename}: resumes Edit Mode after post-save composition rename`);
+    if (failRename) {
+      assert.equal(h.notices.length, 1);
+      assert.equal(h.session.path, "C:\\d\\한그.md");
+      assert.equal(title.value, "한그");
+      assert.equal(h.disk.get("C:\\d\\충돌.md"), "conflict-exact");
+    } else {
+      assert.equal(h.notices.length, 0);
+      assert.equal(h.session.path, "C:\\d\\한글.md");
+      assert.equal(title.value, "한글");
+    }
+  }
+});
+
+test("regression ime-post-save-review: imeCancel before queued leave/rename keeps saved filename and reverts blank saved-doc title without affecting Drafts or plain edits", async () => {
+  // 1) imeCancel before queued openOther / Ctrl+N never renames to the cancelled text.
+  for (const trigger of ["openOther", "ctrln"]) {
+    const h = titleHarness();
+    const { title, titleFlow, gate } = h;
+    h.disk.set("C:\\d\\other.md", "other-exact");
+    h.openDraft();
+    assert.equal(imeStart(title, "한"), true);
+    await h.serial(() => titleFlow.doSave())();
+    assert.equal(h.session.path, "C:\\d\\한.md");
+    const busy = gate();
+    h.serial(() => busy.p)();
+    assert.equal(imeUpdate(title, "한나"), true);
+    const pLeave = trigger === "openOther" ? h.openOther("other") : h.requestNewDocument();
+    assert.equal(imeCancel(title, ""), true, `${trigger}: cancel before queued leave runs`);
+    assert.equal(title.value, "한", `${trigger}: title reverts to dataset.value on compositionend`);
+    busy.go();
+    await pLeave;
+    await h.queue;
+    assert.equal(h.disk.has("C:\\d\\한.md"), true, `${trigger}: cancelled text never became filename`);
+    assert.equal(h.disk.has("C:\\d\\한나.md"), false);
+    assert.equal(h.renameCalls.length, 0);
+    assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact");
+  }
+
+  // 2) Saved Document in Edit Mode: imeCancel without blur reverts empty title to dataset.value; plain empty edit is unchanged.
+  {
+    const h = titleHarness();
+    const { title } = h;
+    h.openSaved("alpha", "body");
+    h.session.edit();
+    await h.editorMode.toEdit();
+    h.syncBar();
+    h.b.focusTitle();
+    assert.equal(imeStart(title, "베타"), true);
+    assert.equal(imeCancel(title, ""), true);
+    assert.equal(title.value, "alpha", "saved Document composition cancel reverts blank field to dataset.value");
+    title.blur();
+    await h.queue;
+    assert.equal(h.renameCalls.length, 0);
+
+    // Plain non-IME clearing stays empty until blur (existing behavior unchanged).
+    h.b.focusTitle();
+    type(title, "");
+    assert.equal(title.value, "", "plain non-IME clearing is not auto-reverted before blur");
+  }
+
+  // 3) Unsaved Draft: imeCancel leaves blank field as before (does not force dataset.value).
+  {
+    const h = titleHarness();
+    const { title } = h;
+    h.openDraft();
+    assert.equal(imeStart(title, "임시"), true);
+    assert.equal(imeCancel(title, ""), true);
+    assert.equal(title.value, "", "unsaved Draft composition cancel behavior is unchanged");
   }
 });
 

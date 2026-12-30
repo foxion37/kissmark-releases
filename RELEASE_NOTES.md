@@ -1,3 +1,25 @@
+# Kissmark 2.3.42 (58)
+
+## 한국어
+
+Windows에서 새 문서의 한글 제목 끝 글자가 저장할 때 사라지던 문제를 고쳤습니다. macOS 앱의 동작은 2.3.41과 같습니다.
+
+- **Windows 한글 제목:** 새 문서의 제목을 입력하다가 글자가 완성되기 전에 `Ctrl+S`를 누르면, `한글`이 `한그.md`로 저장되고 이어서 완성한 글자는 반영되지 않았습니다. 이제 완성한 제목으로 파일 이름을 바꿉니다. 저장 직후 다른 문서로 이동하거나 문서를 보관해도 화면에 보이는 제목을 반영합니다. 일본어와 중국어처럼 글자를 조합해 입력하는 언어에도 적용됩니다.
+- **남은 한계:** 저장 직후 앱이 다른 작업을 처리하는 동안 문서 이동을 요청하고 그사이에 글자를 완성하면, 드물게 마지막 글자가 파일 이름에 반영되지 않을 수 있습니다. 문서 본문은 그대로 저장되며, 파일 이름은 나중에 바꿀 수 있습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes a new document's title losing its last Korean character when saved on Windows. The macOS app behaves as in 2.3.41.
+
+- **Windows titles typed through an IME:** pressing `Ctrl+S` while a character in a new document's title was still being composed saved `한글` as `한그.md` and ignored the character finished afterwards. The file is now renamed to the finished title. Moving to another document or archiving right after saving also keeps the title shown on screen. This applies to other composed input such as Japanese and Chinese.
+- **Remaining limit:** if you ask to move to another document while the app is still busy right after a save, and finish the character in that moment, the last character may rarely be missing from the file name. The document text is saved intact, and the file can be renamed later.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.41 (57)
 
 ## 한국어

@@ -11,6 +11,7 @@ import { t } from "./i18n.js";
  *   notice: (text: string) => void,
  *   refresh: () => void,                       // the bar and info follow the session
  *   updateEditor: () => void,                  // the editor shows the session's text
+ *   flushPendingComposition?: () => Promise<boolean>, // commits any open post-save IME composition before leaving
  *   flushTitle?: () => void,                   // commits any uncommitted Draft title before commit()
  *   captureTitle?: () => unknown,              // remembers the Draft title field value before an async discard
  *   syncTitle?: (snap: unknown) => void,       // syncs the title field to the session if the user did not edit it since captureTitle()
@@ -37,6 +38,11 @@ export function createLeave(d) {
     if (d.shouldBlockLeave?.()) return false;
     const session = d.session();
     if (!session) return true;
+    const flushed = d.flushPendingComposition?.();
+    if (flushed && !(await flushed)) {
+      d.refresh();
+      return false;
+    }
     d.flushTitle?.();
     const done = await session.commit();
     d.refresh(); // the bar follows the session: never 저장 on a read-only editor
@@ -56,7 +62,10 @@ export function createLeave(d) {
     if (d.finishDraftSave) {
       const synced = await d.finishDraftSave(save, ok);
       if (!ok) return "failed";
-      return synced ? "saved" : "stay";
+      if (!synced) return "stay";
+      const flushed = d.flushPendingComposition?.();
+      if (flushed && !(await flushed)) return "stay";
+      return "saved";
     }
     if (!ok) return "failed";
     d.syncTitle?.(save);

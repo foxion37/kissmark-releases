@@ -336,6 +336,7 @@ const bar = buildActionBar({
   chooseFolder: serial(chooseFolder),
   rename: (value, doc) => titleFlow.onBlurRename(value, doc),
   onTitleBlur: (value, doc) => titleFlow.onTitleBlur(value, doc),
+  onCompositionEnd: (value, doc) => titleFlow.onCompositionEnd(value, doc),
   new: requestNewDocument,
   source: () => { if (!session || sourceOnly) return; viewMode = viewMode === "source" ? "render" : "source"; bridge.update(current()); render(); },
   changes: toggleChanges,
@@ -674,6 +675,7 @@ const titleFlow = createTitleFlow({
 const flow = createLeave({
   session: () => session, folder: () => folder, dialog: dlg, ipc: realIpc, notice, refresh,
   updateEditor: () => bridge.update(current()),
+  flushPendingComposition: titleFlow.flushPendingComposition,
   flushTitle: titleFlow.flushDraftTitle,
   captureTitle: titleFlow.captureDraftTitle,
   syncTitle: titleFlow.syncDraftTitle,
@@ -904,6 +906,10 @@ async function archiveDocument(path = session?.path) {
     wasEditing = active && session.mode === "edit";
     if (active && (wasEditing || path === null)) {
       if (!(await titleFlow.saveActive())) return;
+      path = session.path;
+    }
+    if (active && titleFlow.hasPendingComposition()) {
+      if (!(await titleFlow.flushPendingComposition())) { render(); return; }
       path = session.path;
     }
     if (path == null) return;
