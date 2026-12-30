@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { Review } from "./review.js";
 import { Surface } from "./surface.js";
+import { createActionQueue } from "./title.js";
 import { SurfaceBridge } from "./surface-bridge.js";
 
 const ready = { type: "ready", markdown: "", mode: "read" };
@@ -10,6 +11,8 @@ const first = { path: "C:\\notes\\first.md", text: "## 결정\n원문" };
 const second = { path: "C:\\notes\\second.md", text: "## 경고\n둘째" };
 const point = { id: 1, source: "rule", kind: "decision", heading: "결정", quote: "원문", note: null, checkedAt: null, comment: null };
 const status = (points = [point], completedAt = null) => ({ points, completedAt });
+
+const settled = () => new Promise((resolve) => setImmediate(resolve)); // a refresh answers after its queued job ends
 
 function setup() {
   const pushed = [];
@@ -148,11 +151,13 @@ test("refresh publishes only a change, does not pile up, and fails silently", as
   answer = async () => status([{ ...point, replies, resolved: true }]);
   review.refresh();
   await work[1]();
+  await settled();
   assert.deepEqual(pushed.at(-1).points, [{ ...point, replies, resolved: true, checked: false }]);
 
   answer = async () => { throw new Error("writeFailed"); };
   review.refresh();
   await work[2]();
+  await settled();
   assert.deepEqual(errors, []);
   assert.equal(pushed.length, published + 1);
 
@@ -160,10 +165,10 @@ test("refresh publishes only a change, does not pile up, and fails silently", as
   let finish;
   answer = () => new Promise((resolve) => { finish = resolve; });
   review.refresh();
-  const late = work[3]();
+  await work[3]();
   await review.open(second);
   finish(status([{ ...point, quote: "이전 문서" }]));
-  await late;
+  await settled();
   assert.equal(pushed.at(-1).points[0].quote, "원문");
   review.refresh();
   await review.open(first);
@@ -179,7 +184,43 @@ test("waiting reaches the card when a wait begins and ends", async () => {
     ipc.refreshReview = async () => ({ ...status(), waiting });
     review.refresh();
     await work.at(-1)();
+    await settled();
     assert.equal(pushed.at(-1).waiting, waiting);
+  }
+});
+
+test("a refresh waiting for its answer does not hold the shell's queue, and the card's actions still come after it (#130)", async () => {
+  const pushed = [], calls = [];
+  const queue = createActionQueue({ onError: (e) => { throw e; } });
+  let answer;
+  const review = new Review({
+    ipc: {
+      async openReview() { return { documentId: 1, status: status() }; },
+      refreshReview() { calls.push("ask"); return new Promise((resolve) => { answer = resolve; }); },
+      async reviewAction(id, { type }) { calls.push(type); return status([{ ...point, comment: "from the action" }]); },
+    },
+    storage: { getItem() {}, setItem() {} }, push: (payload) => pushed.push(payload),
+    enqueue: (job) => queue.serial(job)(), onError: assert.fail, formatDate: String,
+  });
+  await review.open(first);
+  for (const later of ["check", "incoming"]) {
+    calls.length = 0;
+    review.refresh();
+    await settled();
+    let drafted = false;
+    queue.serial(async () => { drafted = true; })(); // Ctrl+N
+    await settled();
+    assert.equal(drafted, true, `${later}: Ctrl+N runs while the answer is still out`);
+
+    if (later === "check") review.receive({ type: "reviewCheck", id: 1 }, () => "");
+    else queue.serial(() => review.addIncoming(first.path, () => "", async () => { calls.push("incoming"); return status([{ ...point, comment: "from the action" }]); }))();
+    review.refresh();
+    await settled();
+    assert.deepEqual(calls, ["ask"], `${later}: the action waits for the answer, and no second refresh starts`);
+    answer(status([{ ...point, comment: "older" }]));
+    await queue.queue;
+    assert.deepEqual(calls, ["ask", later]);
+    assert.equal(pushed.at(-1).points[0].comment, "from the action", `${later}: the older answer does not replace it`);
   }
 });
 

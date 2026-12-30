@@ -1953,7 +1953,8 @@ test("first", "new.early-typing-ctrln", "Ctrl+N accepts typing immediately while
 
     // 3) Unheld 0ms typing right after Ctrl+N (10 runs from Read Mode, 5 runs from clean Edit Mode).
     for (const [modeName, count] of [["read", 10], ["editClean", 5]]) {
-      let lost = 0, oldChanged = 0;
+      const lost = []; // the titles that came out instead
+      let oldChanged = 0;
       for (let i = 0; i < count; i++) {
         const token = `zero-${modeName}-${i}`;
         await X.settleDocument();
@@ -1975,15 +1976,55 @@ test("first", "new.early-typing-ctrln", "Ctrl+N accepts typing immediately while
         await main.eval(() => window.__kmShell.idle().then(() => true));
         const r = await main.eval(() => ({ title: document.querySelector("#bar .km-title").value }));
         if (Buffer.compare(bytesBefore, fs.readFileSync(sourceFile)) !== 0) oldChanged++;
-        if (r.title !== token) lost++;
+        if (r.title !== token) lost.push(r.title);
       }
-      assert.equal(lost, 0, `0ms Ctrl+N typing from ${modeName} must not lose characters`);
-      assert.equal(oldChanged, 0, `0ms Ctrl+N typing from ${modeName} must not modify source.md`);
+      assert.deepEqual({ lost, oldChanged }, { lost: [], oldChanged: 0 }, `0ms Ctrl+N typing from ${modeName}: ${JSON.stringify({ lost, oldChanged })}`);
     }
   } finally {
     await X.settleDocument();
     await X.ensureFolder(X.d.a);
     fs.rmSync(bigDir, { recursive: true, force: true });
+  }
+});
+
+test("first", "new.early-typing-refresh", "Ctrl+N accepts typing at once while the review poll waits for Rust", ["key.newDocument", "bar.title"], async (X) => {
+  const { main } = X;
+  await X.ensureDoc("alpha");
+  const file = path.join(X.d.a, "alpha.md");
+  const bytes = fs.readFileSync(file);
+  await main.eval(() => {
+    const tauri = window.__TAURI__, orig = tauri.core.invoke; // `core` is frozen, the global is not
+    const poll = window.__e2ePoll = { hold: false, release: null, restore() { window.__TAURI__ = tauri; this.release?.(); } };
+    window.__TAURI__ = { ...tauri, core: { ...tauri.core, invoke(cmd, ...rest) {
+      if (cmd !== "review_refresh" || !poll.hold) return orig(cmd, ...rest);
+      poll.hold = false;
+      return new Promise((r) => { poll.release = r; }).then(() => orig(cmd, ...rest));
+    } } };
+    return true;
+  });
+  try {
+    for (const mode of ["read", "edit"]) {
+      await X.ensureDoc("alpha");
+      if (mode === "edit") {
+        await X.act("mode");
+        await X.waitMode("edit");
+        await X.focusEditor();
+      }
+      await main.eval(() => { Object.assign(window.__e2ePoll, { hold: true, release: null }); return true; });
+      await main.waitFor("a review_refresh without its answer", () => !!window.__e2ePoll.release); // polled every second
+      await main.press("Ctrl+KeyN");
+      await main.type(`poll-${mode}`);
+      const now = await main.eval(() => ({ draft: window.__kmShell.session()?.path === null, title: document.querySelector("#bar .km-title").value }));
+      assert.deepEqual(now, { draft: true, title: `poll-${mode}` }, `${mode}: the Draft is there before the answer`);
+      await main.eval(() => { window.__e2ePoll.release(); return window.__kmShell.idle().then(() => true); });
+      assert.equal(await main.eval(() => document.querySelector("#bar .km-title").value), `poll-${mode}`, `${mode}: the answer changes nothing`);
+      await X.settleDocument();
+    }
+    assert.equal(Buffer.compare(bytes, fs.readFileSync(file)), 0, "alpha.md bytes unchanged");
+  } finally {
+    await main.eval(() => { window.__e2ePoll.restore(); return true; });
+    await X.settleDocument();
+    if (Buffer.compare(bytes, fs.readFileSync(file)) !== 0) fs.writeFileSync(file, bytes); // a failure typed into alpha
   }
 });
 
