@@ -36,13 +36,13 @@ export function createLeave(d) {
   // A Draft with text asks 저장 / 저장 안 함 / 취소; a failed write asks 다시 시도 / 변경 내용 버리고 닫기 / 취소.
   async function leave() {
     if (d.shouldBlockLeave?.()) return false;
-    const session = d.session();
-    if (!session) return true;
+    if (!d.session()) return true;
     const flushed = d.flushPendingComposition?.();
     if (flushed && !(await flushed)) {
       d.refresh();
       return false;
     }
+    const session = d.session(); // after the flush: its rename replaces the session
     d.flushTitle?.();
     const done = await session.commit();
     d.refresh(); // the bar follows the session: never 저장 on a read-only editor

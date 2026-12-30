@@ -61,7 +61,9 @@ export function createActionQueue({ onSettled = () => {}, onError = (e) => conso
 export function createTitleFlow(d) {
   let shownDoc = 0;   // bumped when a different Document (or Draft) replaces the open one; not on rename or a Draft save
   let activeSave = null; // { session, doc, startValue, hasCommitted, committedValue } while a Draft save is in progress
-  let pendingComp = null; // { doc, startValue } when a Draft save succeeded while IME composition was still open
+  // { doc, startValue, value } when a Draft save succeeded while IME composition was still open. `value` is null until the
+  // composition is committed; then it waits here for whichever queued action runs first (a leave, a save or its own rename).
+  let pendingComp = null;
 
   function nextDoc() {
     shownDoc++;
@@ -123,11 +125,13 @@ export function createTitleFlow(d) {
     return false;
   }
 
-  // The title the field shows: while a Draft save runs, the last confirmed title rather than the initial save name.
+  // The title the field shows: while a Draft save runs, the last confirmed title rather than the initial save name, and
+  // a title committed after the save while its rename still waits.
   function shownTitle() {
     if (activeSave && activeSave.doc === shownDoc) {
       return activeSave.hasCommitted ? activeSave.committedValue : activeSave.startValue;
     }
+    if (pendingComp?.doc === shownDoc && pendingComp.value !== null) return pendingComp.value;
     return d.session()?.title ?? "";
   }
 
@@ -176,7 +180,7 @@ export function createTitleFlow(d) {
       if (!session || shownDoc !== save.doc) { clear(); return true; }
       if (bar.isComposing()) {
         bar.syncTitle(session.title, save.startValue);
-        pendingComp = { doc: save.doc, startValue: save.startValue };
+        pendingComp = { doc: save.doc, startValue: save.startValue, value: null };
         clear();
         return true;
       }
@@ -251,40 +255,55 @@ export function createTitleFlow(d) {
     }
   }
 
-  const queuedPostSaveComposition = d.serial(async (comp, value) => {
-    await applyPostSaveComposition(comp, value);
+  // Takes the waiting title. What the user typed after the commit wins over it.
+  function takePendingValue(comp) {
+    pendingComp = null;
+    const bar = d.bar();
+    return comp.value === null || (bar.hasEditedTitle() && !bar.isComposing()) ? bar.titleValue() : comp.value;
+  }
+
+  const queuedPostSaveComposition = d.serial(async (comp) => {
+    if (pendingComp !== comp) return; // an action queued earlier applied it, or the Document is gone
+    await applyPostSaveComposition(comp, takePendingValue(comp));
     d.render();
   });
 
   function onCompositionEnd(value, doc) {
     if (!pendingComp || String(doc) !== String(pendingComp.doc) || shownDoc !== pendingComp.doc) return false;
     const comp = pendingComp;
-    pendingComp = null;
     const session = d.session();
-    if (!session || session.path === null) return false;
+    if (!session || session.path === null) { pendingComp = null; return false; }
     const proposed = value.trim();
+    const queued = comp.value !== null;
+    if (!proposed && queued) { d.bar().syncTitle(comp.value, value); return true; } // blank keeps the committed title
     if (value === comp.startValue || !proposed || proposed === session.title) {
+      pendingComp = null;
       d.bar().syncTitle(session.title, value);
       return true;
     }
-    queuedPostSaveComposition(comp, value);
+    comp.value = value;
+    d.bar().syncTitle(value);
+    if (!queued) queuedPostSaveComposition(comp);
     return true;
   }
 
   function flushPendingComposition() {
     if (!pendingComp || shownDoc !== pendingComp.doc) { pendingComp = null; return null; }
     const comp = pendingComp;
-    pendingComp = null;
     const bar = d.bar();
-    if (bar.isComposing()) bar.endComposition?.();
-    return applyPostSaveComposition(comp, bar.titleValue());
+    if (bar.isComposing()) {
+      pendingComp = null; // the compositionend this raises must not queue a rename of its own
+      bar.endComposition?.();
+      return applyPostSaveComposition(comp, bar.titleValue());
+    }
+    return applyPostSaveComposition(comp, takePendingValue(comp));
   }
 
   // Saves the open Document (flushing & finalizing Draft title). Returns true when save and any post-save rename succeeded.
   async function saveActive() {
-    const session = d.session();
-    if (!session) return false;
+    if (!d.session()) return false;
     if (pendingComp && !d.bar().isComposing() && !(await flushPendingComposition())) return false;
+    const session = d.session(); // after the flush: its rename replaces the session
     flushDraftTitle();
     const save = beginDraftSave();
     const ok = await session.save();
