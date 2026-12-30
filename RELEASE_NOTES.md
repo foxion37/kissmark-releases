@@ -1,3 +1,25 @@
+# Kissmark 2.3.43 (59)
+
+## 한국어
+
+2.3.42에 남아 있던 Windows 한글 제목 문제를 고쳤습니다. macOS 앱의 동작은 2.3.42와 같습니다.
+
+- **Windows 한글 제목:** 새 문서를 저장한 직후 앱이 다른 작업을 처리하는 동안 `Ctrl+N`을 누르거나 다른 문서를 열거나 창을 닫고, 그사이에 제목의 마지막 글자를 완성하면 파일 이름이 `한글` 대신 `한그`로 남을 수 있었습니다. 이제 이동하거나 닫기 전에 완성한 제목을 파일 이름에 먼저 반영합니다. 바뀐 이름을 쓸 수 없으면 그 문서에 머물러 알려 줍니다. 일본어와 중국어처럼 글자를 조합해 입력하는 언어에도 적용됩니다.
+- **제목 표시:** 파일 이름을 바꾸는 동안에도 제목 칸에 완성한 제목이 그대로 보입니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes the remaining Windows title problem listed in 2.3.42. The macOS app behaves as in 2.3.42.
+
+- **Windows titles typed through an IME:** if you pressed `Ctrl+N`, opened another document or closed the window while the app was still busy right after saving a new document, and finished the last character of the title in that moment, the file could stay named `한그` instead of `한글`. The finished title is now applied to the file name before the app moves on or closes. If the new name cannot be used, the app stays on that document and says so. This applies to other composed input such as Japanese and Chinese.
+- **Title field:** the finished title stays visible while the file is being renamed.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.42 (58)
 
 ## 한국어

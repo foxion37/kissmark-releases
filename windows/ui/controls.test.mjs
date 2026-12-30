@@ -1250,7 +1250,7 @@ function imeCancel(el, fallback = "") {
 }
 
 /** Shared deterministic fuzz runner for random user/IPC orderings against the real title modules. */
-async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
+async function runTitleFuzz({ mode, runs, fromSeed = 0, prefix = [] }) {
   const tick = () => new Promise((r) => setImmediate(r));
   const rng = (seed) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   const conflict = mode === "conflict";
@@ -1451,7 +1451,7 @@ async function runTitleFuzz({ mode, runs, fromSeed = 0 }) {
     const r = rng(seed * 7919);
     for (let i = 0; i < 5; i++) r();
     const len = 2 + Math.floor(r() * 9);
-    const steps = Array.from({ length: len }, () => [STEPS[Math.floor(r() * STEPS.length)], VALUES[Math.floor(r() * VALUES.length)]]);
+    const steps = [...prefix, ...Array.from({ length: len }, () => [STEPS[Math.floor(r() * STEPS.length)], VALUES[Math.floor(r() * VALUES.length)]])];
     const leaveChoices = ["save", "discard", "cancel"];
     const opt = {
       failFirst: !decisions && r() < 0.3,
@@ -2062,10 +2062,142 @@ test("regression ime-post-save-review: imeCancel before queued leave/rename keep
   }
 });
 
+test("regression ime-queued-leave (#122): a title committed after another action was queued is applied by whichever runs first", async () => {
+  for (const conflict of [false, true]) {
+    for (const refresh of [false, true]) {
+      for (const trigger of ["ctrln", "openOther", "closeWindow", "archive", "save"]) {
+        const at = `conflict=${conflict} refresh=${refresh} ${trigger}`;
+        const h = titleHarness();
+        const { b, title, titleFlow, flow, gate } = h;
+        h.disk.set("C:\\d\\other.md", "other-exact");
+        if (conflict) h.disk.set("C:\\d\\한글.md", "conflict-exact");
+        h.openDraft();
+        h.session.setText("body");
+        assert.equal(imeStart(title, "한그"), true);
+        await h.serial(() => titleFlow.doSave())();
+        assert.equal(h.session.path, "C:\\d\\한그.md");
+
+        const busy = gate();
+        h.serial(() => busy.p)();
+        const pAction = trigger === "ctrln" ? h.requestNewDocument()
+          : trigger === "openOther" ? h.openOther("other")
+          : trigger === "closeWindow" ? h.serial(() => flow.closeWindow())()
+          : trigger === "archive" ? b.el.querySelector('[data-slot="archive"]').click()
+          : h.serial(() => titleFlow.doSave())();
+        assert.equal(imeCommit(title, "한글"), true, at);
+        if (refresh) h.syncBar();
+        assert.equal(title.value, "한글", `${at}: the field shows the committed title while its rename waits`);
+        busy.go();
+        await pAction;
+        await h.queue;
+
+        assert.equal(h.renameCalls.length, 1, `${at}: exactly one rename`);
+        assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact", at);
+        if (conflict) {
+          assert.equal(h.notices.length, 1, `${at}: one conflict notice`);
+          assert.equal(h.disk.get("C:\\d\\한글.md"), "conflict-exact", at);
+          assert.equal(h.disk.get("C:\\d\\한그.md"), "body", at);
+          assert.equal(h.session.path, "C:\\d\\한그.md", `${at}: stays on the Document whose rename failed`);
+          assert.equal(title.value, "한그", at);
+          assert.deepEqual([h.destroyed, h.archived.length], [0, 0], at);
+          continue;
+        }
+        assert.equal(h.notices.length, 0, at);
+        assert.equal(h.disk.get("C:\\d\\한글.md"), "body", `${at}: saved under the committed title`);
+        assert.equal(h.disk.has("C:\\d\\한그.md"), false, at);
+        if (trigger === "ctrln") assert.equal(h.session.path, null, at);
+        if (trigger === "openOther") assert.equal(h.session.path, "C:\\d\\other.md", at);
+        if (trigger === "closeWindow") assert.equal(h.destroyed, 1, at);
+        if (trigger === "archive") assert.deepEqual(h.archived, ["C:\\d\\한글.md"], at);
+        if (trigger === "save") assert.equal(title.value, "한글", at);
+      }
+    }
+  }
+});
+
+test("regression ime-queued-leave (#122): Edit Mode text and a later title edit survive a queued save or leave", async () => {
+  for (const trigger of ["save", "openOther"]) {
+    for (const later of [null, "한글자", "한그"]) {
+      const at = `${trigger} later=${later}`;
+      const h = titleHarness();
+      const { title, titleFlow, gate } = h;
+      h.disk.set("C:\\d\\other.md", "other-exact");
+      const written = new Map();
+      h.ipc.writeDocument = async (path, text) => {
+        assert.equal(h.disk.has(path), true, `${at}: wrote to a renamed-away path ${path}`);
+        h.disk.set(path, text);
+        written.set(path, text);
+        return { mtimeMs: 2, size: text.length, createdMs: null };
+      };
+      h.openDraft();
+      h.session.setText("body");
+      imeStart(title, "한그");
+      await h.serial(() => titleFlow.doSave())();
+      h.session.edit(); // back in Edit Mode with the composition still open
+      await h.editorMode.toEdit();
+      h.syncBar();
+      const busy = gate();
+      h.serial(() => busy.p)();
+      const pAction = trigger === "save" ? h.serial(() => titleFlow.doSave())() : h.openOther("other");
+      h.session.setText("body edited");
+      assert.equal(imeCommit(title, "한글"), true, at);
+      if (later !== null) type(title, later);
+      busy.go();
+      await pAction;
+      if (trigger === "save") assert.equal(h.session.mode, "read", `${at}: Ctrl+S ends in Read Mode after the rename`);
+      await h.queue;
+      const name = later ?? "한글";
+      assert.deepEqual([...h.disk.keys()].sort(), [`C:\\d\\${name}.md`, "C:\\d\\other.md"].sort(), at);
+      assert.equal(h.disk.get(`C:\\d\\${name}.md`), "body edited", at);
+      assert.equal(h.disk.get("C:\\d\\other.md"), "other-exact", at);
+      assert.equal(h.notices.length, 0, at);
+    }
+  }
+});
+
+test("regression ime-queued-leave (#122): a cancelled second composition keeps the committed title, and leave() ends the renamed session's Edit Mode", async () => {
+  for (const cancelTo of ["field", "blank"]) {
+    for (const refresh of [false, true]) {
+      const at = `cancelTo=${cancelTo} refresh=${refresh}`;
+      const h = titleHarness();
+      const { title, titleFlow, gate } = h;
+      h.openDraft();
+      h.session.setText("body");
+      imeStart(title, "한그");
+      await h.serial(() => titleFlow.doSave())();
+      h.session.edit();
+      await h.editorMode.toEdit();
+      h.syncBar();
+      const busy = gate();
+      h.serial(() => busy.p)();
+      const pLeave = h.serial(async () => {
+        assert.equal(await h.flow.leave(), true, at);
+        assert.equal(h.session.path, "C:\\d\\한글.md", at);
+        assert.equal(h.session.mode, "read", `${at}: leave() commits the session the rename opened`);
+      })();
+      imeCommit(title, "한글");
+      if (refresh) h.syncBar();
+      const before = title.value;
+      assert.equal(imeStart(title, `${before}ㅈ`), true, at);
+      imeCancel(title, cancelTo === "blank" ? "" : before);
+      assert.equal(title.value, "한글", `${at}: the field is back on the committed title`);
+      busy.go();
+      await pLeave;
+      await h.queue;
+      assert.deepEqual([...h.disk.keys()], ["C:\\d\\한글.md"], at);
+      assert.equal(h.renameCalls.length, 1, at);
+    }
+  }
+});
+
 test("fuzz title orderings (basic, conflict, decisions) with fixed seeds", async () => {
   await runTitleFuzz({ mode: "basic", runs: 1500 });
   await runTitleFuzz({ mode: "conflict", runs: 1500 });
   await runTitleFuzz({ mode: "decisions", runs: 500 });
+  // Saved while composing, then the queue is held (#122): too rare for the random steps alone.
+  const prefix = [["imeStart", "한"], ["save"], ["release"], ["release"], ["busy"]];
+  await runTitleFuzz({ mode: "basic", runs: 500, prefix });
+  await runTitleFuzz({ mode: "conflict", runs: 500, prefix });
 });
 
 test("regression refocus-readonly: clicking (and Tabbing) read-only title during in-flight rename never reverts 한글.md back to 한.md across all 4 paths", async () => {

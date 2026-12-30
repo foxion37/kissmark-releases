@@ -2980,6 +2980,43 @@ test("first", "draft.title-ime-post-save", "IME composition still open when Draf
   }
 });
 
+test("first", "draft.title-ime-queued-leave", "a title committed while Ctrl+N or a second Ctrl+S already waits behind a busy action still names the file", ["bar.title", "key.save", "key.newDocument"], async (X) => {
+  const { main } = X;
+  const dir = path.join(X.d.root, "fixtures", "draft-title-ime-queued-leave");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const release = () => main.eval(() => { window.__e2eReleaseQueue?.(); return true; });
+  try {
+    await X.ensureFolder(dir);
+    for (const [keys, open, done] of [["Ctrl+KeyN", "이동그", "이동글"], ["Ctrl+KeyS", "저장그", "저장글"]]) {
+      // Simulated WebView2 composition via CDP (not real Microsoft IME): saved while composing, then the queue is held.
+      await X.newDraft(() => main.press("Ctrl+KeyN"));
+      await X.typeDraft(`queued body ${done}`);
+      await main.click("#bar .km-title");
+      await main.press("Ctrl+KeyA");
+      await main.cdp.send("Input.imeSetComposition", { text: open, selectionStart: 3, selectionEnd: 3 });
+      await main.press("Ctrl+KeyS");
+      await X.waitDoc(`${open}.md`, "read");
+      await main.eval(() => window.__kmShell.idle().then(() => true));
+      await main.eval(() => { void window.__kmShell.enqueue(() => new Promise((r) => { window.__e2eReleaseQueue = r; })); return true; });
+      await main.press(keys);
+      await main.cdp.send("Input.insertText", { text: done });
+      assert.equal(fs.existsSync(path.join(dir, `${open}.md`)), true, `${keys}: nothing is renamed while the queue is held`);
+      await release();
+      await main.eval(() => window.__kmShell.idle().then(() => true));
+      assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith(open.slice(0, 2))), [`${done}.md`], `${keys}: the file has the committed title`);
+      assert.ok(fs.readFileSync(path.join(dir, `${done}.md`), "utf8").includes(`queued body ${done}`), `${keys}: the body is kept`);
+      if (keys === "Ctrl+KeyN") assert.equal((await X.snap()).draft, true, "Ctrl+N opened a new Draft");
+      else await X.waitDoc(`${done}.md`, "read");
+    }
+  } finally {
+    await release().catch(() => {});
+    await X.settleDocument();
+    await X.ensureFolder(X.d.a);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("first", "reload.keys", "F5 and Ctrl+R reload the open Document from disk", ["key.reloadDocument"], async (X) => {
   const { main, d } = X;
   await X.ensureDoc("beta");
