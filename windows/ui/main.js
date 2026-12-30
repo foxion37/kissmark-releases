@@ -165,7 +165,7 @@ function applyAppearance() {
 }
 osScheme.addEventListener("change", applyAppearance);
 window.addEventListener("focus", applyAppearance);
-const appVersion = watchSystemAppearance(applyAppearance);
+const appVersion = watchSystemAppearance(applyAppearance, window.__TAURI__.window?.getCurrentWindow?.());
 const runUpdateCheck = createUpdateChecker();
 const current = (text = session.text) => ({ text, mode: shellMode, viewMode });
 

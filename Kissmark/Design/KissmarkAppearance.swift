@@ -309,7 +309,6 @@ struct KissmarkSettingsView: View {
         .environment(\.chromePalette, palette)
         .environment(\.locale, KissmarkLocalization.locale)
         .font(KissmarkType.font(.body))
-        .background(KissmarkSettingsWindowConfigurator())
         #if DEBUG
         .background(SettingsUITestSectionKeys(selection: $selection))
         #endif

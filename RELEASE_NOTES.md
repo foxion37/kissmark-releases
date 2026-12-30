@@ -1,3 +1,23 @@
+# Kissmark 2.3.47 (63)
+
+## 한국어
+
+Mac에서 크게 키운 설정 창이 앱을 다시 열면 기본 크기로 돌아가던 문제를 고쳤습니다. Windows 앱의 동작은 2.3.46과 같습니다.
+
+- **macOS 설정 창:** 설정 창을 화면 높이만큼 키워 두고 앱을 종료하면, 다음에 열 때 기본 크기(680×600)로 줄고 화면 가운데로 옮겨질 수 있었습니다. macOS 27에서 확인한 문제입니다. 이제 정해 둔 크기와 위치 그대로 열립니다. 처음 여는 크기와 줄일 수 있는 최소 크기는 그대로입니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes an enlarged Settings window going back to its default size after reopening the app on a Mac. The Windows app behaves as in 2.3.46.
+
+- **Settings window on macOS:** if you made the Settings window as tall as the screen and quit the app, it could shrink to the default size (680×600) and move to the center of the screen the next time you opened it. We confirmed this on macOS 27. It now opens at the size and position you left. The first-time size and the minimum size are unchanged.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.46 (62)
 
 ## 한국어
