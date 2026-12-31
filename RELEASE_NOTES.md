@@ -1,3 +1,27 @@
+# Kissmark 2.3.49 (65)
+
+## 한국어
+
+Mac용 Microsoft Word에서 끌어 놓은 글이 문서에 들어가지 않던 문제를 고쳤습니다.
+
+- **Word에서 끌어 놓기 (Mac):** 편집 모드에서 Word의 글을 끌어다 놓으면 아무것도 들어가지 않았습니다. 이제 본문과 코드 블록에 모두 들어갑니다. 원래 문서와 Word의 글이 바뀌거나 사라지는 문제는 아니었습니다.
+- **들어가지 않을 때:** Mac이 몹시 느린 상태에서 시험했을 때 macOS가 끌어 놓기를 취소한 경우가 있었습니다. 글이 들어가지 않았다면 다시 끌어 놓거나 복사해서 붙여 넣으세요.
+- **Windows:** 앱의 동작은 2.3.48과 같습니다.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes text dragged from Microsoft Word on a Mac not reaching the document.
+
+- **Dragging from Word (Mac):** in Edit Mode, dropping text dragged from Word inserted nothing. It now goes into both body text and code blocks. The problem did not change or remove anything in your document or in Word.
+- **If nothing is inserted:** while testing on a Mac under very heavy load, macOS sometimes cancelled the drag. If the text does not appear, drag it again or copy and paste it.
+- **Windows:** the app behaves the same as 2.3.48.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.48 (64)
 
 ## 한국어

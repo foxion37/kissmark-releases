@@ -281,7 +281,11 @@ private struct DocumentSurfaceRepresentable: PlatformViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(context.coordinator, name: "kissmark")
 
+        #if os(macOS)
+        let webView = DocumentWebView(frame: .zero, configuration: configuration)
+        #else
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        #endif
         webView.navigationDelegate = context.coordinator
         context.coordinator.onInfoExpanded = onInfoExpanded
         context.coordinator.onReviewExpanded = onReviewExpanded
