@@ -14,6 +14,7 @@ import { applyBlockOps, runCalloutMenuItem } from "./block-ops.mjs";
 import { createBlockMenu } from "./block-menu.mjs";
 import { blockquoteCalloutType, unescapeCalloutMarkers } from "./callout.mjs";
 import { renderDocInfo } from "./docinfo.mjs";
+import { landDropsNearby } from "./drop-landing.mjs";
 import { matchPointQuote, renderReview, reviewShowsMark } from "./review.mjs";
 import { createSeenAutoAck, renderSeenNotice, seenNoticeCount } from "./seen-notice.mjs";
 import { createCommenter, selectionQuote } from "./user-comment.mjs";
@@ -1210,6 +1211,10 @@ function createAPI() {
       openMenuForHandle(press.rect);
     },
     true
+  );
+
+  landDropsNearby(document.getElementById("editor"), () =>
+    mode === "edit" && view === "render" && !mounting && crepe ? crepe.editor.action((ctx) => ctx.get(editorViewCtx).dom) : null
   );
 
   // Seed mode before first mount (Swift injects this).

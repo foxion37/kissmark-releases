@@ -1,3 +1,29 @@
+# Kissmark 2.3.50 (66)
+
+## 한국어
+
+다른 앱에서 끌어온 글을 놓을 때, 놓은 자리에 따라 아무 표시 없이 들어가지 않던 문제를 고쳤습니다.
+
+- **코드 블록 주변:** 편집 모드에서 코드 블록의 도구 줄이나 줄 번호에 글을 놓으면 아무것도 들어가지 않았습니다. 이제 그 코드 블록 안에 들어갑니다.
+- **글 아래 빈 곳과 옆 여백:** 글 아래 빈 곳에 놓으면 문서 끝에, 글 옆 여백에 놓으면 가장 가까운 줄에 들어갑니다.
+- **그대로인 것:** 원래 문서나 끌어온 앱의 글이 바뀌거나 사라지는 문제는 아니었습니다. 파일을 끌어 놓는 동작과 문서 안에서 글을 옮기는 동작은 바뀌지 않았습니다.
+- **Mac용 Word:** 2.3.49에서도 Word의 글이 가끔 들어가지 않았습니다. 이 문제가 원인 가운데 하나일 수 있지만 확정하지는 못했습니다. 글이 들어가지 않으면 다시 끌어 놓거나 복사해서 붙여 넣으세요.
+
+Windows 설치 파일은 서명하지 않았습니다. SmartScreen이 경고할 수 있으며 스마트 앱 컨트롤이 켜져 있으면 차단됩니다. WebView2가 없으면 설치 중에 WebView2를 내려받으므로 인터넷 연결이 필요합니다. WebView2가 없는 PC에는 2.3.41 이후의 설치 파일을 쓰세요. Windows에서 열 수 있는 Markdown은 UTF-8입니다. macOS DMG는 ad-hoc 서명이고 Apple 공증은 받지 않았습니다. 설치 방법과 검증 범위는 첨부된 설치 안내와 `validation.json`을 참고하세요. [설치 안내](INSTALL.md)
+
+## English
+
+This release fixes text dragged from another app being silently refused, depending on where it was dropped.
+
+- **Around a code block:** in Edit Mode, dropping text on a code block's toolbar or line numbers inserted nothing. It now goes into that code block.
+- **Empty space below the text and side margins:** a drop below the text goes to the end of the document, and a drop beside the text goes to the nearest line.
+- **What stays the same:** the problem did not change or remove anything in your document or in the other app. Dropping files and moving text within a document work as before.
+- **Word for Mac:** text dragged from Word still sometimes failed to arrive in 2.3.49. This problem may be one of the reasons, but that is not confirmed. If the text does not appear, drag it again or copy and paste it.
+
+The Windows installer is unsigned. SmartScreen may show a warning, and Smart App Control blocks it when enabled. If WebView2 is missing, setup downloads it and needs an internet connection. On a PC without WebView2, use the 2.3.41 installer or later. Windows opens UTF-8 Markdown. The macOS DMG is ad-hoc signed without Apple notarization. See the attached installation guide and `validation.json` for installation and verification details. [Installation guide](INSTALL.md)
+
+---
+
 # Kissmark 2.3.49 (65)
 
 ## 한국어
